@@ -1,42 +1,27 @@
-version: '3.8'
-
+# Database and dashboards only; the Go services run under systemd.
+# Copy env.example to .env, set both passwords, then: docker compose up -d
 services:
   postgres:
     image: timescale/timescaledb:latest-pg15
+    restart: unless-stopped
     environment:
       POSTGRES_USER: soc_user
-      POSTGRES_PASSWORD: secure_password_123
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: checkrkn_db
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - ts_data:/var/lib/postgresql/data
 
   grafana:
     image: grafana/grafana:latest
+    restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
-      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?set GRAFANA_PASSWORD in .env}
     volumes:
       - grafana_data:/var/lib/grafana
-    depends_on:
-      - postgres
-
-  prometheus:
-    image: prom/prometheus:latest
-    ports:
-      - "9090:9090"
-    volumes:
-      - ./prometheus.yml:/etc/prometheus/prometheus.yml
-    depends_on:
-      - bot
-
-  bot:
-    build: .
-    volumes:
-      - ../config.yaml:/app/config.yaml:ro
-    command: ["-config", "/app/config.yaml"]
     depends_on:
       - postgres
 

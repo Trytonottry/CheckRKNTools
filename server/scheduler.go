@@ -59,21 +59,19 @@ func enqueueDueScheduledJobs(ctx context.Context, store *db.TSDBStore, cfg serve
 		return nil
 	}
 
-	// Pass 1: validate the entire file before inserting any jobs.
-	batchCount, err := forEachScheduledBatch(
-		cfg.Scheduler.TargetFile,
-		cfg.Scheduler.Ports,
-		func(_ int, targets []string) error {
-			spec := scheduledBatchSpec(cfg, targets)
-			if err := spec.Validate(); err != nil {
-				return fmt.Errorf("invalid scheduled batch: %w", err)
-			}
-			return nil
-		},
-	)
+	// Pass 1: validate an immutable copy of the entire list, including
+	// duplicates across batches, before inserting any jobs.
+	snapshot, err := prepareTargetSnapshot(cfg.Scheduler.TargetFile, cfg.Scheduler.Ports,
+		func(targets []string) models.ScanJobSpec { return scheduledBatchSpec(cfg, targets) })
 	if err != nil {
 		return fmt.Errorf("validate scheduler targets: %w", err)
 	}
+	defer func() {
+		if err := snapshot.cleanup(); err != nil {
+			log.Printf("scheduler: remove target snapshot: %v", err)
+		}
+	}()
+	batchCount := snapshot.batchCount
 
 	log.Printf("scheduler: validated %d batches from %s", batchCount, cfg.Scheduler.TargetFile)
 
@@ -83,7 +81,7 @@ func enqueueDueScheduledJobs(ctx context.Context, store *db.TSDBStore, cfg serve
 
 		createdCount := 0
 		_, err := forEachScheduledBatch(
-			cfg.Scheduler.TargetFile,
+			snapshot.path,
 			cfg.Scheduler.Ports,
 			func(batchIndex int, targets []string) error {
 				spec := scheduledBatchSpec(cfg, targets)

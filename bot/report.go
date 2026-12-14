@@ -32,7 +32,7 @@ func LoadReport(path string) (*models.Report, error) {
 func isAnomaly(p models.ProbeResult) bool {
 	return !p.IsAlive || p.DPI.Fingerprinted || p.DPI.BlockedByIP ||
 		p.DPI.BlockedBySNI || p.DPI.TLSClientBehaviorDiff || p.DPI.SNIBehaviorDiff ||
-		p.Throttle.IsThrottled || p.IsRKNInfra
+		p.DPI.AllHandshakesFailed || p.Throttle.IsThrottled || p.IsRKNInfra
 }
 
 func reportStats(r *models.Report) (up, down, fp, sni, ipblk, throttle, anomalies int) {
@@ -138,6 +138,9 @@ func ReportSummary(r *models.Report, prev *models.Report, changes []string) stri
 		if p.Throttle.IsThrottled {
 			tags = append(tags, fmt.Sprintf("THRTL J=%.0fms L=%.0f%%", p.Throttle.JitterMs, p.Throttle.PacketLossPct))
 		}
+		if p.DPI.AllHandshakesFailed {
+			tags = append(tags, "TLS-FAIL")
+		}
 		if p.DPI.TLSClientBehaviorDiff {
 			tags = append(tags, "TLS-CLIENT-DIFF")
 		}
@@ -199,6 +202,9 @@ func DiffReports(prev, cur *models.Report) []string {
 		}
 		if !o.DPI.BlockedBySNI && p.DPI.BlockedBySNI {
 			changes = append(changes, fmt.Sprintf("%s — появилась блокировка по SNI", key(p)))
+		}
+		if o.DPI.AllHandshakesFailed != p.DPI.AllHandshakesFailed {
+			changes = append(changes, fmt.Sprintf("%s — все TLS handshake неудачны: %t", key(p), p.DPI.AllHandshakesFailed))
 		}
 		if o.DPI.TLSClientBehaviorDiff != p.DPI.TLSClientBehaviorDiff {
 			changes = append(changes, fmt.Sprintf("%s — различие TLS-клиентов: %t", key(p), p.DPI.TLSClientBehaviorDiff))

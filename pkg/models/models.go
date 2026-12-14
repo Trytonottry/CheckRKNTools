@@ -14,6 +14,7 @@ type DPIAnalysis struct {
 	StdTLSNoSNISuccess    bool `json:"std_tls_no_sni_success"`
 	TLSClientBehaviorDiff bool `json:"tls_client_behavior_diff"`
 	SNIBehaviorDiff       bool `json:"sni_behavior_diff"`
+	AllHandshakesFailed   bool `json:"all_handshakes_failed"`
 }
 
 // ThrottleAnalysis — результаты анализа троттлинга

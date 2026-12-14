@@ -826,7 +826,7 @@ func convertToReport(p models.ReportPayload) *models.Report {
 	for _, result := range results {
 		if !result.IsAlive || result.DPI.Fingerprinted || result.DPI.BlockedByIP ||
 			result.DPI.BlockedBySNI || result.DPI.TLSClientBehaviorDiff ||
-			result.DPI.SNIBehaviorDiff || result.Throttle.IsThrottled || result.IsRKNInfra {
+			result.DPI.SNIBehaviorDiff || result.DPI.AllHandshakesFailed || result.Throttle.IsThrottled || result.IsRKNInfra {
 			anomalies++
 		}
 	}

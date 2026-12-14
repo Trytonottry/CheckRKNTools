@@ -56,6 +56,9 @@ func TestClassifyDPIResultsReportsDifferencesNotBlocks(t *testing.T) {
 			if got.SNIBehaviorDiff != tt.wantSNIDiff {
 				t.Fatalf("SNIBehaviorDiff = %v, want %v", got.SNIBehaviorDiff, tt.wantSNIDiff)
 			}
+			if want := !tt.utls && !tt.std && !tt.noSNI; got.AllHandshakesFailed != want {
+				t.Fatalf("AllHandshakesFailed = %v, want %v", got.AllHandshakesFailed, want)
+			}
 			if got.BlockedByIP || got.BlockedBySNI || got.Fingerprinted {
 				t.Fatalf("handshake results must not be promoted to confirmed block/fingerprint: %+v", got)
 			}

@@ -50,7 +50,7 @@ func prepareTargetSnapshot(
 		return nil, fmt.Errorf("resolve target file path: %w", err)
 	}
 
-	tempDir, err := os.MkdirTemp(filepath.Dir(absPath), ".checkrkn-targets-*")
+	tempDir, err := os.MkdirTemp("", "checkrkn-targets-*")
 	if err != nil {
 		return nil, fmt.Errorf("create snapshot directory: %w", err)
 	}

@@ -2,8 +2,11 @@ package db
 
 import (
 	"context"
+	"encoding/csv"
 	"fmt"
-	"log"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -250,6 +253,9 @@ func DetermineLabel(r models.ProbeResult) string {
 	if r.DPI.SNIBehaviorDiff {
 		return "SNI_BEHAVIOR_DIFF"
 	}
+	if r.DPI.AllHandshakesFailed {
+		return "TLS_FAILED"
+	}
 	if r.Throttle.IsThrottled {
 		return "THROTTLE"
 	}
@@ -272,7 +278,57 @@ func (s *TSDBStore) Close() {
 	}
 }
 
+// ExportDatasetForML atomically writes the newest measurements in the column
+// layout read by train_model.py.
 func (s *TSDBStore) ExportDatasetForML(outputPath string) error {
-	log.Printf("ExportDatasetForML: %s (TODO: реализовать)", outputPath)
-	return nil
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	rows, err := s.pool.Query(ctx, `
+		SELECT total_ms::float8, COALESCE(throttle_jitter_ms, 0)::float8,
+		       COALESCE(throttle_loss_pct, 0)::float8, COALESCE(asn, 0), label_block_type
+		FROM results
+		WHERE total_ms IS NOT NULL AND label_block_type IS NOT NULL
+		ORDER BY time DESC
+		LIMIT 100000
+	`)
+	if err != nil {
+		return fmt.Errorf("query dataset: %w", err)
+	}
+	defer rows.Close()
+
+	tmp, err := os.CreateTemp(filepath.Dir(outputPath), ".dataset-*.tmp")
+	if err != nil {
+		return fmt.Errorf("create dataset file: %w", err)
+	}
+	defer os.Remove(tmp.Name())
+	defer tmp.Close()
+
+	w := csv.NewWriter(tmp)
+	if err := w.Write([]string{"total_ms", "jitter_ms", "loss_pct", "asn", "label_block_type"}); err != nil {
+		return fmt.Errorf("write dataset header: %w", err)
+	}
+	number := func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
+	for rows.Next() {
+		var total, jitter, loss float64
+		var asn int64
+		var label string
+		if err := rows.Scan(&total, &jitter, &loss, &asn, &label); err != nil {
+			return fmt.Errorf("scan dataset row: %w", err)
+		}
+		if err := w.Write([]string{number(total), number(jitter), number(loss), strconv.FormatInt(asn, 10), label}); err != nil {
+			return fmt.Errorf("write dataset row: %w", err)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read dataset rows: %w", err)
+	}
+	w.Flush()
+	if err := w.Error(); err != nil {
+		return fmt.Errorf("flush dataset: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close dataset: %w", err)
+	}
+	return os.Rename(tmp.Name(), outputPath)
 }

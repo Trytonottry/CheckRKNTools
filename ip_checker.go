@@ -60,6 +60,7 @@ type DPIAnalysis struct {
 	StdTLSNoSNISuccess    bool `json:"std_tls_no_sni_success"`
 	TLSClientBehaviorDiff bool `json:"tls_client_behavior_diff"`
 	SNIBehaviorDiff       bool `json:"sni_behavior_diff"`
+	AllHandshakesFailed   bool `json:"all_handshakes_failed"`
 }
 
 type ProbeResult struct {
@@ -185,6 +186,7 @@ func classifyDPIResults(utlsWithSNI, stdWithSNI, stdWithoutSNI bool) DPIAnalysis
 		StdTLSNoSNISuccess:    stdWithoutSNI,
 		TLSClientBehaviorDiff: utlsWithSNI != stdWithSNI,
 		SNIBehaviorDiff:       stdWithSNI != stdWithoutSNI,
+		AllHandshakesFailed:   !utlsWithSNI && !stdWithSNI && !stdWithoutSNI,
 	}
 }
 
@@ -714,7 +716,7 @@ func countAnomalies(results []ProbeResult) int {
 	count := 0
 	for _, r := range results {
 		if !r.IsAlive || r.DPI.TLSClientBehaviorDiff || r.DPI.SNIBehaviorDiff ||
-			r.Throttle.IsThrottled || r.IsRKNInfra {
+			r.DPI.AllHandshakesFailed || r.Throttle.IsThrottled || r.IsRKNInfra {
 			count++
 		}
 	}
@@ -811,6 +813,8 @@ func buildDiagnosis(r ProbeResult, showDPI, showThrottle bool) string {
 
 	if !r.IsAlive {
 		parts = append(parts, fmt.Sprintf("\033[31m%s\033[0m", r.ErrorType))
+	} else if showDPI && r.DPI.AllHandshakesFailed {
+		parts = append(parts, "\033[31mTLS-FAIL\033[0m")
 	} else {
 		parts = append(parts, "\033[32mOK\033[0m")
 	}
@@ -854,7 +858,7 @@ func filterAnomalies(results []ProbeResult) []ProbeResult {
 	var out []ProbeResult
 	for _, r := range results {
 		if !r.IsAlive || r.DPI.TLSClientBehaviorDiff || r.DPI.SNIBehaviorDiff ||
-			r.Throttle.IsThrottled || r.IsRKNInfra {
+			r.DPI.AllHandshakesFailed || r.Throttle.IsThrottled || r.IsRKNInfra {
 			out = append(out, r)
 		}
 	}
@@ -912,6 +916,9 @@ func printAnomalyCard(r ProbeResult, showDPI, showThrottle bool) {
 func recommendNextStep(r ProbeResult) string {
 	if !r.IsAlive {
 		return fmt.Sprintf("Хост недоступен (%s). Проверить маршрут, ACL и состояние удалённого порта", r.ErrorType)
+	}
+	if r.DPI.AllHandshakesFailed {
+		return "TCP открыт, но ни один TLS handshake не прошёл: проверить, есть ли TLS на порту, и повторить из другой сети"
 	}
 	if r.DPI.TLSClientBehaviorDiff || r.DPI.SNIBehaviorDiff {
 		return "Повторить тест с нескольких сетей и проверить TLS-сертификат/виртуальный хост; различие само по себе не доказывает блокировку"
