@@ -1,0 +1,391 @@
+
+name: CheckRKNTools Deploy
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Test, build, deploy and rollback
+    runs-on: cpp-builder
+
+    steps:
+      - name: Checkout
+        uses: https://code.forgejo.org/actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          set -eu
+
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates curl tar gcc libc6-dev openssh-client
+
+      - name: Install Go
+        run: |
+          set -eu
+
+          GO_VERSION="$(awk '$1 == "go" { print $2; exit }' go.mod)"
+
+          curl -fsSLo /tmp/go.tar.gz \
+            "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz"
+
+          tar -C /usr/local -xzf /tmp/go.tar.gz
+          rm -f /tmp/go.tar.gz
+
+          echo "/usr/local/go/bin" >> "$GITHUB_PATH"
+          export PATH="/usr/local/go/bin:$PATH"
+
+          go version
+
+      - name: Verify dependencies
+        run: |
+          set -eu
+          go mod download
+          go mod verify
+
+      - name: Test
+        run: |
+          set -eu
+          go vet -mod=readonly ./...
+          go test -mod=readonly -race ./...
+
+      - name: Validate deployment configuration
+        env:
+          MEDIA_HOST: ${{ vars.MEDIA_HOST }}
+          MEDIA_USER: ${{ vars.MEDIA_USER }}
+          MEDIA_GOARCH: ${{ vars.MEDIA_GOARCH }}
+          MEDIA_SERVER_PATH: ${{ vars.MEDIA_SERVER_PATH }}
+          MEDIA_SERVER_SERVICE: ${{ vars.MEDIA_SERVER_SERVICE }}
+
+          CLOUD_HOST: ${{ vars.CLOUD_HOST }}
+          CLOUD_USER: ${{ vars.CLOUD_USER }}
+          CLOUD_GOARCH: ${{ vars.CLOUD_GOARCH }}
+          CLOUD_AGENT_PATH: ${{ vars.CLOUD_AGENT_PATH }}
+          CLOUD_AGENT_SERVICE: ${{ vars.CLOUD_AGENT_SERVICE }}
+
+        run: |
+          set -eu
+
+          for NAME in \
+            MEDIA_HOST MEDIA_USER MEDIA_GOARCH \
+            MEDIA_SERVER_PATH MEDIA_SERVER_SERVICE \
+            CLOUD_HOST CLOUD_USER CLOUD_GOARCH \
+            CLOUD_AGENT_PATH CLOUD_AGENT_SERVICE
+          do
+            case "$NAME" in
+              MEDIA_HOST) VALUE="${MEDIA_HOST:-}" ;;
+              MEDIA_USER) VALUE="${MEDIA_USER:-}" ;;
+              MEDIA_GOARCH) VALUE="${MEDIA_GOARCH:-}" ;;
+              MEDIA_SERVER_PATH) VALUE="${MEDIA_SERVER_PATH:-}" ;;
+              MEDIA_SERVER_SERVICE) VALUE="${MEDIA_SERVER_SERVICE:-}" ;;
+
+              CLOUD_HOST) VALUE="${CLOUD_HOST:-}" ;;
+              CLOUD_USER) VALUE="${CLOUD_USER:-}" ;;
+              CLOUD_GOARCH) VALUE="${CLOUD_GOARCH:-}" ;;
+              CLOUD_AGENT_PATH) VALUE="${CLOUD_AGENT_PATH:-}" ;;
+              CLOUD_AGENT_SERVICE) VALUE="${CLOUD_AGENT_SERVICE:-}" ;;
+            esac
+
+            if [ -z "$VALUE" ]; then
+              echo "Missing Forgejo variable: $NAME"
+              exit 1
+            fi
+          done
+
+          for ARCH in "$MEDIA_GOARCH" "$CLOUD_GOARCH"; do
+            case "$ARCH" in
+              amd64|arm64) ;;
+              *)
+                echo "Unsupported GOARCH: $ARCH"
+                exit 1
+                ;;
+            esac
+          done
+
+          for PATH_VALUE in "$MEDIA_SERVER_PATH" "$CLOUD_AGENT_PATH"; do
+            case "$PATH_VALUE" in
+              /*) ;;
+              *)
+                echo "Deployment paths must be absolute: $PATH_VALUE"
+                exit 1
+                ;;
+            esac
+
+            case "$PATH_VALUE" in
+              *" "*)
+                echo "Deployment paths must not contain spaces"
+                exit 1
+                ;;
+            esac
+          done
+
+      - name: Configure SSH
+        env:
+          DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -eu
+
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+
+          printf '%s\n' "$DEPLOY_SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+          chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
+
+          ssh-keygen -y -f ~/.ssh/id_ed25519 >/dev/null
+
+          cat > ~/.ssh/config <<'EOF'
+          Host *
+            IdentityFile ~/.ssh/id_ed25519
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            UserKnownHostsFile ~/.ssh/known_hosts
+            BatchMode yes
+          EOF
+
+          chmod 600 ~/.ssh/config
+
+      - name: Build target binaries
+        env:
+          MEDIA_GOARCH: ${{ vars.MEDIA_GOARCH }}
+          CLOUD_GOARCH: ${{ vars.CLOUD_GOARCH }}
+        run: |
+          set -eu
+
+          mkdir -p dist
+
+          export GOOS=linux
+          export CGO_ENABLED=0
+
+          export GOARCH="$MEDIA_GOARCH"
+          go build -mod=readonly -trimpath \
+            -ldflags="-s -w" \
+            -o dist/rkn-server ./server
+
+          export GOARCH="$CLOUD_GOARCH"
+          go build -mod=readonly -trimpath \
+            -ldflags="-s -w" \
+            -o dist/rkn-agent ./agent
+
+          for BIN in rkn-server rkn-agent; do
+            test -s "dist/$BIN"
+          done
+
+      - name: Deploy with automatic rollback
+        shell: bash
+        env:
+          MEDIA_HOST: ${{ vars.MEDIA_HOST }}
+          MEDIA_USER: ${{ vars.MEDIA_USER }}
+          MEDIA_SERVER_PATH: ${{ vars.MEDIA_SERVER_PATH }}
+          MEDIA_SERVER_SERVICE: ${{ vars.MEDIA_SERVER_SERVICE }}
+
+          CLOUD_HOST: ${{ vars.CLOUD_HOST }}
+          CLOUD_USER: ${{ vars.CLOUD_USER }}
+          CLOUD_AGENT_PATH: ${{ vars.CLOUD_AGENT_PATH }}
+          CLOUD_AGENT_SERVICE: ${{ vars.CLOUD_AGENT_SERVICE }}
+
+        run: |
+          set -Eeuo pipefail
+
+          RUN_ID="${GITHUB_RUN_ID:-manual}"
+          DEPLOY_STARTED=0
+          DEPLOY_SUCCESS=0
+
+          COMPONENTS=(
+            rkn-server
+            rkn-agent
+          )
+
+          declare -A HOSTS USERS TARGETS SERVICES STAGES
+
+          HOSTS[rkn-server]="$MEDIA_HOST"
+          USERS[rkn-server]="$MEDIA_USER"
+          TARGETS[rkn-server]="$MEDIA_SERVER_PATH"
+          SERVICES[rkn-server]="$MEDIA_SERVER_SERVICE"
+
+          HOSTS[rkn-agent]="$CLOUD_HOST"
+          USERS[rkn-agent]="$CLOUD_USER"
+          TARGETS[rkn-agent]="$CLOUD_AGENT_PATH"
+          SERVICES[rkn-agent]="$CLOUD_AGENT_SERVICE"
+
+          for COMPONENT in "${COMPONENTS[@]}"; do
+            STAGES[$COMPONENT]="/tmp/checkrkntools-${RUN_ID}-${COMPONENT}"
+          done
+
+          remote_prepare() {
+            local component="$1"
+            local destination="${USERS[$component]}@${HOSTS[$component]}"
+            local target="${TARGETS[$component]}"
+            local stage="${STAGES[$component]}"
+
+            ssh "$destination" bash -s -- "$target" "$stage" <<'REMOTE'
+          set -euo pipefail
+
+          TARGET="$1"
+          STAGE="$2"
+          BACKUP="${TARGET}.rollback"
+          ABSENT="${TARGET}.rollback.absent"
+
+          test -s "$STAGE"
+          test -d "$(dirname "$TARGET")"
+
+          sudo -n rm -f "$BACKUP" "$ABSENT"
+
+          if sudo -n test -f "$TARGET"; then
+            sudo -n cp -a "$TARGET" "$BACKUP"
+          else
+            sudo -n touch "$ABSENT"
+          fi
+          REMOTE
+          }
+
+          remote_install() {
+            local component="$1"
+            local destination="${USERS[$component]}@${HOSTS[$component]}"
+            local target="${TARGETS[$component]}"
+            local stage="${STAGES[$component]}"
+
+            ssh "$destination" bash -s -- "$target" "$stage" <<'REMOTE'
+          set -euo pipefail
+
+          TARGET="$1"
+          STAGE="$2"
+
+          sudo -n install -o root -g root -m 0755 "$STAGE" "$TARGET"
+          rm -f "$STAGE"
+          REMOTE
+          }
+
+          remote_restart() {
+            local component="$1"
+            local destination="${USERS[$component]}@${HOSTS[$component]}"
+            local service="${SERVICES[$component]}"
+
+            ssh "$destination" \
+              sudo -n systemctl restart "$service"
+
+            ssh "$destination" \
+              sudo -n systemctl is-active --quiet "$service"
+          }
+
+          remote_rollback() {
+            local component="$1"
+            local destination="${USERS[$component]}@${HOSTS[$component]}"
+            local target="${TARGETS[$component]}"
+            local service="${SERVICES[$component]}"
+
+            ssh "$destination" bash -s -- "$target" "$service" <<'REMOTE'
+          set -euo pipefail
+
+          TARGET="$1"
+          SERVICE="$2"
+          BACKUP="${TARGET}.rollback"
+          ABSENT="${TARGET}.rollback.absent"
+
+          if sudo -n test -f "$BACKUP"; then
+            sudo -n install -o root -g root -m 0755 "$BACKUP" "$TARGET"
+          elif sudo -n test -f "$ABSENT"; then
+            sudo -n rm -f "$TARGET"
+          else
+            echo "Rollback state not found for $TARGET"
+            exit 1
+          fi
+
+          sudo -n systemctl restart "$SERVICE"
+          sudo -n systemctl is-active --quiet "$SERVICE"
+
+          sudo -n rm -f "$ABSENT"
+          REMOTE
+          }
+
+          rollback_all() {
+            local failed=0
+
+            echo "Starting rollback of all components"
+
+            for COMPONENT in "${COMPONENTS[@]}"; do
+              echo "Rollback: $COMPONENT"
+
+              if ! remote_rollback "$COMPONENT"; then
+                echo "CRITICAL: rollback failed for $COMPONENT"
+                failed=1
+              fi
+            done
+
+            return "$failed"
+          }
+
+          on_exit() {
+            local status=$?
+
+            trap - EXIT
+
+            if [ "$DEPLOY_STARTED" -eq 1 ] &&
+               [ "$DEPLOY_SUCCESS" -ne 1 ]; then
+              echo "Deployment failed. Rolling back."
+
+              if ! rollback_all; then
+                echo "CRITICAL: one or more components could not be rolled back."
+              fi
+            fi
+
+            exit "$status"
+          }
+
+          trap on_exit EXIT
+
+          echo "Uploading binaries"
+
+          for COMPONENT in "${COMPONENTS[@]}"; do
+            DESTINATION="${USERS[$COMPONENT]}@${HOSTS[$COMPONENT]}"
+            STAGE="${STAGES[$COMPONENT]}"
+
+            echo "Upload: $COMPONENT"
+            scp "dist/$COMPONENT" "${DESTINATION}:${STAGE}"
+          done
+
+          echo "Preparing rollback copies"
+
+          for COMPONENT in "${COMPONENTS[@]}"; do
+            echo "Prepare: $COMPONENT"
+            remote_prepare "$COMPONENT"
+          done
+
+          DEPLOY_STARTED=1
+
+          echo "Installing binaries"
+
+          for COMPONENT in "${COMPONENTS[@]}"; do
+            echo "Install: $COMPONENT"
+            remote_install "$COMPONENT"
+          done
+
+          echo "Restarting and checking services"
+
+          for COMPONENT in "${COMPONENTS[@]}"; do
+            echo "Restart: $COMPONENT"
+            remote_restart "$COMPONENT"
+          done
+
+          DEPLOY_SUCCESS=1
+
+          echo "Cleaning rollback markers"
+
+          for COMPONENT in "${COMPONENTS[@]}"; do
+            DESTINATION="${USERS[$COMPONENT]}@${HOSTS[$COMPONENT]}"
+            TARGET="${TARGETS[$COMPONENT]}"
+
+            ssh "$DESTINATION" \
+              sudo -n rm -f "${TARGET}.rollback.absent" || \
+              echo "WARNING: could not clean rollback marker for $COMPONENT"
+          done
+
+          echo "Deployment completed successfully"

@@ -1,0 +1,163 @@
+# ============================
+# Go
+# ============================
+# Скомпилированные бинарники
+/ip_checker
+/ip_checker.exe
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Тестовые бинарники
+*.test
+
+# Выходные файлы go profile
+*.out
+
+# Зависимости (если используете vendor)
+# vendor/
+
+# Go workspace file
+go.work
+go.work.sum
+
+# ============================
+# Базы данных и ресурсы проекта
+# ============================
+# GeoIP базы MaxMind (большие бинарные файлы, скачиваются отдельно)
+*.mmdb
+GeoLite2-*.mmdb
+
+# ============================
+# Логи и временные файлы
+# ============================
+*.log
+debug.log
+ips_checked_*.log
+
+# Временные файлы
+*.tmp
+*.bak
+*.swp
+*~
+
+# ============================
+# IDE и редакторы
+# ============================
+# VS Code
+.vscode/
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+
+# JetBrains (GoLand, IntelliJ)
+.idea/
+*.iml
+*.iws
+*.ipr
+
+# Vim
+*.swp
+*.swo
+*~
+tags
+
+# Emacs
+*~
+\#*\#
+.\#*
+
+# Zed
+.zed/
+
+# ============================
+# OS-файлы
+# ============================
+# macOS
+.DS_Store
+.AppleDouble
+._*
+.Spotlight-V100
+.Trashes
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# Linux
+*~
+.directory
+.Trash-*
+
+# ============================
+# Docker и контейнеры
+# ============================
+# Docker volumes
+.docker/
+
+# ============================
+# Секреты и конфигурации
+# ============================
+# НИКОГДА не коммитить ключи и пароли
+.env
+.env.*
+config.yaml
+*.pem
+*.key
+*.crt
+secrets/
+credentials/
+
+# ============================
+# Результаты работы инструмента
+# ============================
+# JSON-отчёты (если сохраняете)
+reports/
+output/
+results_*.json
+
+# ============================
+# Прочее
+# ============================
+# Файлы с IP-адресами (могут содержать чувствительные данные)
+# ips.txt
+# ips_*.txt
+
+# Кэш зависимостей (если используете локальный кэш)
+.cache/
+
+# Приватные списки IP
+ips.txt
+ips_*.txt
+!ips.example.txt
+
+# Bot
+/rkn_bot
+.env
+ips.audit.log
+ips.txt.bak
+.ips-*.tmp
+
+# Отчёты и логи
+reports/
+logs/
+*.json.bak
+
+# Database and ML
+/data/
+*.db
+*.db-wal
+*.db-shm
+ml_dataset.csv
+
+/checkrkn-server
+
+/checkrkn-agent
+ips copy.txt
+lists/ips copy.txt
+lists/ips copy.txt
+lists/ips copy.txt

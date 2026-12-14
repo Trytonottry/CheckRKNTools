@@ -1,0 +1,49 @@
+package db
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestAgentRegistryMigrationSplitsIntoSingleStatements(t *testing.T) {
+	statements := splitMigrationStatements(agentRegistryMigration)
+	if len(statements) < 10 {
+		t.Fatalf("got %d migration statements, expected at least 10", len(statements))
+	}
+	for i, statement := range statements {
+		if strings.TrimSpace(statement) == "" {
+			t.Fatalf("statement %d is empty", i+1)
+		}
+		if strings.Contains(statement, ";") {
+			t.Fatalf("statement %d still contains a semicolon: %q", i+1, statement)
+		}
+	}
+}
+
+func TestScanJobsMigrationContainsLeaseAndIdempotencyFields(t *testing.T) {
+	for _, required := range []string{
+		"CREATE TABLE IF NOT EXISTS scan_jobs",
+		"lease_expires_at",
+		"attempt_count",
+		"max_attempts",
+		"scan_id BIGINT REFERENCES scans(id)",
+		"idx_scan_jobs_schedule_agent",
+	} {
+		if !strings.Contains(scanJobsMigration, required) {
+			t.Errorf("scan jobs migration is missing %q", required)
+		}
+	}
+}
+
+func TestScanJobsMigrationPreservesClientTimeAndDPIObservations(t *testing.T) {
+	for _, required := range []string{
+		"client_timestamp TIMESTAMPTZ",
+		"dpi_std_tls_no_sni_success",
+		"dpi_tls_client_behavior_diff",
+		"dpi_sni_behavior_diff",
+	} {
+		if !strings.Contains(scanJobsMigration, required) {
+			t.Errorf("scan jobs migration is missing %q", required)
+		}
+	}
+}

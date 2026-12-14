@@ -1,0 +1,9 @@
+[Unit]
+Description=CheckRKNTools scheduled check
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=sysadmin
+WorkingDirectory=/opt/CheckRKNTools
+ExecStart=/opt/CheckRKNTools/scripts/check_and_notify.sh /opt/CheckRKNTools/config.yaml

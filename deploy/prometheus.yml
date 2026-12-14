@@ -1,0 +1,7 @@
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: 'checkrkn_bot'
+    static_configs:
+      - targets: ['bot:8080'] # Порт, который мы откроем в Go-коде

@@ -1,0 +1,351 @@
+package db
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"ip_checker/pkg/models"
+)
+
+var (
+	ErrScanJobNotFound      = errors.New("scan job not found")
+	ErrScanJobNotAssigned   = errors.New("scan job is not assigned to this agent")
+	ErrScanJobInvalid       = errors.New("scan job is invalid")
+	ErrScanJobInvalidResult = errors.New("scan job result does not match assigned targets")
+)
+
+const (
+	scanJobClaimLeaseDuration = 2 * time.Minute
+	scanJobRunLeaseDuration   = 60 * time.Minute
+)
+
+type ScanJobRecord struct {
+	models.ScanJob
+	Status          string
+	TargetAgentID   string
+	AssignedAgentID string
+	CreatedAt       time.Time
+	ScheduledFor    time.Time
+	CompletedAt     *time.Time
+	ScanID          *int64
+	FailureReason   string
+}
+
+func (s *TSDBStore) CreateScanJob(ctx context.Context, spec models.ScanJobSpec, targetAgentID, scheduleKey, createdBy string) (string, bool, error) {
+	if err := spec.Validate(); err != nil {
+		return "", false, fmt.Errorf("%w: %v", ErrScanJobInvalid, err)
+	}
+	if len(spec.Targets) > models.MaxScanJobTargets {
+		return "", false, ErrScanJobInvalid
+	}
+	if createdBy == "" {
+		createdBy = "local-admin"
+	}
+	specJSON, err := json.Marshal(spec)
+	if err != nil {
+		return "", false, fmt.Errorf("marshal scan job spec: %w", err)
+	}
+	jobID, err := newUUID()
+	if err != nil {
+		return "", false, err
+	}
+
+	var targetAgent any
+	if targetAgentID != "" {
+		var status string
+		if err := s.pool.QueryRow(ctx, `SELECT status FROM agents WHERE id = $1`, targetAgentID).Scan(&status); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return "", false, ErrAgentNotFound
+			}
+			return "", false, fmt.Errorf("validate target agent: %w", err)
+		}
+		if status != "active" {
+			return "", false, ErrAgentNotFound
+		}
+		targetAgent = targetAgentID
+	}
+	var schedule any
+	if scheduleKey != "" {
+		schedule = scheduleKey
+	}
+	var insertedID string
+	err = s.pool.QueryRow(ctx, `
+		INSERT INTO scan_jobs (id, spec, target_agent_id, schedule_key, created_by)
+		VALUES ($1, $2::jsonb, $3, $4, $5)
+		ON CONFLICT (schedule_key, target_agent_id)
+		WHERE schedule_key IS NOT NULL AND target_agent_id IS NOT NULL
+		DO NOTHING
+		RETURNING id::text
+	`, jobID, string(specJSON), targetAgent, schedule, bounded(createdBy, 120)).Scan(&insertedID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("insert scan job: %w", err)
+	}
+	return insertedID, true, nil
+}
+
+func (s *TSDBStore) ClaimNextScanJob(ctx context.Context, agentID string) (*models.ScanJob, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin scan job claim: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	// Serialize claims per agent without taking a row lock on agents. A row
+	// lock here could deadlock with job completion, which locks scan_jobs first
+	// and then inserts scans referencing agents through a foreign key.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`, agentID); err != nil {
+		return nil, fmt.Errorf("lock agent job claims: %w", err)
+	}
+	var agentStatus string
+	if err := tx.QueryRow(ctx, `SELECT status FROM agents WHERE id = $1`, agentID).Scan(&agentStatus); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrAgentNotFound
+		}
+		return nil, fmt.Errorf("check agent for job claim: %w", err)
+	}
+	if agentStatus != "active" {
+		return nil, ErrAgentNotFound
+	}
+
+	var hasActiveJob bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM scan_jobs
+			WHERE assigned_agent_id = $1
+			  AND status IN ('leased', 'running')
+			  AND lease_expires_at > NOW()
+		)
+	`, agentID).Scan(&hasActiveJob); err != nil {
+		return nil, fmt.Errorf("check existing agent lease: %w", err)
+	}
+	if hasActiveJob {
+		if err := tx.Commit(ctx); err != nil {
+			return nil, fmt.Errorf("commit existing agent lease check: %w", err)
+		}
+		return nil, nil
+	}
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE scan_jobs
+		SET status = 'failed', completed_at = NOW(),
+		    assigned_agent_id = NULL, lease_expires_at = NULL,
+		    failure_reason = 'lease expired after maximum attempts'
+		WHERE status IN ('leased', 'running')
+		  AND lease_expires_at <= NOW()
+		  AND attempt_count >= max_attempts
+	`); err != nil {
+		return nil, fmt.Errorf("expire exhausted scan jobs: %w", err)
+	}
+
+	var job models.ScanJob
+	var specJSON []byte
+	err = tx.QueryRow(ctx, `
+		WITH candidate AS (
+			SELECT id
+			FROM scan_jobs
+			WHERE scheduled_for <= NOW()
+			  AND attempt_count < max_attempts
+			  AND (target_agent_id IS NULL OR target_agent_id = $1)
+			  AND (
+				status = 'queued'
+				OR (status IN ('leased', 'running') AND lease_expires_at <= NOW())
+			  )
+			ORDER BY scheduled_for ASC, created_at ASC
+			LIMIT 1
+			FOR UPDATE SKIP LOCKED
+		)
+		UPDATE scan_jobs AS job
+		SET status = 'leased',
+		    assigned_agent_id = $1,
+		    attempt_count = job.attempt_count + 1,
+		    lease_expires_at = NOW() + make_interval(secs => $2::double precision),
+		    started_at = NULL
+		FROM candidate
+		WHERE job.id = candidate.id
+		RETURNING job.id::text, job.spec, job.attempt_count, job.lease_expires_at
+	`, agentID, int64(scanJobClaimLeaseDuration.Seconds())).Scan(&job.ID, &specJSON, &job.Attempt, &job.LeaseExpiresAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		if err := tx.Commit(ctx); err != nil {
+			return nil, fmt.Errorf("commit empty scan job claim: %w", err)
+		}
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("claim scan job: %w", err)
+	}
+	if err := json.Unmarshal(specJSON, &job.Spec); err != nil {
+		return nil, fmt.Errorf("decode scan job %s: %w", job.ID, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit scan job claim: %w", err)
+	}
+	return &job, nil
+}
+
+func (s *TSDBStore) StartScanJob(ctx context.Context, jobID, agentID string, attempt int) error {
+	result, err := s.pool.Exec(ctx, `
+		UPDATE scan_jobs
+		SET status = 'running', started_at = COALESCE(started_at, NOW()),
+		    lease_expires_at = NOW() + make_interval(secs => $4::double precision)
+		WHERE id = $1 AND assigned_agent_id = $2 AND attempt_count = $3
+		  AND status IN ('leased', 'running') AND lease_expires_at > NOW()
+	`, jobID, agentID, attempt, int64(scanJobRunLeaseDuration.Seconds()))
+	if err != nil {
+		return fmt.Errorf("start scan job: %w", err)
+	}
+	if result.RowsAffected() != 1 {
+		return ErrScanJobNotAssigned
+	}
+	return nil
+}
+
+func (s *TSDBStore) CompleteScanJob(ctx context.Context, jobID, agentID string, attempt int, report *models.Report, source *models.SourceInfo) (bool, error) {
+	if report == nil {
+		return false, fmt.Errorf("report is nil")
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return false, fmt.Errorf("begin scan job completion: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	var status, assignedAgent string
+	var currentAttempt int
+	var specJSON []byte
+	err = tx.QueryRow(ctx, `
+		SELECT status, COALESCE(assigned_agent_id::text, ''), attempt_count, spec
+		FROM scan_jobs WHERE id = $1 FOR UPDATE
+	`, jobID).Scan(&status, &assignedAgent, &currentAttempt, &specJSON)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrScanJobNotFound
+	}
+	if err != nil {
+		return false, fmt.Errorf("load scan job for completion: %w", err)
+	}
+	if assignedAgent != agentID || currentAttempt != attempt {
+		return false, ErrScanJobNotAssigned
+	}
+	if status == "completed" {
+		if err := tx.Commit(ctx); err != nil {
+			return false, fmt.Errorf("commit duplicate scan completion: %w", err)
+		}
+		return true, nil
+	}
+	// A completed report may arrive after the run lease elapsed. It is still
+	// safe to accept while this attempt remains current: ClaimNextScanJob locks
+	// the same row and increments attempt_count before any reassignment.
+	if status != "running" {
+		return false, ErrScanJobNotAssigned
+	}
+	var spec models.ScanJobSpec
+	if err := json.Unmarshal(specJSON, &spec); err != nil {
+		return false, fmt.Errorf("decode scan job specification: %w", err)
+	}
+	if err := spec.ValidateResults(report.Results); err != nil {
+		return false, fmt.Errorf("%w: %v", ErrScanJobInvalidResult, err)
+	}
+
+	scanID, err := insertReportTx(ctx, tx, report, source)
+	if err != nil {
+		return false, err
+	}
+	result, err := tx.Exec(ctx, `
+		UPDATE scan_jobs
+		SET status = 'completed', completed_at = NOW(), scan_id = $3,
+		    lease_expires_at = NULL, failure_reason = ''
+		WHERE id = $1 AND assigned_agent_id = $2 AND attempt_count = $4
+	`, jobID, agentID, scanID, attempt)
+	if err != nil {
+		return false, fmt.Errorf("mark scan job completed: %w", err)
+	}
+	if result.RowsAffected() != 1 {
+		return false, ErrScanJobNotAssigned
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, fmt.Errorf("commit scan job completion: %w", err)
+	}
+	return false, nil
+}
+
+func (s *TSDBStore) FailScanJob(ctx context.Context, jobID, agentID string, attempt int, reason string) error {
+	reason = strings.TrimSpace(reason)
+	if len(reason) > 2000 {
+		reason = reason[:2000]
+	}
+	result, err := s.pool.Exec(ctx, `
+		UPDATE scan_jobs
+		SET status = CASE WHEN attempt_count < max_attempts THEN 'queued' ELSE 'failed' END,
+		    scheduled_for = CASE WHEN attempt_count < max_attempts
+		        THEN NOW() + make_interval(secs => LEAST(300, GREATEST(15, attempt_count * 30))::double precision)
+		        ELSE scheduled_for END,
+		    assigned_agent_id = NULL,
+		    lease_expires_at = NULL,
+		    started_at = NULL,
+		    completed_at = CASE WHEN attempt_count < max_attempts THEN NULL ELSE NOW() END,
+		    failure_reason = $4
+		WHERE id = $1 AND assigned_agent_id = $2 AND attempt_count = $3
+		  AND status IN ('leased', 'running') AND lease_expires_at > NOW()
+	`, jobID, agentID, attempt, reason)
+	if err != nil {
+		return fmt.Errorf("fail scan job: %w", err)
+	}
+	if result.RowsAffected() != 1 {
+		return ErrScanJobNotAssigned
+	}
+	return nil
+}
+
+func (s *TSDBStore) ListScanJobs(ctx context.Context, limit int) ([]ScanJobRecord, error) {
+	if limit < 1 || limit > 500 {
+		limit = 100
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT id::text, spec, status, COALESCE(target_agent_id::text, ''),
+		       COALESCE(assigned_agent_id::text, ''), created_at, scheduled_for,
+		       completed_at, scan_id, failure_reason, attempt_count, lease_expires_at
+		FROM scan_jobs
+		ORDER BY created_at DESC
+		LIMIT $1
+	`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list scan jobs: %w", err)
+	}
+	defer rows.Close()
+
+	var jobs []ScanJobRecord
+	for rows.Next() {
+		var item ScanJobRecord
+		var specJSON []byte
+		var leaseExpiresAt, completedAt *time.Time
+		var scanID *int64
+		if err := rows.Scan(
+			&item.ID, &specJSON, &item.Status, &item.TargetAgentID,
+			&item.AssignedAgentID, &item.CreatedAt, &item.ScheduledFor,
+			&completedAt, &scanID, &item.FailureReason,
+			&item.Attempt, &leaseExpiresAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan job row: %w", err)
+		}
+		if leaseExpiresAt != nil {
+			item.LeaseExpiresAt = *leaseExpiresAt
+		}
+		item.CompletedAt = completedAt
+		item.ScanID = scanID
+		if err := json.Unmarshal(specJSON, &item.Spec); err != nil {
+			return nil, fmt.Errorf("decode scan job %s: %w", item.ID, err)
+		}
+		jobs = append(jobs, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate scan jobs: %w", err)
+	}
+	return jobs, nil
+}

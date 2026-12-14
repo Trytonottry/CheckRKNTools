@@ -1,0 +1,165 @@
+
+name: CheckRKNTools Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+env:
+  FORGEJO_API: https://git.alastor.lol/api/v1
+  REPOSITORY_OWNER: EVA_LCL
+  REPOSITORY_NAME: CheckRKNTools
+
+jobs:
+  release:
+    name: Build and publish
+    runs-on: cpp-builder
+
+    steps:
+      - name: Checkout
+        uses: https://code.forgejo.org/actions/checkout@v4
+
+      - name: Install Go and tools
+        run: |
+          set -eu
+
+          GO_VERSION="$(awk '$1 == "go" { print $2; exit }' go.mod)"
+
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates curl tar jq
+
+          curl -fsSLo /tmp/go.tar.gz \
+            "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz"
+
+          tar -C /usr/local -xzf /tmp/go.tar.gz
+          rm -f /tmp/go.tar.gz
+
+          echo "/usr/local/go/bin" >> "$GITHUB_PATH"
+          export PATH="/usr/local/go/bin:$PATH"
+
+          go version
+
+      - name: Download dependencies
+        run: |
+          set -eu
+          go mod download
+          go mod verify
+
+      - name: Build release binaries
+        run: |
+          set -eu
+
+          VERSION="${GITHUB_REF_NAME}"
+          mkdir -p release
+
+          for ARCH in amd64 arm64; do
+            echo "Building linux/${ARCH}"
+
+            export GOOS=linux
+            export GOARCH="$ARCH"
+            export CGO_ENABLED=0
+
+            go build -mod=readonly -trimpath \
+              -ldflags="-s -w" \
+              -o "release/ip_checker-linux-${ARCH}" .
+
+            go build -mod=readonly -trimpath \
+              -ldflags="-s -w" \
+              -o "release/rkn_bot-linux-${ARCH}" ./bot
+
+            go build -mod=readonly -trimpath \
+              -ldflags="-s -w" \
+              -o "release/rkn-server-linux-${ARCH}" ./server
+
+            go build -mod=readonly -trimpath \
+              -ldflags="-s -w" \
+              -o "release/rkn-agent-linux-${ARCH}" ./agent
+          done
+
+          cd release
+
+          for FILE in *-linux-*; do
+            sha256sum "$FILE" > "${FILE}.sha256"
+          done
+
+          ls -lh
+
+      - name: Create Forgejo release
+        env:
+          FORGEJO_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: |
+          set -eu
+
+          TAG="${GITHUB_REF_NAME}"
+
+          case "$TAG" in
+            *-rc*|*-beta*|*-alpha*)
+              PRERELEASE=true
+              ;;
+            *)
+              PRERELEASE=false
+              ;;
+          esac
+
+          jq -n \
+            --arg tag "$TAG" \
+            --arg name "CheckRKNTools ${TAG}" \
+            --arg body "CheckRKNTools release ${TAG}" \
+            --argjson prerelease "$PRERELEASE" \
+            '{
+              tag_name: $tag,
+              name: $name,
+              body: $body,
+              draft: false,
+              prerelease: $prerelease
+            }' > /tmp/release-request.json
+
+          HTTP_CODE="$(
+            curl -sS \
+              -o /tmp/release-response.json \
+              -w "%{http_code}" \
+              -X POST \
+              -H "Authorization: token ${FORGEJO_TOKEN}" \
+              -H "Content-Type: application/json" \
+              --data-binary @/tmp/release-request.json \
+              "${FORGEJO_API}/repos/${REPOSITORY_OWNER}/${REPOSITORY_NAME}/releases"
+          )"
+
+          if [ "$HTTP_CODE" != "201" ]; then
+            echo "Release creation failed: HTTP $HTTP_CODE"
+            cat /tmp/release-response.json
+            exit 1
+          fi
+
+          RELEASE_ID="$(jq -r '.id' /tmp/release-response.json)"
+
+          test -n "$RELEASE_ID"
+          test "$RELEASE_ID" != "null"
+
+          echo "RELEASE_ID=$RELEASE_ID" >> "$GITHUB_ENV"
+
+      - name: Upload release assets
+        env:
+          FORGEJO_TOKEN: ${{ secrets.FORGEJO_TOKEN }}
+        run: |
+          set -eu
+
+          ASSETS_API="${FORGEJO_API}/repos/${REPOSITORY_OWNER}/${REPOSITORY_NAME}/releases/${RELEASE_ID}/assets"
+
+          for FILE in release/*; do
+            NAME="$(basename "$FILE")"
+
+            echo "Uploading ${NAME}"
+
+            curl -fsS \
+              -X POST \
+              -H "Authorization: token ${FORGEJO_TOKEN}" \
+              -F "attachment=@${FILE}" \
+              "${ASSETS_API}?name=${NAME}"
+
+            echo
+          done
+
+          echo "Published ${GITHUB_REF_NAME}"

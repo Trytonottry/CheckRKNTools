@@ -1,0 +1,8 @@
+# CheckRKNTools — проверка каждые 12 часов (00:00 и 12:00)
+# Установка: crontab deploy/crontab.example  (или crontab -e и вставить строку)
+
+SHELL=/bin/bash
+PATH=/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin
+MAILTO=""
+
+0 */12 * * * cd /opt/CheckRKNTools && ./scripts/check_and_notify.sh >> logs/cron.log 2>&1
