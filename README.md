@@ -39,7 +39,7 @@
 ## 🚀 Быстрый старт
 ### 1. Клонирование и зависимости
 ```bash
-git clone https://git.alastor.lol/EVA_LCL/CheckRKNTools
+git clone https://github.com/Trytonottry/CheckRKNTools
 cd CheckRKNTools
 make deps
 ```

@@ -161,3 +161,10 @@ ips copy.txt
 lists/ips copy.txt
 lists/ips copy.txt
 lists/ips copy.txt
+
+# Локальные артефакты
+*.dump
+*.patch
+*.bundle
+/bin/
+__pycache__/
