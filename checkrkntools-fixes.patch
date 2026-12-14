@@ -1,0 +1,635 @@
+diff --git a/ip_checker.go b/ip_checker.go
+--- a/ip_checker.go
++++ b/ip_checker.go
+@@ -14,6 +14,7 @@ import (
+ 	"os"
+ 	"regexp"
+ 	"strings"
++	"strconv"
+ 	"sync"
+ 	"syscall"
+ 	"time"
+@@ -48,6 +49,15 @@ type DPIAnalysis struct {
+-	BlockedByIP   bool `json:"blocked_by_ip"`
+-	BlockedBySNI  bool `json:"blocked_by_sni"`
+-	Fingerprinted bool `json:"fingerprinted"`
+-	UTLSSuccess   bool `json:"utls_success"`
+-	StdTLSSuccess bool `json:"std_tls_success"`
++	// Deprecated: a TLS handshake cannot establish an L3/L4 IP block.
++	// Kept in JSON for backwards compatibility; new code never sets it.
++	BlockedByIP bool `json:"blocked_by_ip"`
++	// Deprecated: use SNIBehaviorDiff. Different TLS outcomes are not proof
++	// of SNI filtering (virtual hosting can produce the same result).
++	BlockedBySNI bool `json:"blocked_by_sni"`
++	// Deprecated: use TLSClientBehaviorDiff; a client difference is not proof
++	// of JA3/JA4 filtering. Retained for JSON compatibility.
++	Fingerprinted          bool `json:"fingerprinted"`
++	UTLSSuccess            bool `json:"utls_success"`
++	StdTLSSuccess          bool `json:"std_tls_success"`
++	TLSWithoutSNISuccess   bool `json:"tls_without_sni_success"`
++	SNIBehaviorDiff        bool `json:"sni_behavior_diff"`
++	TLSClientBehaviorDiff  bool `json:"tls_client_behavior_diff"`
+ }
+@@ -105,4 +115,17 @@ func ClassifyError(err error) (errType, detail string) {
+ // ============== ПРОДВИНУТЫЙ АНАЛИЗ ==============
+ 
++// handshakeWithTimeout applies a read/write deadline to the established TCP
++// connection. net.Dialer.Timeout only limits connection establishment; it
++// does not limit a subsequent TLS handshake.
++func handshakeWithTimeout(conn net.Conn, timeout time.Duration, handshake func() error) error {
++	if timeout <= 0 {
++		timeout = 3 * time.Second
++	}
++	if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
++		return fmt.Errorf("set TLS handshake deadline: %w", err)
++	}
++	return handshake()
++}
++
+ // checkUTLS выполняет TLS handshake с отпечатком Chrome 120
+ func checkUTLS(ip string, port int, sni string, timeout time.Duration) bool {
+@@ -118,6 +141,6 @@ func checkUTLS(ip string, port int, sni string, timeout time.Duration) bool {
+ 		InsecureSkipVerify: true,
+ 	}
+ 	uconn := utls.UClient(conn, config, utls.HelloChrome_120)
+-	err = uconn.Handshake()
++	err = handshakeWithTimeout(conn, timeout, uconn.Handshake)
+ 	return err == nil
+ }
+@@ -135,7 +158,22 @@ func checkStdTLS(ip string, port int, sni string, timeout time.Duration) bool {
+ 		InsecureSkipVerify: true,
+ 	})
+-	err = tlsConn.Handshake()
++	err = handshakeWithTimeout(conn, timeout, tlsConn.Handshake)
+ 	return err == nil
+ }
++
++func classifyDPIResults(stdTLSSuccess, utlsSuccess, tlsWithoutSNISuccess bool) DPIAnalysis {
++	return DPIAnalysis{
++		StdTLSSuccess:        stdTLSSuccess,
++		UTLSSuccess:          utlsSuccess,
++		TLSWithoutSNISuccess: tlsWithoutSNISuccess,
++		// A difference between SNI and no-SNI handshakes is observable, but
++		// may be ordinary virtual hosting. Do not label it a confirmed block.
++		SNIBehaviorDiff: stdTLSSuccess != tlsWithoutSNISuccess,
++		// A difference between TLS implementations is observable, but does not
++		// establish JA3/JA4 filtering. The direction of the difference is irrelevant.
++		TLSClientBehaviorDiff: stdTLSSuccess != utlsSuccess,
++	}
++}
++
+ // analyzeDPI сравнивает поведение std lib TLS и uTLS с разными SNI
+ func analyzeDPI(ip string, port int, targetDomain string, timeout time.Duration) DPIAnalysis {
+@@ -147,15 +185,10 @@ func analyzeDPI(ip string, port int, targetDomain string, timeout time.Duration
+ 	// 1. uTLS с целевым SNI (имитация Chrome)
+-	res.UTLSSuccess = checkUTLS(ip, port, targetDomain, timeout)
++	utlsSuccess := checkUTLS(ip, port, targetDomain, timeout)
+ 
+ 	// 2. std lib TLS с целевым SNI (стандартный Go-клиент)
+-	res.StdTLSSuccess = checkStdTLS(ip, port, targetDomain, timeout)
+-	// 3. std lib TLS БЕЗ SNI (проверка блокировки по чистому IP)
+-	ipBlocked := !checkStdTLS(ip, port, "", timeout)
+-
+-	res.BlockedByIP = ipBlocked
+-	res.BlockedBySNI = !res.StdTLSSuccess && !ipBlocked
+-	// Если std lib блокируется, а uTLS проходит — значит DPI ловит на JA3/JA4 фингерпринте
+-	res.Fingerprinted = !res.StdTLSSuccess && res.UTLSSuccess
+-
+-	return res
++	stdTLSSuccess := checkStdTLS(ip, port, targetDomain, timeout)
++	// 3. std lib TLS без SNI. Успех/неуспех сам по себе не доказывает IP-block.
++	tlsWithoutSNISuccess := checkStdTLS(ip, port, "", timeout)
++
++	return classifyDPIResults(stdTLSSuccess, utlsSuccess, tlsWithoutSNISuccess)
+ }
+@@ -293,4 +326,131 @@ type probeConfig struct {
+ 	throttleInterval time.Duration
+ }
+ 
++type probeTarget struct {
++	IP   string
++	Port int // 0 means use the global -ports list
++}
++
++// parseProbeTarget accepts an IP, "IP PORT", "IP:PORT", or
++// "[IPv6]:PORT". Blank lines and comments are ignored.
++func parseProbeTarget(line string) (probeTarget, error) {
++	line = strings.TrimSpace(strings.SplitN(line, "#", 2)[0])
++	if line == "" {
++		return probeTarget{}, nil
++	}
++
++	fields := strings.Fields(line)
++	var rawIP, rawPort string
++	switch len(fields) {
++	case 1:
++		token := fields[0]
++		if host, port, err := net.SplitHostPort(token); err == nil {
++			rawIP, rawPort = host, port
++		} else {
++			rawIP = token
++			if strings.HasPrefix(rawIP, "[") && strings.HasSuffix(rawIP, "]") {
++				rawIP = strings.TrimSuffix(strings.TrimPrefix(rawIP, "["), "]")
++			}
++		}
++	case 2:
++		rawIP, rawPort = fields[0], fields[1]
++		if strings.HasPrefix(rawIP, "[") && strings.HasSuffix(rawIP, "]") {
++			rawIP = strings.TrimSuffix(strings.TrimPrefix(rawIP, "["), "]")
++		}
++	default:
++		return probeTarget{}, fmt.Errorf("expected IP, IP PORT, or IP:PORT")
++	}
++
++	if net.ParseIP(rawIP) == nil {
++		return probeTarget{}, fmt.Errorf("invalid IP address %q", rawIP)
++	}
++
++	target := probeTarget{IP: rawIP}
++	if rawPort != "" {
++		port, err := strconv.Atoi(rawPort)
++		if err != nil || port < 1 || port > 65535 {
++			return probeTarget{}, fmt.Errorf("invalid TCP port %q (expected 1..65535)", rawPort)
++		}
++		target.Port = port
++	}
++	return target, nil
++}
++
++func parsePortList(raw string) ([]int, error) {
++	if strings.TrimSpace(raw) == "" {
++		return nil, fmt.Errorf("port list is empty")
++	}
++
++	ports := make([]int, 0)
++	seen := make(map[int]struct{})
++	for _, value := range strings.Split(raw, ",") {
++		value = strings.TrimSpace(value)
++		port, err := strconv.Atoi(value)
++		if err != nil || port < 1 || port > 65535 {
++			return nil, fmt.Errorf("invalid TCP port %q (expected 1..65535)", value)
++		}
++		if _, ok := seen[port]; ok {
++			continue
++		}
++		seen[port] = struct{}{}
++		ports = append(ports, port)
++	}
++	if len(ports) == 0 {
++		return nil, fmt.Errorf("no valid TCP ports")
++	}
++	return ports, nil
++}
++
++func loadProbeTargets(filePath, inline string) ([]probeTarget, error) {
++	if filePath != "" && strings.TrimSpace(inline) != "" {
++		return nil, fmt.Errorf("use either -file or -ips, not both")
++	}
++
++	targets := make([]probeTarget, 0)
++	appendTarget := func(value, source string) error {
++		target, err := parseProbeTarget(value)
++		if err != nil {
++			return fmt.Errorf("%s: %w", source, err)
++		}
++		if target.IP != "" {
++			targets = append(targets, target)
++		}
++		return nil
++	}
++
++	if filePath != "" {
++		file, err := os.Open(filePath)
++		if err != nil {
++			return nil, fmt.Errorf("open target file: %w", err)
++		}
++		defer file.Close()
++
++		scanner := bufio.NewScanner(file)
++		scanner.Buffer(make([]byte, 4096), 1024*1024)
++		lineNumber := 0
++		for scanner.Scan() {
++			lineNumber++
++			if err := appendTarget(scanner.Text(), fmt.Sprintf("%s:%d", filePath, lineNumber)); err != nil {
++				return nil, err
++			}
++		}
++		if err := scanner.Err(); err != nil {
++			return nil, fmt.Errorf("read target file: %w", err)
++		}
++	} else if strings.TrimSpace(inline) != "" {
++		for index, value := range strings.Split(inline, ",") {
++			if err := appendTarget(value, fmt.Sprintf("-ips item %d", index+1)); err != nil {
++				return nil, err
++			}
++		}
++	} else {
++		return nil, fmt.Errorf("specify -file or -ips")
++	}
++
++	if len(targets) == 0 {
++		return nil, fmt.Errorf("target list is empty")
++	}
++	return targets, nil
++}
++
+ func probeIP(ip string, port int, cfg probeConfig) ProbeResult {
+@@ -311,5 +471,5 @@ func probeIP(ip string, port int, cfg probeConfig) ProbeResult {
+ 	}
+ 	// 2. Продвинутый анализ
+-	if port == 443 && cfg.testDPI && cfg.targetDomain != "" {
++	if res.IsAlive && port == 443 && cfg.testDPI && cfg.targetDomain != "" {
+ 		res.DPI = analyzeDPI(ip, port, cfg.targetDomain, cfg.timeout)
+ 	}
+@@ -374,36 +534,34 @@ func main() {
+ 	outputFile := flag.String("o", "", "Путь к JSON-файлу для сохранения отчёта")
+ 	flag.Parse()
+-	var targets []string
+-	if *filePath != "" {
+-		f, err := os.Open(*filePath)
+-		if err != nil {
+-			fmt.Fprintf(os.Stderr, "Ошибка файла: %v\n", err)
+-			os.Exit(1)
+-		}
+-		defer f.Close()
+-		sc := bufio.NewScanner(f)
+-		for sc.Scan() {
+-			if ip := strings.TrimSpace(sc.Text()); ip != "" {
+-				targets = append(targets, ip)
+-			}
+-		}
+-	} else if *ipsFlag != "" {
+-		targets = strings.Split(*ipsFlag, ",")
+-	} else {
+-		fmt.Fprintln(os.Stderr, "Укажите -file или -ips")
+-		os.Exit(1)
+-	}
++	targets, err := loadProbeTargets(*filePath, *ipsFlag)
++	if err != nil {
++		fmt.Fprintf(os.Stderr, "Ошибка списка целей: %v\n", err)
++		os.Exit(1)
++	}
+ 	if *testDPI && *targetDomain == "" {
+ 		fmt.Fprintln(os.Stderr, "Ошибка: для флага -dpi необходимо указать -domain")
+ 		os.Exit(1)
+ 	}
+ 
+-	ports := []int{}
+-	for _, p := range strings.Split(*portsFlag, ",") {
+-		var port int
+-		fmt.Sscanf(strings.TrimSpace(p), "%d", &port)
+-		if port > 0 {
+-			ports = append(ports, port)
+-		}
++	ports, err := parsePortList(*portsFlag)
++	if err != nil {
++		fmt.Fprintf(os.Stderr, "Ошибка списка портов: %v\n", err)
++		os.Exit(1)
+ 	}
+-	fmt.Fprintf(os.Stderr, "🔍 Анализ %d адресов × %d портов\n", len(targets), len(ports))
++	effectivePorts := make([]int, 0, len(ports))
++	seenPorts := make(map[int]struct{})
++	totalProbes := 0
++	for _, target := range targets {
++		targetPorts := ports
++		if target.Port != 0 {
++			targetPorts = []int{target.Port}
++		}
++		totalProbes += len(targetPorts)
++		for _, port := range targetPorts {
++			if _, exists := seenPorts[port]; !exists {
++				seenPorts[port] = struct{}{}
++				effectivePorts = append(effectivePorts, port)
++			}
++		}
++	}
++	fmt.Fprintf(os.Stderr, "🔍 Анализ %d IP-адресов, %d проверок TCP\n", len(targets), totalProbes)
+@@ -427,5 +585,9 @@ func main() {
+ 	if *workers < 1 {
+ 		fmt.Fprintln(os.Stderr, "Ошибка: -workers должен быть больше нуля")
+ 		os.Exit(1)
+ 	}
++	if *timeout <= 0 {
++		fmt.Fprintln(os.Stderr, "Ошибка: -timeout должен быть больше нуля")
++		os.Exit(1)
++	}
+ 	type probeJob struct {
+@@ -448,7 +610,11 @@ func main() {
+ 	}
+ 	go func() {
+-		for _, ip := range targets {
+-			for _, port := range ports {
+-				jobs <- probeJob{ip: ip, port: port}
++		for _, target := range targets {
++			targetPorts := ports
++			if target.Port != 0 {
++				targetPorts = []int{target.Port}
++			}
++			for _, port := range targetPorts {
++				jobs <- probeJob{ip: target.IP, port: port}
+ 			}
+ 		}
+@@ -474,1 +640,1 @@ func main() {
+-				Ports:     ports,
++				Ports:     effectivePorts,
+@@ -499,2 +665,2 @@ func countAnomalies(results []ProbeResult) int {
+-		if !r.IsAlive || r.DPI.Fingerprinted || r.DPI.BlockedByIP ||
+-			r.DPI.BlockedBySNI || r.Throttle.IsThrottled || r.IsRKNInfra {
++		if !r.IsAlive || r.DPI.TLSClientBehaviorDiff || r.DPI.SNIBehaviorDiff ||
++			r.Throttle.IsThrottled || r.IsRKNInfra {
+@@ -538,1 +704,1 @@ func printReport(results []ProbeResult, showDPI, showThrottle bool) {
+-		"IP", "PORT", "STATE", "LATENCY", "DIAGNOSIS", "OSINT")
++		"IP", "PORT", "STATE", "TCP ms", "DIAGNOSIS", "OSINT")
+@@ -552,1 +718,1 @@ func printReport(results []ProbeResult, showDPI, showThrottle bool) {
+-		latency := fmt.Sprintf("%.0f ms", r.TotalMs)
++		latency := fmt.Sprintf("%.1f ms", r.TCPHandshakeMs)
+@@ -593,4 +759,4 @@ func buildDiagnosis(r ProbeResult, showDPI, showThrottle bool) string {
+ 	if showDPI {
+-		if r.DPI.Fingerprinted {
++		if r.DPI.TLSClientBehaviorDiff {
+-			parts = append(parts, "\033[33m[JA3-FP]\033[0m")
++			parts = append(parts, "\033[33m[TLS-CLIENT-DIFF]\033[0m")
+ 		}
+@@ -600,6 +766,3 @@ func buildDiagnosis(r ProbeResult, showDPI, showThrottle bool) string {
+-		if r.DPI.BlockedBySNI {
+-			parts = append(parts, "\033[31m[SNI-BLK]\033[0m")
+-		}
+-		if r.DPI.BlockedByIP {
+-			parts = append(parts, "\033[31m[IP-BLK]\033[0m")
++		if r.DPI.SNIBehaviorDiff {
++			parts = append(parts, "\033[36m[SNI-DIFF]\033[0m")
+ 		}
+@@ -634,2 +797,2 @@ func filterAnomalies(results []ProbeResult) []ProbeResult {
+-		if !r.IsAlive || r.DPI.Fingerprinted || r.DPI.BlockedByIP ||
+-			r.DPI.BlockedBySNI || r.Throttle.IsThrottled || r.IsRKNInfra {
++		if !r.IsAlive || r.DPI.TLSClientBehaviorDiff || r.DPI.SNIBehaviorDiff ||
++			r.Throttle.IsThrottled || r.IsRKNInfra {
+@@ -660,15 +823,9 @@ func printAnomalyCard(r ProbeResult, showDPI, showThrottle bool) {
+-	if showDPI && (r.DPI.Fingerprinted || r.DPI.BlockedBySNI || r.DPI.BlockedByIP) {
++	if showDPI && (r.DPI.TLSClientBehaviorDiff || r.DPI.SNIBehaviorDiff) {
+ 		fmt.Printf("  \033[1;37m│\033[0m\n")
+-		fmt.Printf("  \033[1;37m│\033[0m  \033[1;33mМеханизм блокировки:\033[0m\n")
+-		if r.DPI.BlockedByIP {
+-			fmt.Printf("  \033[1;37m│\033[0m    • \033[31mL3/L4 IP-block\033[0m — пакеты дропаются по IP (ТСПУ/фаервол)\n")
+-			fmt.Printf("  \033[1;37m│\033[0m      → Обход: смена IP, туннелирование (WireGuard/Shadowsocks)\n")
+-		}
+-		if r.DPI.BlockedBySNI {
+-			fmt.Printf("  \033[1;37m│\033[0m    • \033[31mL7 SNI-block\033[0m — DPI анализирует Server Name Indication\n")
+-			fmt.Printf("  \033[1;37m│\033[0m      → Обход: ECH (Encrypted Client Hello), DoH-проксирование\n")
++		fmt.Printf("  \033[1;37m│\033[0m  \033[1;33mНаблюдения TLS:\033[0m\n")
++		if r.DPI.SNIBehaviorDiff {
++			fmt.Printf("  \033[1;37m│\033[0m    • TLS-результат зависит от SNI; возможны virtual hosting или фильтрация. Это не доказательство блокировки.\n")
+ 		}
+-		if r.DPI.Fingerprinted {
++		if r.DPI.TLSClientBehaviorDiff {
+-			fmt.Printf("  \033[1;37m│\033[0m    • \033[33mJA3/JA4 fingerprint\033[0m — ИИ ловит отпечаток Go TLS\n")
+-			fmt.Printf("  \033[1;37m│\033[0m      → Обход: uTLS (HelloChrome_120), рандомизация ClientHello\n")
++			fmt.Printf("  \033[1;37m│\033[0m    • std TLS и Chrome-like uTLS дали разные результаты; возможна зависимость от ClientHello, но JA3/JA4-фильтрация не доказана.\n")
+ 		}
+@@ -686,13 +843,10 @@ func printAnomalyCard(r ProbeResult, showDPI, showThrottle bool) {
+-// Рекомендация по обходу
++// Рекомендация по дальнейшей диагностике
+ 	fmt.Printf("  \033[1;37m│\033[0m\n")
+ 	fmt.Printf("  \033[1;37m└─\033[0m  \033[1;32mРекомендация:\033[0m %s\n", recommendBypass(r))
+ }
+ func recommendBypass(r ProbeResult) string {
+-	if r.DPI.BlockedByIP {
+-		return "Использовать туннель с обфускацией (VLESS Reality, WireGuard + obfs)"
+-	}
+-	if r.DPI.BlockedBySNI {
+-		return "Включить ECH или проксировать через DoH/HTTPS-прокси"
++	if r.DPI.SNIBehaviorDiff {
++		return "Проверить ожидаемый SNI и конфигурацию TLS virtual host; результат не доказывает фильтрацию"
+ 	}
+-	if r.DPI.Fingerprinted {
++	if r.DPI.TLSClientBehaviorDiff {
+-		return "Заменить std crypto/tls на uTLS с HelloChrome_120"
++		return "Повторить тест на контрольном endpoint: различие TLS-клиентов само по себе не доказывает JA3/JA4-фильтрацию"
+@@ -712,3 +866,2 @@ func printStats(results []ProbeResult) {
+-	fingerprinted := 0
+-	sniBlocked := 0
+-	ipBlocked := 0
++	tlsClientDiff := 0
++	sniDiff := 0
+@@ -723,2 +876,2 @@ func printStats(results []ProbeResult) {
+-		if r.DPI.Fingerprinted {
+-			fingerprinted++
++		if r.DPI.TLSClientBehaviorDiff {
++			tlsClientDiff++
+@@ -726,5 +879,2 @@ func printStats(results []ProbeResult) {
+-		if r.DPI.BlockedBySNI {
+-			sniBlocked++
+-		}
+-		if r.DPI.BlockedByIP {
+-			ipBlocked++
++		if r.DPI.SNIBehaviorDiff {
++			sniDiff++
+@@ -744,4 +894,4 @@ func printStats(results []ProbeResult) {
+-	fmt.Printf("  \033[33mJA3/JA4 fingerprint:\033[0m %d\n", fingerprinted)
+-	fmt.Printf("  \033[31mSNI-block:\033[0m           %d\n", sniBlocked)
+-	fmt.Printf("  \033[31mIP-block:\033[0m             %d\n", ipBlocked)
++	fmt.Printf("  \033[33mTLS client behavior difference:\033[0m %d\n", tlsClientDiff)
++	fmt.Printf("  \033[36mSNI-dependent TLS response:\033[0m              %d\n", sniDiff)
++	fmt.Println("  IP-block: не определяется TLS handshake и не классифицируется этим тестом")
+ 	fmt.Printf("  \033[35mThrottled:\033[0m            %d\n", throttled)
+diff --git a/ip_checker_test.go b/ip_checker_test.go
+new file mode 100644
+--- /dev/null
++++ b/ip_checker_test.go
+@@ -0,0 +1,196 @@
++package main
++
++import (
++	"errors"
++	"net"
++	"os"
++	"path/filepath"
++	"testing"
++	"time"
++)
++
++func TestHandshakeWithTimeout(t *testing.T) {
++	client, server := net.Pipe()
++	defer client.Close()
++	defer server.Close()
++
++	started := time.Now()
++	err := handshakeWithTimeout(client, 40*time.Millisecond, func() error {
++		var buffer [1]byte
++		_, readErr := client.Read(buffer[:])
++		return readErr
++	})
++
++	if err == nil {
++		t.Fatal("expected handshake to time out")
++	}
++	var netErr net.Error
++	if !errors.As(err, &netErr) || !netErr.Timeout() {
++		t.Fatalf("expected timeout network error, got %T: %v", err, err)
++	}
++	if elapsed := time.Since(started); elapsed > 500*time.Millisecond {
++		t.Fatalf("handshake deadline was not respected: elapsed %s", elapsed)
++	}
++}
++
++func TestTLSChecksRespectHandshakeTimeout(t *testing.T) {
++	listener, err := net.Listen("tcp", "127.0.0.1:0")
++	if err != nil {
++		t.Fatalf("listen: %v", err)
++	}
++	defer listener.Close()
++
++	serverDone := make(chan struct{})
++	defer close(serverDone)
++	go func() {
++		for {
++			conn, acceptErr := listener.Accept()
++			if acceptErr != nil {
++				return
++			}
++			go func() {
++				defer conn.Close()
++				<-serverDone // Accept TCP, but never answer the TLS ClientHello.
++			}()
++		}
++	}()
++
++	port := listener.Addr().(*net.TCPAddr).Port
++	checks := []struct {
++		name string
++		fn   func(string, int, string, time.Duration) bool
++	}{
++		{name: "crypto/tls", fn: checkStdTLS},
++		{name: "uTLS", fn: checkUTLS},
++	}
++	for _, check := range checks {
++		t.Run(check.name, func(t *testing.T) {
++			result := make(chan bool, 1)
++			go func() {
++				result <- check.fn("127.0.0.1", port, "example.test", 60*time.Millisecond)
++			}()
++			select {
++			case success := <-result:
++				if success {
++					t.Fatal("silent TLS server unexpectedly completed handshake")
++				}
++			case <-time.After(500 * time.Millisecond):
++				t.Fatal("TLS check exceeded handshake deadline")
++			}
++		})
++	}
++}
++
++func TestClassifyDPIResultsDoesNotClaimIPBlock(t *testing.T) {
++	got := classifyDPIResults(false, false, false)
++	if got.BlockedByIP || got.BlockedBySNI || got.SNIBehaviorDiff || got.TLSClientBehaviorDiff {
++		t.Fatalf("inconclusive TLS failures must not be classified as blocks: %+v", got)
++	}
++}
++
++func TestClassifyDPIResultsDetectsObservationsNotCertainty(t *testing.T) {
++	got := classifyDPIResults(false, false, true)
++	if !got.SNIBehaviorDiff {
++		t.Fatalf("expected SNI-dependent TLS observation: %+v", got)
++	}
++	if got.BlockedBySNI || got.BlockedByIP {
++		t.Fatalf("SNI difference must not be reported as a confirmed block: %+v", got)
++	}
++
++	fingerprint := classifyDPIResults(false, true, false)
++	if !fingerprint.TLSClientBehaviorDiff {
++		t.Fatalf("expected TLS-client behavior difference: %+v", fingerprint)
++	}
++	if fingerprint.BlockedByIP || fingerprint.BlockedBySNI {
++		t.Fatalf("client-hello difference must not be reported as an IP/SNI block: %+v", fingerprint)
++	}
++
++	reverseFingerprint := classifyDPIResults(true, false, true)
++	if !reverseFingerprint.TLSClientBehaviorDiff {
++		t.Fatalf("TLS-client behavior difference must be detected in either direction: %+v", reverseFingerprint)
++	}
++	reverseSNI := classifyDPIResults(true, true, false)
++	if !reverseSNI.SNIBehaviorDiff {
++		t.Fatalf("SNI behavior difference must be detected in either direction: %+v", reverseSNI)
++	}
++}
++
++func TestParseProbeTarget(t *testing.T) {
++	tests := []struct {
++		name     string
++		input    string
++		wantIP   string
++		wantPort int
++		wantErr  bool
++	}{
++		{name: "IPv4 uses global ports", input: "8.8.8.8", wantIP: "8.8.8.8"},
++		{name: "space separated port", input: "104.20.42.91 80", wantIP: "104.20.42.91", wantPort: 80},
++		{name: "colon separated port", input: "1.1.1.1:443", wantIP: "1.1.1.1", wantPort: 443},
++		{name: "IPv6 with port", input: "[2001:db8::1]:8443", wantIP: "2001:db8::1", wantPort: 8443},
++		{name: "bare IPv6", input: "2001:db8::1", wantIP: "2001:db8::1"},
++		{name: "comment", input: "  # target list", wantIP: ""},
++		{name: "inline comment", input: "8.8.8.8 # resolver", wantIP: "8.8.8.8"},
++		{name: "invalid IP", input: "not-an-ip", wantErr: true},
++		{name: "invalid port", input: "8.8.8.8 70000", wantErr: true},
++		{name: "extra fields", input: "8.8.8.8 443 extra", wantErr: true},
++	}
++
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			got, err := parseProbeTarget(tt.input)
++			if (err != nil) != tt.wantErr {
++				t.Fatalf("parseProbeTarget() error = %v, wantErr %v", err, tt.wantErr)
++			}
++			if err != nil {
++				return
++			}
++			if got.IP != tt.wantIP || got.Port != tt.wantPort {
++				t.Fatalf("parseProbeTarget() = %+v, want IP=%q Port=%d", got, tt.wantIP, tt.wantPort)
++			}
++		})
++	}
++}
++
++func TestParsePortList(t *testing.T) {
++	ports, err := parsePortList("443, 80,443")
++	if err != nil {
++		t.Fatalf("parsePortList() error = %v", err)
++	}
++	if len(ports) != 2 || ports[0] != 443 || ports[1] != 80 {
++		t.Fatalf("unexpected ports: %#v", ports)
++	}
++	if _, err := parsePortList("443,70000"); err == nil {
++		t.Fatal("expected out-of-range port to fail")
++	}
++}
++
++func TestLoadProbeTargets(t *testing.T) {
++	dir := t.TempDir()
++	path := filepath.Join(dir, "ips.txt")
++	content := "8.8.8.8\n104.20.42.91 80\n[2001:db8::1]:443\n"
++	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
++		t.Fatal(err)
++	}
++
++	targets, err := loadProbeTargets(path, "")
++	if err != nil {
++		t.Fatalf("loadProbeTargets() error = %v", err)
++	}
++	if len(targets) != 3 {
++		t.Fatalf("got %d targets, want 3", len(targets))
++	}
++	if targets[1].IP != "104.20.42.91" || targets[1].Port != 80 {
++		t.Fatalf("explicit port was not parsed: %+v", targets[1])
++	}
++}
++
++func TestLoadProbeTargetsReportsInvalidLine(t *testing.T) {
++	dir := t.TempDir()
++	path := filepath.Join(dir, "ips.txt")
++	if err := os.WriteFile(path, []byte("8.8.8.8\nnot-an-ip\n"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := loadProbeTargets(path, ""); err == nil {
++		t.Fatal("expected invalid target line to fail")
++	}
++}

@@ -1,0 +1,11 @@
+[Unit]
+Description=Run CheckRKNTools every 12 hours
+
+[Timer]
+OnCalendar=*-*-* 00,12:00:00
+Persistent=true
+RandomizedDelaySec=300
+Unit=checkrkn-check.service
+
+[Install]
+WantedBy=timers.target

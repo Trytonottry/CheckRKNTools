@@ -1,0 +1,3231 @@
+diff --git a/.gitignore b/.gitignore
+index 3b68b5da0e82f54e0af50cf7c3e253286c3e0781..ed594ce6007ec0ce5b783188cf4fec76cc3d4726 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -153,3 +153,7 @@ logs/
+ *.db-wal
+ *.db-shm
+ ml_dataset.csv
++
++/checkrkn-server
++
++/checkrkn-agent
+diff --git a/Makefile b/Makefile
+index 5103c6ad10f4cec1a6c17bb077963e7db94bfffe..24c8f3b5501164874472f8779622ef2302a5ea63 100644
+--- a/Makefile
++++ b/Makefile
+@@ -1,9 +1,11 @@
+ 
+ BINARY_NAME=ip_checker
+ BOT_NAME=rkn_bot
++SERVER_NAME=checkrkn-server
++AGENT_NAME=checkrkn-agent
+ GO_FILES=ip_checker.go
+ 
+-.PHONY: all build deps build-bot build-all run-full run-quick bot notify install-cron install-systemd clean help
++.PHONY: all build deps build-bot build-server build-agent build-all run-full run-quick bot server agent notify install-cron install-systemd clean help
+ 
+ all: build
+ 
+@@ -24,8 +26,19 @@ build-bot: deps
+ 	@go build -ldflags="-s -w" -o $(BOT_NAME) ./bot
+ 	@echo "✅ Собрано"
+ 
+-# 4. Сборка всего
+-build-all: build build-bot
++# 4. Сборка центрального сервера и клиентского агента
++build-server: deps
++	@echo "🖥️  Сборка $(SERVER_NAME)..."
++	@go build -ldflags="-s -w" -o $(SERVER_NAME) ./server
++	@echo "✅ Собрано"
++
++build-agent: deps
++	@echo "📡 Сборка $(AGENT_NAME)..."
++	@go build -ldflags="-s -w" -o $(AGENT_NAME) ./agent
++	@echo "✅ Собрано"
++
++# 5. Сборка всего
++build-all: build build-bot build-server build-agent
+ 
+ # 5. Запуски чекера
+ run-full: build
+@@ -34,10 +47,16 @@ run-full: build
+ run-quick: build
+ 	@./$(BINARY_NAME) -file ips.txt -ports 443 -dpi -domain "youtube.com" -throttle
+ 
+-# 6. Управление ботом
+-bot: build-all
++# 6. Управление приложениями
++bot: build-bot
+ 	@./$(BOT_NAME) -config config.yaml
+ 
++server: build-server
++	@./$(SERVER_NAME) -config config.yaml
++
++agent: build-agent
++	@./$(AGENT_NAME) -config deploy/agent.yaml
++
+ notify: build-all
+ 	@./scripts/check_and_notify.sh
+ 
+@@ -51,22 +70,27 @@ install-systemd: build-all
+ 	@sudo cp deploy/checkrkn-*.service deploy/checkrkn-*.timer /etc/systemd/system/ 2>/dev/null || true
+ 	@sudo systemctl daemon-reload
+ 	@sudo systemctl enable --now checkrkn-bot.service checkrkn-check.timer 2>/dev/null || true
++	@if [ -f /etc/checkrkntools/config.yaml ]; then sudo systemctl enable --now checkrkn-server.service; fi
+ 	@systemctl list-timers 'checkrkn-*' 2>/dev/null || true
+ 
+ # 8. Очистка и помощь
+ clean:
+ 	@echo "🧹 Очистка..."
+-	@rm -f $(BINARY_NAME) $(BOT_NAME) report.json
++	@rm -f $(BINARY_NAME) $(BOT_NAME) $(SERVER_NAME) $(AGENT_NAME) report.json
+ 	@echo "✅ Очищено"
+ 
+ help:
+ 	@echo "Доступные команды:"
+ 	@echo "  make build         - собрать чекер"
+-	@echo "  make build-bot     - собрать телеграм-бота"
++	@echo "  make build-bot     - собрать Telegram-бота"
++	@echo "  make build-server  - собрать API-сервер"
++	@echo "  make build-agent   - собрать клиентский агент"
+ 	@echo "  make build-all     - собрать всё"
+ 	@echo "  make run-full      - полный анализ с сохранением в report.json"
+ 	@echo "  make run-quick     - быстрый анализ"
+-	@echo "  make bot           - запустить демона бота"
++	@echo "  make bot           - запустить Telegram-бота"
++	@echo "  make server        - запустить API-сервер"
++	@echo "  make agent         - запустить клиентский агент"
+ 	@echo "  make notify        - разовый запуск проверки и рассылки"
+ 	@echo "  make install-cron  - установить задачу в crontab"
+ 	@echo "  make clean         - удалить бинарники"
+diff --git a/README.md b/README.md
+index 216dbf9728ff4b58016067b442478aaec27e31c0..aab69c5dcbf276cee22e4f728aae6311eaef2157 100644
+--- a/README.md
++++ b/README.md
+@@ -90,3 +90,10 @@ MIT License. См. файл LICENSE.
+ 
+ Сделано для понимания сетевой безопасности, а не для её нарушения. 🕊
+ </div>
++
++## Distributed agents
++
++The project includes an initial Control Plane and Agent Registry implementation. See
++[`docs/AGENT_REGISTRY.md`](docs/AGENT_REGISTRY.md) for enrollment, heartbeat, token revocation,
++reverse-proxy setup, and agent installation. Remote job scheduling and scan execution are not yet
++implemented; authenticated agents currently register and report liveness/network observations.
+diff --git a/agent/main.go b/agent/main.go
+index 7edff65320072a1220bf7c8813ac2eaf01f6f587..3c6808e0a38ee32567ad7833a9540b89f665dc14 100644
+--- a/agent/main.go
++++ b/agent/main.go
+@@ -2,118 +2,407 @@ package main
+ 
+ import (
+ 	"bytes"
++	"context"
++	"crypto/rand"
++	"encoding/base64"
++	"encoding/hex"
+ 	"encoding/json"
++	"errors"
++	"flag"
+ 	"fmt"
++	"io"
+ 	"log"
++	"net"
+ 	"net/http"
++	"net/url"
+ 	"os"
+-	"os/exec"
++	"os/signal"
++	"path/filepath"
++	"runtime"
+ 	"strings"
++	"syscall"
+ 	"time"
+ 
++	"gopkg.in/yaml.v3"
+ 	"ip_checker/pkg/db"
+ 	"ip_checker/pkg/models"
+ )
+ 
+-const (
+-	ServerURL    = "https://your-server.com/api/v1"
+-	AgentToken   = "probe-moscow-01"
+-	CheckerBin   = "./ip_checker"
+-	PollInterval = 15 * time.Minute
+-)
++const agentVersion = "0.2.0"
++
++type agentConfig struct {
++	Server struct {
++		URL string `yaml:"url"`
++	} `yaml:"server"`
++	Agent struct {
++		Name                string `yaml:"name"`
++		EnrollmentTokenFile string `yaml:"enrollment_token_file"`
++		StateFile           string `yaml:"state_file"`
++		HeartbeatInterval   string `yaml:"heartbeat_interval"`
++		NetworkPollInterval string `yaml:"network_poll_interval"`
++		AllowInsecureHTTP   bool   `yaml:"allow_insecure_http"`
++	} `yaml:"agent"`
++}
++
++type agentState struct {
++	AgentID             string    `json:"agent_id,omitempty"`
++	AgentToken          string    `json:"agent_token"`
++	EnrollmentRequestID string    `json:"enrollment_request_id,omitempty"`
++	PendingEnrollment   bool      `json:"pending_enrollment,omitempty"`
++	Name                string    `json:"name,omitempty"`
++	CreatedAt           time.Time `json:"created_at,omitempty"`
++}
++
++type agentRuntime struct {
++	cfg      agentConfig
++	state    agentState
++	client   *httpClient
++	metadata models.AgentMetadata
++}
++
++// A narrow wrapper keeps request timeout policy in one place.
++type httpClient struct {
++	client *http.Client
++	base   string
++}
+ 
+ func main() {
+-	log.Println("📡 Agent started. Polling server every", PollInterval)
++	configPath := flag.String("config", "agent.yaml", "Path to agent YAML configuration")
++	flag.Parse()
+ 
+-	for {
+-		runCheckCycle()
+-		time.Sleep(PollInterval)
++	cfg, err := loadAgentConfig(*configPath)
++	if err != nil {
++		log.Fatal(err)
+ 	}
+-}
+ 
+-func runCheckCycle() {
+-	task := getDefaultTask()
++	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
++	defer cancel()
+ 
+-	reportFile := fmt.Sprintf("/tmp/report-%d.json", time.Now().Unix())
+-	args := []string{
+-		"-ips", strings.Join(task.IPs, ","),
+-		"-ports", "443",
+-		"-o", reportFile,
++	runtimeAgent, err := newAgentRuntime(ctx, cfg)
++	if err != nil {
++		log.Fatal(err)
++	}
++	log.Printf("agent %s (%s) started; heartbeat=%s network_poll=%s",
++		runtimeAgent.state.Name, runtimeAgent.state.AgentID,
++		runtimeAgent.heartbeatInterval(), runtimeAgent.networkInterval())
++	if err := runtimeAgent.run(ctx); err != nil && !errors.Is(err, context.Canceled) {
++		log.Fatal(err)
++	}
++}
++
++func loadAgentConfig(path string) (agentConfig, error) {
++	var cfg agentConfig
++	data, err := os.ReadFile(path)
++	if err != nil {
++		return cfg, fmt.Errorf("read agent config %q: %w", path, err)
++	}
++	decoder := yaml.NewDecoder(bytes.NewReader(data))
++	decoder.KnownFields(true)
++	if err := decoder.Decode(&cfg); err != nil {
++		return cfg, fmt.Errorf("parse agent config: %w", err)
++	}
++	cfg.Server.URL = strings.TrimRight(strings.TrimSpace(os.ExpandEnv(cfg.Server.URL)), "/")
++	if cfg.Server.URL == "" {
++		return cfg, errors.New("server.url is required")
++	}
++	parsed, err := url.Parse(cfg.Server.URL)
++	if err != nil || parsed.Host == "" {
++		return cfg, errors.New("server.url must be an absolute URL")
++	}
++	if parsed.Path != "" && parsed.Path != "/" || parsed.RawQuery != "" || parsed.Fragment != "" {
++		return cfg, errors.New("server.url must be an origin without path, query, or fragment")
++	}
++	if parsed.Scheme != "https" && !(cfg.Agent.AllowInsecureHTTP && parsed.Scheme == "http") {
++		return cfg, errors.New("server.url must use HTTPS; HTTP is allowed only with agent.allow_insecure_http=true for isolated testing")
+ 	}
+-	if task.CheckDPI {
+-		args = append(args, "-dpi", "-domain", task.Domain)
++	if cfg.Agent.StateFile == "" {
++		cfg.Agent.StateFile = "/var/lib/checkrkntools-agent/state.json"
+ 	}
+-	if task.CheckThrottle {
+-		args = append(args, "-throttle")
++	if cfg.Agent.EnrollmentTokenFile == "" {
++		cfg.Agent.EnrollmentTokenFile = "/var/lib/checkrkntools-agent/enrollment.token"
+ 	}
++	if cfg.Agent.HeartbeatInterval == "" {
++		cfg.Agent.HeartbeatInterval = "5m"
++	}
++	if cfg.Agent.NetworkPollInterval == "" {
++		cfg.Agent.NetworkPollInterval = "15m"
++	}
++	heartbeatInterval, err := time.ParseDuration(cfg.Agent.HeartbeatInterval)
++	if err != nil || heartbeatInterval <= 0 {
++		return cfg, fmt.Errorf("agent.heartbeat_interval must be a positive duration")
++	}
++	networkInterval, err := time.ParseDuration(cfg.Agent.NetworkPollInterval)
++	if err != nil || networkInterval <= 0 {
++		return cfg, fmt.Errorf("agent.network_poll_interval must be a positive duration")
++	}
++	return cfg, nil
++}
+ 
+-	cmd := exec.Command(CheckerBin, args...)
+-	if err := cmd.Run(); err != nil {
+-		log.Printf("Checker error: %v", err)
+-		return
++func newAgentRuntime(ctx context.Context, cfg agentConfig) (*agentRuntime, error) {
++	state, err := loadAgentState(cfg.Agent.StateFile)
++	if errors.Is(err, os.ErrNotExist) {
++		state.AgentToken, err = generateAgentToken()
++		if err != nil {
++			return nil, err
++		}
++		state.EnrollmentRequestID, err = generateUUID()
++		if err != nil {
++			return nil, err
++		}
++		state.PendingEnrollment = true
++		if err := saveAgentState(cfg.Agent.StateFile, state); err != nil {
++			return nil, fmt.Errorf("persist provisional agent identity: %w", err)
++		}
++	} else if err != nil {
++		return nil, err
+ 	}
+ 
+-	data, _ := os.ReadFile(reportFile)
+-	os.Remove(reportFile)
++	if state.PendingEnrollment || state.AgentID == "" {
++		state, err = enroll(ctx, cfg, state)
++		if err != nil {
++			return nil, err
++		}
++		if err := saveAgentState(cfg.Agent.StateFile, state); err != nil {
++			return nil, fmt.Errorf("save enrolled agent state: %w", err)
++		}
++		if err := os.Remove(cfg.Agent.EnrollmentTokenFile); err != nil && !errors.Is(err, os.ErrNotExist) {
++			log.Printf("warning: enrolled successfully but could not remove enrollment token file: %v", err)
++		}
++		log.Printf("agent enrolled: %s (%s)", state.Name, state.AgentID)
++	}
++	if state.AgentID == "" || state.AgentToken == "" {
++		return nil, errors.New("agent state is incomplete")
++	}
+ 
+-	var localReport struct {
+-		Results  []models.ProbeResult `json:"results"`
+-		Metadata struct {
+-			DurationMs int64 `json:"duration_ms"`
+-		} `json:"metadata"`
++	hostname, _ := os.Hostname()
++	name := strings.TrimSpace(cfg.Agent.Name)
++	if name == "" {
++		name = hostname
++	}
++	metadata := models.AgentMetadata{
++		Name: name, Host: hostname, OS: runtime.GOOS, Arch: runtime.GOARCH, Version: agentVersion,
+ 	}
+-	json.Unmarshal(data, &localReport)
++	return &agentRuntime{
++		cfg:   cfg,
++		state: state,
++		client: &httpClient{
++			client: &http.Client{Timeout: 25 * time.Second},
++			base:   cfg.Server.URL,
++		},
++		metadata: metadata,
++	}, nil
++}
+ 
+-	sourceIP, sourceOrg := getLocalSourceInfo()
++func enroll(ctx context.Context, cfg agentConfig, state agentState) (agentState, error) {
++	info, err := os.Stat(cfg.Agent.EnrollmentTokenFile)
++	if err != nil {
++		return state, fmt.Errorf("enrollment token file: %w", err)
++	}
++	if info.Mode().Perm()&0077 != 0 {
++		return state, fmt.Errorf("enrollment token file %q must have permissions 0600", cfg.Agent.EnrollmentTokenFile)
++	}
++	tokenBytes, err := os.ReadFile(cfg.Agent.EnrollmentTokenFile)
++	if err != nil {
++		return state, fmt.Errorf("read enrollment token: %w", err)
++	}
++	enrollmentToken := strings.TrimSpace(string(tokenBytes))
++	if enrollmentToken == "" {
++		return state, errors.New("enrollment token file is empty")
++	}
+ 
+-	payload := models.ReportPayload{
+-		AgentID:    AgentToken,
+-		Timestamp:  time.Now().UTC(),
+-		SourceIP:   sourceIP,
+-		SourceOrg:  sourceOrg,
+-		TaskID:     "manual-cycle",
+-		DurationMs: localReport.Metadata.DurationMs,
+-		Results:    localReport.Results,
++	hostname, _ := os.Hostname()
++	request := models.AgentEnrollmentRequest{
++		EnrollmentToken: enrollmentToken,
++		RequestID:       state.EnrollmentRequestID,
++		AgentToken:      state.AgentToken,
++		Metadata: models.AgentMetadata{
++			Name: cfg.Agent.Name, Host: hostname,
++			OS: runtime.GOOS, Arch: runtime.GOARCH, Version: agentVersion,
++		},
++	}
++	var response models.AgentEnrollmentResponse
++	if err := postJSON(ctx, &http.Client{Timeout: 20 * time.Second}, cfg.Server.URL+"/api/v1/agents/enroll", "", request, &response); err != nil {
++		return state, fmt.Errorf("agent enrollment failed (safe to retry with the same state and enrollment token): %w", err)
++	}
++	if response.AgentID == "" || response.Name == "" {
++		return state, errors.New("server returned incomplete agent enrollment response")
+ 	}
++	state.AgentID = response.AgentID
++	state.Name = response.Name
++	state.CreatedAt = response.CreatedAt
++	state.PendingEnrollment = false
++	return state, nil
++}
+ 
+-	sendReport(payload)
++func generateAgentToken() (string, error) {
++	var randomBytes [32]byte
++	if _, err := rand.Read(randomBytes[:]); err != nil {
++		return "", fmt.Errorf("generate agent token: %w", err)
++	}
++	return "agt_" + base64.RawURLEncoding.EncodeToString(randomBytes[:]), nil
+ }
+ 
+-func sendReport(payload models.ReportPayload) {
+-	body, _ := json.Marshal(payload)
+-	req, _ := http.NewRequest("POST", ServerURL+"/report", bytes.NewBuffer(body))
+-	req.Header.Set("Content-Type", "application/json")
+-	req.Header.Set("X-Agent-Token", AgentToken)
++func generateUUID() (string, error) {
++	var value [16]byte
++	if _, err := rand.Read(value[:]); err != nil {
++		return "", fmt.Errorf("generate enrollment request ID: %w", err)
++	}
++	value[6] = (value[6] & 0x0f) | 0x40
++	value[8] = (value[8] & 0x3f) | 0x80
++	encoded := hex.EncodeToString(value[:])
++	return fmt.Sprintf("%s-%s-%s-%s-%s", encoded[:8], encoded[8:12], encoded[12:16], encoded[16:20], encoded[20:]), nil
++}
+ 
+-	resp, err := http.DefaultClient.Do(req)
++func loadAgentState(path string) (agentState, error) {
++	var state agentState
++	info, err := os.Stat(path)
+ 	if err != nil {
+-		log.Printf("Send error: %v", err)
+-		return
++		return state, err
+ 	}
+-	defer resp.Body.Close()
++	if info.Mode().Perm()&0077 != 0 {
++		return state, fmt.Errorf("agent state file %q must have permissions 0600", path)
++	}
++	data, err := os.ReadFile(path)
++	if err != nil {
++		return state, err
++	}
++	if err := json.Unmarshal(data, &state); err != nil {
++		return state, fmt.Errorf("parse agent state: %w", err)
++	}
++	if state.AgentToken == "" {
++		return state, errors.New("agent state file does not contain an agent token")
++	}
++	if state.AgentID == "" && (!state.PendingEnrollment || state.EnrollmentRequestID == "") {
++		return state, errors.New("agent state file is neither enrolled nor safely pending enrollment")
++	}
++	return state, nil
++}
+ 
+-	if resp.StatusCode == 200 {
+-		log.Println("✅ Report sent successfully")
+-	} else {
+-		log.Printf("❌ Server returned %d", resp.StatusCode)
++func saveAgentState(path string, state agentState) error {
++	dir := filepath.Dir(path)
++	if err := os.MkdirAll(dir, 0700); err != nil {
++		return err
++	}
++	data, err := json.MarshalIndent(state, "", "  ")
++	if err != nil {
++		return err
++	}
++	tmp, err := os.CreateTemp(dir, ".agent-state-*.tmp")
++	if err != nil {
++		return err
++	}
++	name := tmp.Name()
++	defer os.Remove(name)
++	if err := tmp.Chmod(0600); err != nil {
++		_ = tmp.Close()
++		return err
++	}
++	if _, err := tmp.Write(data); err != nil {
++		_ = tmp.Close()
++		return err
++	}
++	if err := tmp.Sync(); err != nil {
++		_ = tmp.Close()
++		return err
++	}
++	if err := tmp.Close(); err != nil {
++		return err
++	}
++	return os.Rename(name, path)
++}
++
++func (a *agentRuntime) heartbeatInterval() time.Duration {
++	d, _ := time.ParseDuration(a.cfg.Agent.HeartbeatInterval)
++	return d
++}
++
++func (a *agentRuntime) networkInterval() time.Duration {
++	d, _ := time.ParseDuration(a.cfg.Agent.NetworkPollInterval)
++	return d
++}
++
++func (a *agentRuntime) run(ctx context.Context) error {
++	heartbeatTicker := time.NewTicker(a.heartbeatInterval())
++	defer heartbeatTicker.Stop()
++	networkDue := time.Time{}
++
++	for {
++		var network *models.NetworkObservation
++		if networkDue.IsZero() || !time.Now().Before(networkDue) {
++			network = a.discoverNetwork(ctx)
++			networkDue = time.Now().Add(a.networkInterval())
++		}
++		if err := a.sendHeartbeat(ctx, network); err != nil {
++			log.Printf("heartbeat failed: %v", err)
++		} else {
++			log.Printf("heartbeat acknowledged by server")
++		}
++
++		select {
++		case <-ctx.Done():
++			return ctx.Err()
++		case <-heartbeatTicker.C:
++		}
+ 	}
+ }
+ 
+-func getLocalSourceInfo() (string, string) {
+-	info, err := db.GetSourceInfo(nil)
++func (a *agentRuntime) discoverNetwork(ctx context.Context) *models.NetworkObservation {
++	info, err := db.GetSourceInfo(ctx)
+ 	if err != nil {
+-		log.Printf("Source info error: %v", err)
+-		return "unknown", "unknown"
++		log.Printf("network discovery failed: %v", err)
++		return nil
++	}
++	observation := &models.NetworkObservation{
++		ASN: info.ASN, ASNOrg: info.ASNOrg,
++		ProviderLabel: info.ProviderLabel, Source: "ipinfo.io",
++		ObservedAt: time.Now().UTC(),
+ 	}
+-	return info.IP, info.Org
++	ip := net.ParseIP(info.IP)
++	if ip == nil || !ip.IsGlobalUnicast() || ip.IsPrivate() {
++		log.Printf("network discovery returned a non-public IP; observation omitted")
++		return nil
++	}
++	if ip.To4() != nil {
++		observation.PublicIPv4 = ip.String()
++	} else {
++		observation.PublicIPv6 = ip.String()
++	}
++	return observation
++}
++
++func (a *agentRuntime) sendHeartbeat(ctx context.Context, network *models.NetworkObservation) error {
++	request := models.AgentHeartbeat{Metadata: a.metadata, Network: network}
++	var response models.AgentHeartbeatResponse
++	return postJSON(ctx, a.client.client, a.client.base+"/api/v1/agents/heartbeat", a.state.AgentToken, request, &response)
+ }
+ 
+-func getDefaultTask() models.Task {
+-	return models.Task{
+-		IPs:           []string{"8.8.8.8", "1.1.1.1"},
+-		Ports:         []int{443},
+-		Domain:        "youtube.com",
+-		CheckDPI:      true,
+-		CheckThrottle: true,
++func postJSON(ctx context.Context, client *http.Client, endpoint, bearer string, payload, response any) error {
++	body, err := json.Marshal(payload)
++	if err != nil {
++		return err
++	}
++	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
++	if err != nil {
++		return err
++	}
++	req.Header.Set("Content-Type", "application/json")
++	if bearer != "" {
++		req.Header.Set("Authorization", "Bearer "+bearer)
++	}
++	resp, err := client.Do(req)
++	if err != nil {
++		return err
++	}
++	defer resp.Body.Close()
++	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
++		message, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
++		return fmt.Errorf("server returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(message)))
++	}
++	if response == nil {
++		return nil
++	}
++	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(response); err != nil {
++		return fmt.Errorf("decode server response: %w", err)
+ 	}
++	return nil
+ }
+diff --git a/agent/main_test.go b/agent/main_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..e66021671a042dd62c91ff1860ec95b7a5261ee0
+--- /dev/null
++++ b/agent/main_test.go
+@@ -0,0 +1,118 @@
++package main
++
++import (
++	"os"
++	"path/filepath"
++	"testing"
++	"time"
++)
++
++func TestLoadAgentConfigRequiresHTTPS(t *testing.T) {
++	dir := t.TempDir()
++	path := filepath.Join(dir, "agent.yaml")
++	if err := os.WriteFile(path, []byte(`server:
++  url: "http://example.test"
++agent:
++  heartbeat_interval: "5m"
++  network_poll_interval: "15m"
++`), 0600); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := loadAgentConfig(path); err == nil {
++		t.Fatal("expected insecure HTTP URL to be rejected")
++	}
++}
++
++func TestLoadAgentConfigAllowsHTTPOnlyWhenExplicit(t *testing.T) {
++	dir := t.TempDir()
++	path := filepath.Join(dir, "agent.yaml")
++	data := []byte(`server:
++  url: "http://127.0.0.1:8080"
++agent:
++  allow_insecure_http: true
++  heartbeat_interval: "5m"
++  network_poll_interval: "15m"
++`)
++	if err := os.WriteFile(path, data, 0600); err != nil {
++		t.Fatal(err)
++	}
++	cfg, err := loadAgentConfig(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if cfg.Server.URL != "http://127.0.0.1:8080" {
++		t.Fatalf("unexpected URL: %s", cfg.Server.URL)
++	}
++}
++
++func TestLoadAgentConfigRejectsNonPositiveIntervals(t *testing.T) {
++	dir := t.TempDir()
++	path := filepath.Join(dir, "agent.yaml")
++	if err := os.WriteFile(path, []byte(`server:
++  url: "https://example.test"
++agent:
++  heartbeat_interval: "0s"
++  network_poll_interval: "15m"
++`), 0600); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := loadAgentConfig(path); err == nil {
++		t.Fatal("expected zero heartbeat interval to be rejected")
++	}
++}
++
++func TestSaveAndLoadAgentStateUses0600(t *testing.T) {
++	path := filepath.Join(t.TempDir(), "state", "state.json")
++	want := agentState{
++		AgentID:    "123e4567-e89b-42d3-a456-426614174000",
++		AgentToken: "agt_test-token",
++		Name:       "test-agent",
++		CreatedAt:  time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC),
++	}
++	if err := saveAgentState(path, want); err != nil {
++		t.Fatal(err)
++	}
++	info, err := os.Stat(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if info.Mode().Perm() != 0600 {
++		t.Fatalf("state permissions = %o, want 0600", info.Mode().Perm())
++	}
++	got, err := loadAgentState(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if got.AgentID != want.AgentID || got.AgentToken != want.AgentToken || got.Name != want.Name {
++		t.Fatalf("loaded state mismatch: got %+v want %+v", got, want)
++	}
++}
++
++func TestLoadAgentStateRejectsPermissiveFile(t *testing.T) {
++	path := filepath.Join(t.TempDir(), "state.json")
++	if err := os.WriteFile(path, []byte(`{"agent_id":"id","agent_token":"token"}`), 0644); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := loadAgentState(path); err == nil {
++		t.Fatal("expected permissive state file to be rejected")
++	}
++}
++
++func TestPendingEnrollmentStateCanBeReloaded(t *testing.T) {
++	path := filepath.Join(t.TempDir(), "state", "state.json")
++	want := agentState{
++		AgentToken:          "agt_abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG",
++		EnrollmentRequestID: "123e4567-e89b-42d3-a456-426614174000",
++		PendingEnrollment:   true,
++	}
++	if err := saveAgentState(path, want); err != nil {
++		t.Fatal(err)
++	}
++	got, err := loadAgentState(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if !got.PendingEnrollment || got.AgentID != "" || got.EnrollmentRequestID != want.EnrollmentRequestID {
++		t.Fatalf("unexpected pending state: %+v", got)
++	}
++}
+diff --git a/bot/config.go b/bot/config.go
+index 9f0e6c4805e3a865c2b42158a536349d00c0fc4f..3a61c44f6ee703353bece54af8acc4c203e98606 100644
+--- a/bot/config.go
++++ b/bot/config.go
+@@ -74,12 +74,18 @@ type databaseFileConfig struct {
+ 	URL string `yaml:"url"`
+ }
+ 
++type serverFileConfig struct {
++	ListenAddr string `yaml:"listen_addr"`
++	PublicURL  string `yaml:"public_url"`
++}
++
+ type fileConfig struct {
+ 	Telegram  telegramFileConfig  `yaml:"telegram"`
+ 	Files     filesFileConfig     `yaml:"files"`
+ 	Checker   checkerFileConfig   `yaml:"checker"`
+ 	Scheduler schedulerFileConfig `yaml:"scheduler"`
+ 	Database  databaseFileConfig  `yaml:"database"`
++	Server    serverFileConfig    `yaml:"server"`
+ }
+ 
+ func defaultFileConfig() fileConfig {
+@@ -154,7 +160,7 @@ func LoadConfig() (*Config, error) {
+ 		Whois:           fileCfg.Checker.Whois,
+ 		ThrottleSamples: fileCfg.Checker.ThrottleSamples,
+ 		ConfigPath:      configPath,
+-		DBURL:           fileCfg.Database.URL,
++		DBURL:           strings.TrimSpace(os.ExpandEnv(fileCfg.Database.URL)),
+ 	}
+ 
+ 	if cfg.ProbeTimeout, err = parseConfigDuration("checker.probe_timeout", fileCfg.Checker.ProbeTimeout); err != nil {
+diff --git a/config.example.yaml b/config.example.yaml
+index ed6a28285fc03bf83136e731f9a38f3b753dc662..b937c0e2162587160fd675513b34b65c3cd422f2 100644
+--- a/config.example.yaml
++++ b/config.example.yaml
+@@ -35,3 +35,8 @@ scheduler:
+ database:
+   # Оставьте пустым, если TimescaleDB не используется.
+   url: ""
++
++# Central API server. Bind to localhost when running behind Caddy/Nginx.
++server:
++  listen_addr: "127.0.0.1:8080"
++  public_url: "https://checkrkn.example.org"
+diff --git a/deploy/agent-config.example.yaml b/deploy/agent-config.example.yaml
+new file mode 100644
+index 0000000000000000000000000000000000000000..0f8f4d9b30692e5940c481bf19c84cc098c7ff5c
+--- /dev/null
++++ b/deploy/agent-config.example.yaml
+@@ -0,0 +1,13 @@
++# Agent-side configuration. Install as /etc/checkrkntools-agent/agent.yaml.
++server:
++  # The public URL must use HTTPS. TLS is terminated by the server's reverse proxy.
++  url: "https://checkrkn.example.org"
++
++agent:
++  name: "home-isp-01"
++  enrollment_token_file: "/var/lib/checkrkntools-agent/enrollment.token"
++  state_file: "/var/lib/checkrkntools-agent/state.json"
++  heartbeat_interval: "5m"
++  network_poll_interval: "15m"
++  # Set true only for isolated development on a trusted network.
++  allow_insecure_http: false
+diff --git a/deploy/checkrkn-agent.service b/deploy/checkrkn-agent.service
+new file mode 100644
+index 0000000000000000000000000000000000000000..481a96d64c1a34bb2076ca500ce0ef75dcc8431d
+--- /dev/null
++++ b/deploy/checkrkn-agent.service
+@@ -0,0 +1,32 @@
++[Unit]
++Description=CheckRKNTools Network Measurement Agent
++After=network-online.target
++Wants=network-online.target
++
++[Service]
++Type=simple
++User=checkrkn-agent
++Group=checkrkn-agent
++StateDirectory=checkrkntools-agent
++StateDirectoryMode=0700
++ConfigurationDirectory=checkrkntools-agent
++ConfigurationDirectoryMode=0750
++WorkingDirectory=/var/lib/checkrkntools-agent
++ExecStart=/usr/local/bin/checkrkn-agent -config /etc/checkrkntools-agent/agent.yaml
++Restart=always
++RestartSec=15
++NoNewPrivileges=true
++PrivateTmp=true
++ProtectSystem=strict
++ProtectHome=true
++ProtectKernelTunables=true
++ProtectKernelModules=true
++ProtectControlGroups=true
++RestrictSUIDSGID=true
++LockPersonality=true
++MemoryDenyWriteExecute=true
++RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
++ReadWritePaths=/var/lib/checkrkntools-agent
++
++[Install]
++WantedBy=multi-user.target
+diff --git a/deploy/checkrkn-server.service b/deploy/checkrkn-server.service
+new file mode 100644
+index 0000000000000000000000000000000000000000..749d13120290146530492182e0306aa138d78a6c
+--- /dev/null
++++ b/deploy/checkrkn-server.service
+@@ -0,0 +1,27 @@
++[Unit]
++Description=CheckRKNTools Control Plane API
++After=network-online.target
++Wants=network-online.target
++
++[Service]
++Type=simple
++User=checkrkn
++Group=checkrkn
++WorkingDirectory=/opt/CheckRKNTools
++ExecStart=/opt/CheckRKNTools/checkrkn-server -config /etc/checkrkntools/config.yaml
++Restart=on-failure
++RestartSec=5
++NoNewPrivileges=true
++PrivateTmp=true
++ProtectSystem=strict
++ProtectHome=true
++ProtectKernelTunables=true
++ProtectKernelModules=true
++ProtectControlGroups=true
++RestrictSUIDSGID=true
++LockPersonality=true
++MemoryDenyWriteExecute=true
++RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
++
++[Install]
++WantedBy=multi-user.target
+diff --git a/docs/AGENT_REGISTRY.md b/docs/AGENT_REGISTRY.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..6cef2f0f422ec9cae5a7bab6889180ac0bc469ab
+--- /dev/null
++++ b/docs/AGENT_REGISTRY.md
+@@ -0,0 +1,176 @@
++# Agent Registry and Enrollment
++
++This increment replaces the demonstration agent token map with a database-backed registry.
++It implements agent creation, one-time enrollment, credential authentication, revocation,
++heartbeats, and network observations. Job scheduling and remote scan execution are a later increment;
++`GET /api/v1/agents/jobs` currently returns an empty list intentionally.
++
++## Security model
++
++- An administrator creates an agent record by issuing a short-lived enrollment token locally.
++- The server stores only SHA-256 hashes of enrollment and permanent agent tokens.
++- The agent generates its own permanent token and a UUID idempotency key, then writes both to
++  its state file (mode `0600`) before sending the enrollment request.
++- The server returns the agent UUID and name, but never returns the permanent token.
++- If the enrollment HTTP response is lost, the agent retries with the same request ID and
++  permanent token. The server recognizes that exact installation and returns the same identity.
++  A different installation cannot redeem an already-used token.
++- Revocation changes the agent status to `revoked`; every subsequent authenticated API call fails.
++- Agents connect outbound. The server does not initiate connections to clients.
++
++The API server defaults to `127.0.0.1:8080` and is intended to sit behind a TLS reverse proxy.
++Agents require HTTPS by default. `allow_insecure_http` exists only for isolated development tests.
++
++## Database migration
++
++The server and any component that opens `TSDBStore` apply migration `001_agent_registry`.
++It creates:
++
++- `agents` — agent identity, token hash, state, current network summary;
++- `agent_enrollment_tokens` — hashed, expiring, one-time bootstrap tokens;
++- `agent_network_observations` — TimescaleDB hypertable recording the network reported by an agent;
++- `scans.agent_id` — optional link from a scan to the authenticated agent.
++
++No existing rows are deleted. The migration does not add a retention policy for network observations.
++
++## Server configuration
++
++Add to the central `config.yaml`:
++
++```yaml
++database:
++  url: "postgres://checkrkn:CHANGE_ME@192.168.88.119:5432/checkrkntools?sslmode=require"
++
++server:
++  listen_addr: "127.0.0.1:8080"
++  public_url: "https://checkrkn.example.org"
++```
++
++Keep local development `config.yaml` mode `0600` and outside Git. For the systemd deployment below,
++the installed file is `root:checkrkn` mode `0640` so only the dedicated service account group can read it.
++
++Build and start:
++
++```bash
++make build-server build-agent
++./checkrkn-server -config config.yaml
++```
++
++Example Caddy reverse proxy on the same host:
++
++```caddyfile
++checkrkn.example.org {
++    reverse_proxy 127.0.0.1:8080
++}
++```
++
++Do not publish port 8080 directly to the Internet. Publish only the reverse proxy's HTTPS endpoint.
++
++## Install the control-plane service
++
++On the central host (the machine with the API and access to TimescaleDB):
++
++```bash
++sudo groupadd --system checkrkn 2>/dev/null || true
++sudo useradd --system --gid checkrkn --home-dir /var/lib/checkrkn \
++  --create-home --shell /usr/sbin/nologin checkrkn 2>/dev/null || true
++sudo install -d -o root -g checkrkn -m 0750 /etc/checkrkntools
++sudo install -d -o root -g checkrkn -m 0750 /opt/CheckRKNTools
++sudo install -o root -g root -m 0755 checkrkn-server /opt/CheckRKNTools/checkrkn-server
++sudo install -o root -g checkrkn -m 0640 config.yaml /etc/checkrkntools/config.yaml
++sudo install -o root -g root -m 0644 deploy/checkrkn-server.service \
++  /etc/systemd/system/checkrkn-server.service
++sudo systemctl daemon-reload
++sudo systemctl enable --now checkrkn-server.service
++```
++
++The config must contain the remote database URL with `sslmode=require`. Keep the file readable
++by the `checkrkn` group only (`0640`) and do not commit it. The unit binds the API to localhost;
++put Caddy or another TLS reverse proxy in front of it.
++
++## Create an enrollment token
++
++On the server host, where `config.yaml` and the database URL are available:
++
++```bash
++./checkrkn-server enroll create --config config.yaml --name home-isp-01 --ttl 30m
++```
++
++The token is printed once. It is stored in the database only as a hash. The TTL must be between
++5 minutes and 72 hours.
++
++Agent names are retained as stable audit identifiers. After revoking an agent, use a new name
++for a replacement (for example, `home-isp-01b`) rather than reusing the old name. Only one
++unexpired enrollment token may exist for a given name.
++
++Manage agents:
++
++```bash
++./checkrkn-server agents list --config config.yaml
++./checkrkn-server agents revoke --config config.yaml --id AGENT_UUID
++```
++
++The revoke command requires typing `yes`, unless `--yes` is supplied.
++
++## Install an agent
++
++On the client host:
++
++```bash
++sudo useradd --system --home-dir /var/lib/checkrkntools-agent \
++  --create-home --shell /usr/sbin/nologin checkrkn-agent
++sudo install -d -o checkrkn-agent -g checkrkn-agent -m 0700 /var/lib/checkrkntools-agent
++sudo install -d -o root -g checkrkn-agent -m 0750 /etc/checkrkntools-agent
++sudo install -o root -g checkrkn-agent -m 0640 \
++  deploy/agent-config.example.yaml /etc/checkrkntools-agent/agent.yaml
++```
++
++Edit `/etc/checkrkntools-agent/agent.yaml` and set `server.url` and the agent name. Place the
++one-time enrollment token in the configured token file (inside the agent's writable state directory).
++Read it interactively so the token does not enter shell history:
++
++```bash
++sudo install -d -o checkrkn-agent -g checkrkn-agent -m 0700 /var/lib/checkrkntools-agent
++sudo install -o checkrkn-agent -g checkrkn-agent -m 0600 /dev/null \
++  /var/lib/checkrkntools-agent/enrollment.token
++read -rsp 'Enrollment token: ' ENROLLMENT_TOKEN
++printf '\n'
++printf '%s' "$ENROLLMENT_TOKEN" | \
++  sudo tee /var/lib/checkrkntools-agent/enrollment.token >/dev/null
++unset ENROLLMENT_TOKEN
++```
++
++Install the binary and unit:
++
++```bash
++sudo install -o root -g root -m 0755 checkrkn-agent /usr/local/bin/checkrkn-agent
++sudo install -o root -g root -m 0644 deploy/checkrkn-agent.service \
++  /etc/systemd/system/checkrkn-agent.service
++sudo systemctl daemon-reload
++sudo systemctl enable --now checkrkn-agent.service
++```
++
++The agent stores its long-lived credential at
++`/var/lib/checkrkntools-agent/state.json` with mode `0600`, and removes the enrollment token file
++from the writable state directory after successful enrollment. Keep the agent YAML under `/etc` read-only. It sends a heartbeat every 5 minutes and a network observation every
++15 minutes. Network identity is currently discovered through `ipinfo.io`; provider attribution is
++an observed label from the service response, not a verified retail ISP identity. The next GeoIP
++increment will move ASN enrichment to the server's local GeoLite2 database.
++
++Check status:
++
++```bash
++systemctl status checkrkn-agent.service
++journalctl -u checkrkn-agent.service -f
++```
++
++## API endpoints in this increment
++
++- `GET /health` — process health;
++- `POST /api/v1/agents/enroll` — redeem one-time token;
++- `POST /api/v1/agents/heartbeat` — authenticated heartbeat and optional network observation;
++- `GET /api/v1/agents/jobs` — authenticated placeholder returning `{"jobs":[]}`;
++- `POST /api/v1/report` — authenticated report ingestion, associated with the authenticated agent.
++
++Agent authentication uses `Authorization: Bearer <agent-token>`. `X-Agent-Token` remains accepted for
++compatibility with the earlier prototype.
+diff --git a/pkg/db/agent_registry.go b/pkg/db/agent_registry.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..f295d574170d2de1ecc6ec7437c5504e2be02a15
+--- /dev/null
++++ b/pkg/db/agent_registry.go
+@@ -0,0 +1,426 @@
++package db
++
++import (
++	"context"
++	"crypto/rand"
++	"crypto/sha256"
++	"crypto/subtle"
++	"encoding/base64"
++	"encoding/hex"
++	"errors"
++	"fmt"
++	"net"
++	"regexp"
++	"strings"
++	"time"
++	"unicode/utf8"
++
++	"github.com/jackc/pgx/v5"
++	"ip_checker/pkg/models"
++)
++
++var (
++	ErrInvalidEnrollmentToken    = errors.New("enrollment token is invalid, expired, or already used")
++	ErrInvalidEnrollmentInput    = errors.New("invalid enrollment request")
++	ErrInvalidNetworkObservation = errors.New("invalid network observation")
++	ErrAgentNotFound             = errors.New("agent not found or revoked")
++	ErrInvalidAgentName          = errors.New("agent name must be 1-64 characters: letters, digits, dot, underscore or hyphen")
++	ErrAgentNameAlreadyUsed      = errors.New("agent name already exists; use a new name to preserve agent history")
++	ErrEnrollmentPending         = errors.New("an unexpired enrollment token already exists for this agent name")
++)
++
++var agentNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
++var agentRequestIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$`)
++
++type EnrollmentToken struct {
++	ID        string
++	Name      string
++	Token     string
++	ExpiresAt time.Time
++}
++
++type AgentRecord struct {
++	ID                string
++	Name              string
++	Status            string
++	Hostname          string
++	OS                string
++	Arch              string
++	Version           string
++	CreatedAt         time.Time
++	LastSeenAt        *time.Time
++	CurrentPublicIPv4 string
++	CurrentPublicIPv6 string
++	CurrentASN        *int64
++	CurrentASNOrg     string
++	CurrentProvider   string
++}
++
++type AgentCredential struct {
++	AgentID string
++	Name    string
++}
++
++func (s *TSDBStore) CreateEnrollmentToken(ctx context.Context, name, createdBy string, ttl time.Duration) (*EnrollmentToken, error) {
++	name = strings.TrimSpace(name)
++	if !agentNamePattern.MatchString(name) {
++		return nil, ErrInvalidAgentName
++	}
++	if ttl < 5*time.Minute || ttl > 72*time.Hour {
++		return nil, fmt.Errorf("enrollment TTL must be between 5m and 72h")
++	}
++	if createdBy == "" {
++		createdBy = "local-admin"
++	}
++
++	var nameExists bool
++	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agents WHERE name = $1)`, name).Scan(&nameExists); err != nil {
++		return nil, fmt.Errorf("check agent name: %w", err)
++	}
++	if nameExists {
++		return nil, ErrAgentNameAlreadyUsed
++	}
++	var pendingExists bool
++	if err := s.pool.QueryRow(ctx, `
++		SELECT EXISTS (
++			SELECT 1 FROM agent_enrollment_tokens
++			WHERE agent_name = $1 AND used_at IS NULL AND expires_at > NOW()
++		)
++	`, name).Scan(&pendingExists); err != nil {
++		return nil, fmt.Errorf("check pending enrollment: %w", err)
++	}
++	if pendingExists {
++		return nil, ErrEnrollmentPending
++	}
++	// Expired, unused tokens are no longer redeemable and need not be retained.
++	if _, err := s.pool.Exec(ctx, `
++		DELETE FROM agent_enrollment_tokens WHERE used_at IS NULL AND expires_at <= NOW()
++	`); err != nil {
++		return nil, fmt.Errorf("cleanup expired enrollment tokens: %w", err)
++	}
++
++	id, err := newUUID()
++	if err != nil {
++		return nil, err
++	}
++	rawToken, err := newSecret("enr")
++	if err != nil {
++		return nil, err
++	}
++	hash := hashSecret(rawToken)
++	expiresAt := time.Now().UTC().Add(ttl)
++
++	_, err = s.pool.Exec(ctx, `
++		INSERT INTO agent_enrollment_tokens
++			(id, agent_name, token_hash, expires_at, created_by)
++		VALUES ($1, $2, $3, $4, $5)
++	`, id, name, hash[:], expiresAt, createdBy)
++	if err != nil {
++		return nil, fmt.Errorf("insert enrollment token: %w", err)
++	}
++
++	return &EnrollmentToken{ID: id, Name: name, Token: rawToken, ExpiresAt: expiresAt}, nil
++}
++
++func (s *TSDBStore) RedeemEnrollmentToken(ctx context.Context, rawToken, requestID, agentToken string, metadata models.AgentMetadata) (*AgentCredential, error) {
++	if len(rawToken) < 20 || len(rawToken) > 256 || !validAgentToken(agentToken) {
++		return nil, ErrInvalidEnrollmentToken
++	}
++	if !agentRequestIDPattern.MatchString(requestID) {
++		return nil, ErrInvalidEnrollmentInput
++	}
++	metadata.Host = bounded(metadata.Host, 255)
++	metadata.OS = bounded(metadata.OS, 80)
++	metadata.Arch = bounded(metadata.Arch, 40)
++	metadata.Version = bounded(metadata.Version, 80)
++
++	tokenHash := hashSecret(rawToken)
++	agentHash := hashSecret(agentToken)
++	tx, err := s.pool.Begin(ctx)
++	if err != nil {
++		return nil, fmt.Errorf("begin enrollment: %w", err)
++	}
++	defer tx.Rollback(ctx)
++
++	var agentName string
++	var expiresAt time.Time
++	var usedAt *time.Time
++	var usedInstanceID, usedAgentID *string
++	err = tx.QueryRow(ctx, `
++		SELECT agent_name, expires_at, used_at, used_instance_id::text, used_agent_id::text
++		FROM agent_enrollment_tokens
++		WHERE token_hash = $1
++		FOR UPDATE
++	`, tokenHash[:]).Scan(&agentName, &expiresAt, &usedAt, &usedInstanceID, &usedAgentID)
++	if errors.Is(err, pgx.ErrNoRows) {
++		return nil, ErrInvalidEnrollmentToken
++	}
++	if err != nil {
++		return nil, fmt.Errorf("lookup enrollment token: %w", err)
++	}
++
++	// A retry from the same installation returns the same agent identity.
++	// The client created and persisted agentToken before its first request, so
++	// a lost HTTP response cannot strand a consumed one-time enrollment token.
++	if usedAt != nil {
++		if usedInstanceID == nil || usedAgentID == nil || *usedInstanceID != requestID {
++			return nil, ErrInvalidEnrollmentToken
++		}
++		var storedHash []byte
++		var status string
++		err := tx.QueryRow(ctx, `
++			SELECT token_hash, status FROM agents WHERE id = $1 FOR UPDATE
++		`, *usedAgentID).Scan(&storedHash, &status)
++		if err != nil || status != "active" || subtle.ConstantTimeCompare(storedHash, agentHash[:]) != 1 {
++			return nil, ErrInvalidEnrollmentToken
++		}
++		if err := tx.Commit(ctx); err != nil {
++			return nil, fmt.Errorf("commit enrollment retry: %w", err)
++		}
++		return &AgentCredential{AgentID: *usedAgentID, Name: agentName}, nil
++	}
++	if !expiresAt.After(time.Now()) {
++		return nil, ErrInvalidEnrollmentToken
++	}
++
++	agentID, err := newUUID()
++	if err != nil {
++		return nil, err
++	}
++	_, err = tx.Exec(ctx, `
++		INSERT INTO agents
++			(id, name, token_hash, hostname, operating_system, architecture, agent_version)
++		VALUES ($1, $2, $3, $4, $5, $6, $7)
++	`, agentID, agentName, agentHash[:], metadata.Host, metadata.OS, metadata.Arch, metadata.Version)
++	if err != nil {
++		return nil, fmt.Errorf("create agent: %w", err)
++	}
++
++	_, err = tx.Exec(ctx, `
++		UPDATE agent_enrollment_tokens
++		SET used_at = NOW(), used_instance_id = $2, used_agent_id = $3
++		WHERE token_hash = $1
++	`, tokenHash[:], requestID, agentID)
++	if err != nil {
++		return nil, fmt.Errorf("consume enrollment token: %w", err)
++	}
++	if err := tx.Commit(ctx); err != nil {
++		return nil, fmt.Errorf("commit enrollment: %w", err)
++	}
++	return &AgentCredential{AgentID: agentID, Name: agentName}, nil
++}
++
++func (s *TSDBStore) AuthenticateAgentToken(ctx context.Context, rawToken string) (*AgentRecord, error) {
++	if len(rawToken) < 20 || len(rawToken) > 256 {
++		return nil, ErrAgentNotFound
++	}
++	hash := hashSecret(rawToken)
++	var agent AgentRecord
++	err := s.pool.QueryRow(ctx, `
++		SELECT id::text, name, status, hostname, operating_system, architecture,
++		       agent_version, created_at, last_seen_at,
++		       COALESCE(current_public_ipv4::text, ''),
++		       COALESCE(current_public_ipv6::text, ''),
++	       current_asn, current_asn_org, current_provider_label
++		FROM agents
++		WHERE token_hash = $1 AND status = 'active'
++	`, hash[:]).Scan(
++		&agent.ID, &agent.Name, &agent.Status, &agent.Hostname, &agent.OS,
++		&agent.Arch, &agent.Version, &agent.CreatedAt, &agent.LastSeenAt,
++		&agent.CurrentPublicIPv4, &agent.CurrentPublicIPv6, &agent.CurrentASN,
++		&agent.CurrentASNOrg, &agent.CurrentProvider,
++	)
++	if errors.Is(err, pgx.ErrNoRows) {
++		return nil, ErrAgentNotFound
++	}
++	if err != nil {
++		return nil, fmt.Errorf("authenticate agent: %w", err)
++	}
++	return &agent, nil
++}
++
++func (s *TSDBStore) RecordAgentHeartbeat(ctx context.Context, agentID string, heartbeat models.AgentHeartbeat) error {
++	meta := heartbeat.Metadata
++	if heartbeat.Network != nil {
++		if err := validatePublicIP(heartbeat.Network.PublicIPv4, true); err != nil {
++			return fmt.Errorf("%w: public_ipv4: %v", ErrInvalidNetworkObservation, err)
++		}
++		if err := validatePublicIP(heartbeat.Network.PublicIPv6, false); err != nil {
++			return fmt.Errorf("%w: public_ipv6: %v", ErrInvalidNetworkObservation, err)
++		}
++	}
++
++	tx, err := s.pool.Begin(ctx)
++	if err != nil {
++		return fmt.Errorf("begin heartbeat: %w", err)
++	}
++	defer tx.Rollback(ctx)
++
++	var ipv4, ipv6, asn any
++	var asnOrg, provider string
++	if heartbeat.Network != nil {
++		if heartbeat.Network.PublicIPv4 != "" {
++			ipv4 = heartbeat.Network.PublicIPv4
++		}
++		if heartbeat.Network.PublicIPv6 != "" {
++			ipv6 = heartbeat.Network.PublicIPv6
++		}
++		if heartbeat.Network.ASN > 0 {
++			asn = int64(heartbeat.Network.ASN)
++		}
++		asnOrg = bounded(heartbeat.Network.ASNOrg, 255)
++		provider = bounded(heartbeat.Network.ProviderLabel, 255)
++	}
++
++	result, err := tx.Exec(ctx, `
++		UPDATE agents
++		SET last_seen_at = NOW(),
++		    hostname = COALESCE(NULLIF($2, ''), hostname),
++		    operating_system = COALESCE(NULLIF($3, ''), operating_system),
++		    architecture = COALESCE(NULLIF($4, ''), architecture),
++		    agent_version = COALESCE(NULLIF($5, ''), agent_version),
++		    current_public_ipv4 = CASE WHEN $6::boolean THEN $7::inet ELSE current_public_ipv4 END,
++		    current_public_ipv6 = CASE WHEN $6::boolean THEN $8::inet ELSE current_public_ipv6 END,
++		    current_asn = CASE WHEN $6::boolean THEN $9::bigint ELSE current_asn END,
++		    current_asn_org = CASE WHEN $6::boolean THEN $10::text ELSE current_asn_org END,
++		    current_provider_label = CASE WHEN $6::boolean THEN $11::text ELSE current_provider_label END
++		WHERE id = $1 AND status = 'active'
++	`, agentID, bounded(meta.Host, 255), bounded(meta.OS, 80), bounded(meta.Arch, 40), bounded(meta.Version, 80), heartbeat.Network != nil, ipv4, ipv6, asn, asnOrg, provider)
++	if err != nil {
++		return fmt.Errorf("update agent heartbeat: %w", err)
++	}
++	if result.RowsAffected() != 1 {
++		return ErrAgentNotFound
++	}
++
++	if heartbeat.Network != nil {
++		network := heartbeat.Network
++		var observedASN any
++		if network.ASN > 0 {
++			observedASN = int64(network.ASN)
++		}
++		var clientObservedAt any
++		if !network.ObservedAt.IsZero() {
++			// Store client time separately; observed_at remains DB/server receive time.
++			clientObservedAt = network.ObservedAt.UTC()
++		}
++		if _, err := tx.Exec(ctx, `
++			INSERT INTO agent_network_observations
++				(agent_id, public_ipv4, public_ipv6, asn, asn_org, provider_label, discovery_source, client_observed_at)
++			VALUES ($1, $2::inet, $3::inet, $4, $5, $6, $7, $8)
++		`, agentID, ipv4, ipv6, observedASN, asnOrg, provider, bounded(network.Source, 80), clientObservedAt); err != nil {
++			return fmt.Errorf("insert network observation: %w", err)
++		}
++	}
++
++	if err := tx.Commit(ctx); err != nil {
++		return fmt.Errorf("commit heartbeat: %w", err)
++	}
++	return nil
++}
++
++func (s *TSDBStore) ListAgents(ctx context.Context) ([]AgentRecord, error) {
++	rows, err := s.pool.Query(ctx, `
++		SELECT id::text, name, status, hostname, operating_system, architecture,
++		       agent_version, created_at, last_seen_at,
++		       COALESCE(current_public_ipv4::text, ''),
++		       COALESCE(current_public_ipv6::text, ''),
++		       current_asn, current_asn_org, current_provider_label
++		FROM agents
++		ORDER BY created_at DESC
++	`)
++	if err != nil {
++		return nil, fmt.Errorf("list agents: %w", err)
++	}
++	defer rows.Close()
++
++	var agents []AgentRecord
++	for rows.Next() {
++		var agent AgentRecord
++		if err := rows.Scan(
++			&agent.ID, &agent.Name, &agent.Status, &agent.Hostname, &agent.OS,
++			&agent.Arch, &agent.Version, &agent.CreatedAt, &agent.LastSeenAt,
++			&agent.CurrentPublicIPv4, &agent.CurrentPublicIPv6, &agent.CurrentASN,
++			&agent.CurrentASNOrg, &agent.CurrentProvider,
++		); err != nil {
++			return nil, fmt.Errorf("scan agent: %w", err)
++		}
++		agents = append(agents, agent)
++	}
++	if err := rows.Err(); err != nil {
++		return nil, fmt.Errorf("iterate agents: %w", err)
++	}
++	return agents, nil
++}
++
++func (s *TSDBStore) RevokeAgent(ctx context.Context, agentID string) error {
++	result, err := s.pool.Exec(ctx, `
++		UPDATE agents
++		SET status = 'revoked', revoked_at = NOW()
++		WHERE id = $1 AND status = 'active'
++	`, agentID)
++	if err != nil {
++		return fmt.Errorf("revoke agent: %w", err)
++	}
++	if result.RowsAffected() == 0 {
++		return ErrAgentNotFound
++	}
++	return nil
++}
++
++func validAgentToken(token string) bool {
++	if !strings.HasPrefix(token, "agt_") {
++		return false
++	}
++	decoded, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(token, "agt_"))
++	return err == nil && len(decoded) == 32
++}
++
++func newSecret(prefix string) (string, error) {
++	buf := make([]byte, 32)
++	if _, err := rand.Read(buf); err != nil {
++		return "", fmt.Errorf("generate secret: %w", err)
++	}
++	return prefix + "_" + base64.RawURLEncoding.EncodeToString(buf), nil
++}
++
++func newUUID() (string, error) {
++	var b [16]byte
++	if _, err := rand.Read(b[:]); err != nil {
++		return "", fmt.Errorf("generate UUID: %w", err)
++	}
++	b[6] = (b[6] & 0x0f) | 0x40
++	b[8] = (b[8] & 0x3f) | 0x80
++	hexValue := hex.EncodeToString(b[:])
++	return fmt.Sprintf("%s-%s-%s-%s-%s", hexValue[:8], hexValue[8:12], hexValue[12:16], hexValue[16:20], hexValue[20:]), nil
++}
++
++func hashSecret(secret string) [32]byte {
++	return sha256.Sum256([]byte(secret))
++}
++
++func bounded(value string, max int) string {
++	value = strings.TrimSpace(value)
++	for len(value) > max {
++		_, size := utf8.DecodeLastRuneInString(value)
++		value = value[:len(value)-size]
++	}
++	return value
++}
++
++func validatePublicIP(value string, wantIPv4 bool) error {
++	if value == "" {
++		return nil
++	}
++	ip := net.ParseIP(value)
++	if ip == nil || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() || ip.IsMulticast() {
++		return fmt.Errorf("must be a valid public IP address")
++	}
++	if wantIPv4 && ip.To4() == nil {
++		return fmt.Errorf("must be IPv4")
++	}
++	if !wantIPv4 && ip.To4() != nil {
++		return fmt.Errorf("must be IPv6")
++	}
++	return nil
++}
+diff --git a/pkg/db/agent_registry_test.go b/pkg/db/agent_registry_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..3db20dd2c55d50cfec5006ea83cab7522ba56e90
+--- /dev/null
++++ b/pkg/db/agent_registry_test.go
+@@ -0,0 +1,114 @@
++package db
++
++import (
++	"encoding/base64"
++	"regexp"
++	"strings"
++	"testing"
++)
++
++func TestNewSecretIsHighEntropyAndPrefixed(t *testing.T) {
++	first, err := newSecret("enr")
++	if err != nil {
++		t.Fatal(err)
++	}
++	second, err := newSecret("enr")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if first == second {
++		t.Fatal("generated secrets must be unique")
++	}
++	if len(first) < 40 || first[:4] != "enr_" {
++		t.Fatalf("unexpected secret format: %q", first)
++	}
++	decoded, err := base64.RawURLEncoding.DecodeString(first[4:])
++	if err != nil {
++		t.Fatal(err)
++	}
++	if len(decoded) != 32 {
++		t.Fatalf("secret contains %d random bytes, want 32", len(decoded))
++	}
++}
++
++func TestValidAgentToken(t *testing.T) {
++	token := "agt_abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG"
++	if !validAgentToken(token) {
++		t.Fatal("expected 32-byte URL-safe token to be accepted")
++	}
++	for _, invalid := range []string{"", "agt_short", "agt_!!!", "wrong_prefix_abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG"} {
++		if validAgentToken(invalid) {
++			t.Errorf("expected token %q to be rejected", invalid)
++		}
++	}
++}
++
++func TestNewUUIDIsRFC4122Shape(t *testing.T) {
++	id, err := newUUID()
++	if err != nil {
++		t.Fatal(err)
++	}
++	if !regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`).MatchString(id) {
++		t.Fatalf("invalid UUID: %s", id)
++	}
++}
++
++func TestHashSecretDoesNotStorePlaintext(t *testing.T) {
++	secret := "agt_synthetic-test-secret-do-not-use"
++	hash := hashSecret(secret)
++	if string(hash[:]) == secret {
++		t.Fatal("hash unexpectedly equals plaintext")
++	}
++	if hash != hashSecret(secret) {
++		t.Fatal("same secret must produce stable lookup hash")
++	}
++}
++
++func TestEnrollmentRequestIDValidation(t *testing.T) {
++	valid := "123e4567-e89b-42d3-a456-426614174000"
++	if !agentRequestIDPattern.MatchString(valid) {
++		t.Fatalf("expected generated UUID to be valid")
++	}
++	if agentRequestIDPattern.MatchString("not-a-uuid") {
++		t.Fatal("expected malformed request ID to be invalid")
++	}
++}
++
++func TestAgentNameValidation(t *testing.T) {
++	valid := []string{"home-isp-01", "agent_2", "lab.edge"}
++	for _, name := range valid {
++		if !agentNamePattern.MatchString(name) {
++			t.Errorf("expected %q to be valid", name)
++		}
++	}
++	invalid := []string{"", "-starts-with-dash", "contains space", "name/with/slash", strings.Repeat("a", 65)}
++	for _, name := range invalid {
++		if agentNamePattern.MatchString(name) {
++			t.Errorf("expected %q to be invalid", name)
++		}
++	}
++}
++
++func TestValidatePublicIP(t *testing.T) {
++	tests := []struct {
++		name    string
++		value   string
++		ipv4    bool
++		wantErr bool
++	}{
++		{name: "public IPv4", value: "8.8.8.8", ipv4: true},
++		{name: "public IPv6", value: "2001:4860:4860::8888", ipv4: false},
++		{name: "empty optional", value: "", ipv4: true},
++		{name: "private IPv4", value: "192.168.1.1", ipv4: true, wantErr: true},
++		{name: "wrong family", value: "2001:4860:4860::8888", ipv4: true, wantErr: true},
++		{name: "invalid", value: "not-an-ip", ipv4: true, wantErr: true},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			err := validatePublicIP(tt.value, tt.ipv4)
++			if (err != nil) != tt.wantErr {
++				t.Fatalf("validatePublicIP(%q) error=%v wantErr=%v", tt.value, err, tt.wantErr)
++			}
++		})
++	}
++}
+diff --git a/pkg/db/migrations.go b/pkg/db/migrations.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..961e1ff96ca1a2a2d68dcefe2b111b93b3297337
+--- /dev/null
++++ b/pkg/db/migrations.go
+@@ -0,0 +1,80 @@
++package db
++
++import (
++	"context"
++	_ "embed"
++	"fmt"
++	"strings"
++)
++
++//go:embed migrations/001_agent_registry.sql
++var agentRegistryMigration string
++
++const schemaMigrationLockKey int64 = 0x43484B524E
++
++func (s *TSDBStore) applyMigrations(ctx context.Context) error {
++	if _, err := s.pool.Exec(ctx, `
++		CREATE TABLE IF NOT EXISTS app_schema_migrations (
++			version TEXT PRIMARY KEY,
++			applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
++		)
++	`); err != nil {
++		return fmt.Errorf("create migration table: %w", err)
++	}
++
++	const version = "001_agent_registry"
++	tx, err := s.pool.Begin(ctx)
++	if err != nil {
++		return fmt.Errorf("begin migration %s: %w", version, err)
++	}
++	defer tx.Rollback(ctx)
++
++	// Serialize schema migrations across concurrently starting server instances.
++	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, schemaMigrationLockKey); err != nil {
++		return fmt.Errorf("lock migration runner: %w", err)
++	}
++
++	var applied bool
++	if err := tx.QueryRow(ctx,
++		`SELECT EXISTS (SELECT 1 FROM app_schema_migrations WHERE version = $1)`,
++		version,
++	).Scan(&applied); err != nil {
++		return fmt.Errorf("check migration %s: %w", version, err)
++	}
++	if applied {
++		return tx.Commit(ctx)
++	}
++
++	// Migration files in this repository contain ordinary SQL statements (no
++	// procedural DO/function bodies). Execute each statement separately so the
++	// pgx extended protocol never receives a multi-command prepared statement.
++	for index, statement := range splitMigrationStatements(agentRegistryMigration) {
++		if _, err := tx.Exec(ctx, statement); err != nil {
++			return fmt.Errorf("apply migration %s statement %d: %w", version, index+1, err)
++		}
++	}
++	if _, err := tx.Exec(ctx,
++		`INSERT INTO app_schema_migrations (version) VALUES ($1)`, version,
++	); err != nil {
++		return fmt.Errorf("record migration %s: %w", version, err)
++	}
++	if err := tx.Commit(ctx); err != nil {
++		return fmt.Errorf("commit migration %s: %w", version, err)
++	}
++	return nil
++}
++
++// splitMigrationStatements is intentionally limited to the repository's plain
++// DDL migrations. Procedural SQL blocks and semicolons inside quoted literals
++// must be placed in a dedicated migration runner before being introduced.
++func splitMigrationStatements(source string) []string {
++	parts := strings.Split(source, ";")
++	statements := make([]string, 0, len(parts))
++	for _, part := range parts {
++		statement := strings.TrimSpace(part)
++		if statement != "" {
++			statements = append(statements, statement)
++		}
++	}
++	return statements
++}
+diff --git a/pkg/db/migrations/001_agent_registry.sql b/pkg/db/migrations/001_agent_registry.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..a820e43e5cac85ca209a89ddb615d978f9930908
+--- /dev/null
++++ b/pkg/db/migrations/001_agent_registry.sql
+@@ -0,0 +1,89 @@
++CREATE TABLE IF NOT EXISTS agents (
++    id UUID PRIMARY KEY,
++    name TEXT NOT NULL UNIQUE,
++    token_hash BYTEA NOT NULL UNIQUE,
++    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'revoked')),
++    hostname TEXT NOT NULL DEFAULT '',
++    operating_system TEXT NOT NULL DEFAULT '',
++    architecture TEXT NOT NULL DEFAULT '',
++    agent_version TEXT NOT NULL DEFAULT '',
++    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
++    last_seen_at TIMESTAMPTZ,
++    revoked_at TIMESTAMPTZ,
++    current_public_ipv4 INET,
++    current_public_ipv6 INET,
++    current_asn BIGINT,
++    current_asn_org TEXT NOT NULL DEFAULT '',
++    current_provider_label TEXT NOT NULL DEFAULT ''
++);
++
++CREATE INDEX IF NOT EXISTS idx_agents_status_last_seen
++    ON agents (status, last_seen_at DESC);
++
++CREATE TABLE IF NOT EXISTS agent_enrollment_tokens (
++    id UUID PRIMARY KEY,
++    agent_name TEXT NOT NULL,
++    token_hash BYTEA NOT NULL UNIQUE,
++    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
++    expires_at TIMESTAMPTZ NOT NULL,
++    used_at TIMESTAMPTZ,
++    used_instance_id UUID,
++    used_agent_id UUID REFERENCES agents(id) ON DELETE SET NULL,
++    created_by TEXT NOT NULL DEFAULT 'local-admin'
++);
++
++CREATE INDEX IF NOT EXISTS idx_agent_enrollment_expiry
++    ON agent_enrollment_tokens (expires_at)
++    WHERE used_at IS NULL;
++
++CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_enrollment_pending_name
++    ON agent_enrollment_tokens (agent_name)
++    WHERE used_at IS NULL;
++
++CREATE TABLE IF NOT EXISTS agent_network_observations (
++    id BIGSERIAL NOT NULL,
++    observed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
++    agent_id UUID NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
++    public_ipv4 INET,
++    public_ipv6 INET,
++    asn BIGINT,
++    asn_org TEXT NOT NULL DEFAULT '',
++    provider_label TEXT NOT NULL DEFAULT '',
++    discovery_source TEXT NOT NULL DEFAULT 'agent',
++    client_observed_at TIMESTAMPTZ,
++    PRIMARY KEY (observed_at, id)
++);
++
++ALTER TABLE agent_network_observations
++    ADD COLUMN IF NOT EXISTS client_observed_at TIMESTAMPTZ;
++
++SELECT create_hypertable(
++    'agent_network_observations',
++    'observed_at',
++    if_not_exists => TRUE
++);
++
++CREATE INDEX IF NOT EXISTS idx_agent_network_agent_time
++    ON agent_network_observations (agent_id, observed_at DESC);
++
++ALTER TABLE scans
++    ADD COLUMN IF NOT EXISTS agent_id UUID REFERENCES agents(id) ON DELETE SET NULL,
++    ADD COLUMN IF NOT EXISTS source_asn BIGINT,
++    ADD COLUMN IF NOT EXISTS source_asn_org TEXT NOT NULL DEFAULT '',
++    ADD COLUMN IF NOT EXISTS source_provider_label TEXT NOT NULL DEFAULT '';
++
++CREATE INDEX IF NOT EXISTS idx_scans_agent_time
++    ON scans (agent_id, time DESC);
++
++
++-- Persist detailed measurements needed for provider/time-series analytics.
++ALTER TABLE results
++    ADD COLUMN IF NOT EXISTS tcp_handshake_ms DOUBLE PRECISION,
++    ADD COLUMN IF NOT EXISTS error_detail TEXT NOT NULL DEFAULT '',
++    ADD COLUMN IF NOT EXISTS reverse_dns TEXT NOT NULL DEFAULT '',
++    ADD COLUMN IF NOT EXISTS whois_net_name TEXT NOT NULL DEFAULT '',
++    ADD COLUMN IF NOT EXISTS whois_org TEXT NOT NULL DEFAULT '',
++    ADD COLUMN IF NOT EXISTS is_rkn_infra BOOLEAN NOT NULL DEFAULT FALSE;
++
++ALTER TABLE results
++    ALTER COLUMN asn TYPE BIGINT USING asn::BIGINT;
+diff --git a/pkg/db/migrations_test.go b/pkg/db/migrations_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..5a81b67de1410b9d5e37ffc2490c5d8607437c43
+--- /dev/null
++++ b/pkg/db/migrations_test.go
+@@ -0,0 +1,21 @@
++package db
++
++import (
++	"strings"
++	"testing"
++)
++
++func TestAgentRegistryMigrationSplitsIntoSingleStatements(t *testing.T) {
++	statements := splitMigrationStatements(agentRegistryMigration)
++	if len(statements) < 10 {
++		t.Fatalf("got %d migration statements, expected at least 10", len(statements))
++	}
++	for i, statement := range statements {
++		if strings.TrimSpace(statement) == "" {
++			t.Fatalf("statement %d is empty", i+1)
++		}
++		if strings.Contains(statement, ";") {
++			t.Fatalf("statement %d still contains a semicolon: %q", i+1, statement)
++		}
++	}
++}
+diff --git a/pkg/db/source.go b/pkg/db/source.go
+index ee32d96366c71c05a9b6b7929d82ce5f971045c6..ab4aac0be7cf776bf970e09ccced59b43e986cfb 100644
+--- a/pkg/db/source.go
++++ b/pkg/db/source.go
+@@ -6,29 +6,40 @@ import (
+ 	"fmt"
+ 	"io"
+ 	"net/http"
++	"regexp"
++	"strconv"
+ 	"strings"
+ 	"time"
+ 
+ 	"ip_checker/pkg/models"
+ )
+ 
+-// GetSourceInfo определяет параметры устройства проверки
+-func GetSourceInfo(ctx context.Context) (*models.SourceInfo, error) {
+-	url := "https://ipinfo.io/json"
++var asnOrgPattern = regexp.MustCompile(`(?i)^AS([0-9]+)\s*(.*)$`)
++
++var sourceInfoHTTPClient = &http.Client{Timeout: 5 * time.Second}
+ 
+-	client := &http.Client{Timeout: 5 * time.Second}
+-	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
++// GetSourceInfo determines the public egress IP and provider information.
++// ipinfo's organization value is treated as an observed provider label, not
++// as authoritative proof of the retail ISP.
++func GetSourceInfo(ctx context.Context) (*models.SourceInfo, error) {
++	if ctx == nil {
++		ctx = context.Background()
++	}
++	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://ipinfo.io/json", nil)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+ 
+-	resp, err := client.Do(req)
++	resp, err := sourceInfoHTTPClient.Do(req)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+ 	defer resp.Body.Close()
++	if resp.StatusCode != http.StatusOK {
++		return nil, fmt.Errorf("ipinfo returned HTTP %d", resp.StatusCode)
++	}
+ 
+-	body, err := io.ReadAll(resp.Body)
++	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -37,15 +48,31 @@ func GetSourceInfo(ctx context.Context) (*models.SourceInfo, error) {
+ 	if err := json.Unmarshal(body, &info); err != nil {
+ 		return nil, err
+ 	}
+-
+ 	info.Org = strings.TrimSpace(info.Org)
+-
++	info.ASN, info.ASNOrg = parseASNOrg(info.Org)
++	info.ProviderLabel = info.ASNOrg
++	if info.ProviderLabel == "" {
++		info.ProviderLabel = info.Org
++	}
+ 	return &info, nil
+ }
+ 
+-// FormatLocation форматирует локацию для отображения
++func parseASNOrg(value string) (uint64, string) {
++	value = strings.TrimSpace(value)
++	matches := asnOrgPattern.FindStringSubmatch(value)
++	if len(matches) != 3 {
++		return 0, ""
++	}
++	asn, err := strconv.ParseUint(matches[1], 10, 64)
++	if err != nil {
++		return 0, ""
++	}
++	return asn, strings.TrimSpace(matches[2])
++}
++
++// FormatLocation formats a source location for display.
+ func FormatLocation(info *models.SourceInfo) string {
+-	if info.City == "" && info.Country == "" {
++	if info == nil || (info.City == "" && info.Country == "") {
+ 		return "Unknown"
+ 	}
+ 	if info.City == "" {
+diff --git a/pkg/db/source_test.go b/pkg/db/source_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..3df72cc0e8905f18cc2df9b763343454bfd02fa2
+--- /dev/null
++++ b/pkg/db/source_test.go
+@@ -0,0 +1,25 @@
++package db
++
++import "testing"
++
++func TestParseASNOrg(t *testing.T) {
++	tests := []struct {
++		input string
++		asn   uint64
++		org   string
++	}{
++		{input: "AS15169 Google LLC", asn: 15169, org: "Google LLC"},
++		{input: "AS13335 Cloudflare, Inc.", asn: 13335, org: "Cloudflare, Inc."},
++		{input: "AS12345", asn: 12345, org: ""},
++		{input: "Example ISP", asn: 0, org: ""},
++		{input: "ASnotanumber Provider", asn: 0, org: ""},
++	}
++	for _, tt := range tests {
++		t.Run(tt.input, func(t *testing.T) {
++			asn, org := parseASNOrg(tt.input)
++			if asn != tt.asn || org != tt.org {
++				t.Fatalf("parseASNOrg(%q) = (%d, %q), want (%d, %q)", tt.input, asn, org, tt.asn, tt.org)
++			}
++		})
++	}
++}
+diff --git a/pkg/db/tsdb.go b/pkg/db/tsdb.go
+index 0eb9cde21f678e4544c0523692c0f80af41ddad3..79ca23a9d477fb5d7b3b8d942d751eeeeafe6f8d 100644
+--- a/pkg/db/tsdb.go
++++ b/pkg/db/tsdb.go
+@@ -4,8 +4,10 @@ import (
+ 	"context"
+ 	"fmt"
+ 	"log"
++	"strings"
+ 	"time"
+ 
++	"github.com/jackc/pgx/v5"
+ 	"github.com/jackc/pgx/v5/pgxpool"
+ 	"ip_checker/pkg/models"
+ )
+@@ -31,106 +33,188 @@ func NewTSDBStore(connString string) (*TSDBStore, error) {
+ 
+ 	store := &TSDBStore{pool: pool}
+ 	if err := store.initSchema(); err != nil {
++		pool.Close()
+ 		return nil, fmt.Errorf("ошибка инициализации схемы БД: %w", err)
+ 	}
++	if err := store.applyMigrations(context.Background()); err != nil {
++		pool.Close()
++		return nil, fmt.Errorf("ошибка миграций БД: %w", err)
++	}
+ 	return store, nil
+ }
+ 
+ func (s *TSDBStore) initSchema() error {
+-	ctx := context.Background()
+-
+-	_, _ = s.pool.Exec(ctx, "CREATE EXTENSION IF NOT EXISTS timescaledb;")
+-
+-	schema := `
+-	CREATE TABLE IF NOT EXISTS scans (
+-		id BIGSERIAL PRIMARY KEY,
+-		time TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+-		duration_ms INTEGER,
+-		targets_count INTEGER,
+-		anomalies_count INTEGER,
+-		source_ip TEXT,
+-		source_org TEXT,
+-		source_location TEXT
+-	);
+-
+-	CREATE TABLE IF NOT EXISTS results (
+-		time TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+-		scan_id BIGINT REFERENCES scans(id) ON DELETE CASCADE,
+-		ip TEXT NOT NULL,
+-		port INTEGER NOT NULL,
+-		is_alive BOOLEAN,
+-		error_type TEXT,
+-		total_ms REAL,
+-		country TEXT,
+-		asn INTEGER,
+-		asn_org TEXT,
+-		dpi_fingerprinted BOOLEAN,
+-		dpi_blocked_by_sni BOOLEAN,
+-		dpi_blocked_by_ip BOOLEAN,
+-		dpi_utls_success BOOLEAN,
+-		throttle_is_throttled BOOLEAN,
+-		throttle_jitter_ms REAL,
+-		throttle_loss_pct REAL,
+-		label_block_type TEXT
+-	);
+-
+-	SELECT create_hypertable('results', 'time', if_not_exists => TRUE);
+-	
+-	CREATE INDEX IF NOT EXISTS idx_results_ip ON results(ip);
+-	CREATE INDEX IF NOT EXISTS idx_results_scan ON results(scan_id);
+-	CREATE INDEX IF NOT EXISTS idx_results_label ON results(label_block_type);
+-	CREATE INDEX IF NOT EXISTS idx_scans_source ON scans(source_ip);
+-
+-	SELECT add_retention_policy('results', INTERVAL '90 days', if_not_exists => TRUE);
+-	`
+-	_, err := s.pool.Exec(ctx, schema)
+-	return err
++	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
++	defer cancel()
++
++	tx, err := s.pool.Begin(ctx)
++	if err != nil {
++		return fmt.Errorf("begin base schema initialization: %w", err)
++	}
++	defer tx.Rollback(ctx)
++
++	// Serialize first-time schema creation when the bot and API start together.
++	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, schemaMigrationLockKey); err != nil {
++		return fmt.Errorf("lock base schema initialization: %w", err)
++	}
++
++	var timescaleInstalled bool
++	if err := tx.QueryRow(ctx, `
++		SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'timescaledb')
++	`).Scan(&timescaleInstalled); err != nil {
++		return fmt.Errorf("check TimescaleDB extension: %w", err)
++	}
++	if !timescaleInstalled {
++		return fmt.Errorf("TimescaleDB extension is not enabled in the target database; run CREATE EXTENSION timescaledb as a database administrator")
++	}
++
++	// Execute statements individually. pgx's default extended query protocol
++	// does not accept a SQL string containing multiple commands.
++	statements := []string{
++		`CREATE TABLE IF NOT EXISTS scans (
++			id BIGSERIAL PRIMARY KEY,
++			time TIMESTAMPTZ NOT NULL DEFAULT NOW(),
++			duration_ms INTEGER,
++			targets_count INTEGER,
++			anomalies_count INTEGER,
++			source_ip TEXT,
++			source_org TEXT,
++			source_location TEXT
++		)`,
++		`CREATE TABLE IF NOT EXISTS results (
++			time TIMESTAMPTZ NOT NULL DEFAULT NOW(),
++			scan_id BIGINT REFERENCES scans(id) ON DELETE CASCADE,
++			ip TEXT NOT NULL,
++			port INTEGER NOT NULL,
++			is_alive BOOLEAN,
++			error_type TEXT,
++			total_ms REAL,
++			country TEXT,
++			asn BIGINT,
++			asn_org TEXT,
++			dpi_fingerprinted BOOLEAN,
++			dpi_blocked_by_sni BOOLEAN,
++			dpi_blocked_by_ip BOOLEAN,
++			dpi_utls_success BOOLEAN,
++			throttle_is_throttled BOOLEAN,
++			throttle_jitter_ms REAL,
++			throttle_loss_pct REAL,
++			label_block_type TEXT
++		)`,
++		`SELECT create_hypertable('results', 'time', if_not_exists => TRUE)`,
++		`CREATE INDEX IF NOT EXISTS idx_results_ip ON results(ip)`,
++		`CREATE INDEX IF NOT EXISTS idx_results_scan ON results(scan_id)`,
++		`CREATE INDEX IF NOT EXISTS idx_results_label ON results(label_block_type)`,
++		`CREATE INDEX IF NOT EXISTS idx_scans_source ON scans(source_ip)`,
++	}
++	for i, statement := range statements {
++		if _, err := tx.Exec(ctx, statement); err != nil {
++			return fmt.Errorf("initialize base schema statement %d: %w", i+1, err)
++		}
++	}
++	if err := tx.Commit(ctx); err != nil {
++		return fmt.Errorf("commit base schema initialization: %w", err)
++	}
++	return nil
+ }
+ 
+ func (s *TSDBStore) SaveReport(report *models.Report, source *models.SourceInfo) error {
+-	ctx := context.Background()
++	if report == nil {
++		return fmt.Errorf("report is nil")
++	}
++	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
++	defer cancel()
+ 	tx, err := s.pool.Begin(ctx)
+ 	if err != nil {
+-		return err
++		return fmt.Errorf("begin report transaction: %w", err)
+ 	}
+ 	defer tx.Rollback(ctx)
+ 
+-	var scanID int64
+-	location := fmt.Sprintf("%s, %s", source.City, source.Country)
+-	if location == ", " {
+-		location = "Unknown"
++	scanTime := time.Now().UTC()
++	if report.Metadata.Timestamp != "" {
++		if parsed, parseErr := time.Parse(time.RFC3339, report.Metadata.Timestamp); parseErr == nil {
++			scanTime = parsed.UTC()
++		}
+ 	}
+ 
+-	err = tx.QueryRow(ctx, `
+-		INSERT INTO scans (duration_ms, targets_count, anomalies_count, source_ip, source_org, source_location) 
+-		VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+-		report.Metadata.DurationMs, report.Metadata.Targets, report.Metadata.Anomalies,
+-		source.IP, source.Org, location).Scan(&scanID)
++	var agentID, sourceIP, sourceOrg, sourceASN any
++	var sourceASNOrg, sourceProvider string
++	location := "Unknown"
++	if source != nil {
++		if source.AgentID != "" {
++			agentID = source.AgentID
++		}
++		if source.IP != "" {
++			sourceIP = source.IP
++		}
++		if source.Org != "" {
++			sourceOrg = source.Org
++		}
++		if source.ASN > 0 {
++			sourceASN = int64(source.ASN)
++		}
++		sourceASNOrg = source.ASNOrg
++		sourceProvider = source.ProviderLabel
++		if source.City != "" || source.Country != "" {
++			location = fmt.Sprintf("%s, %s", source.City, source.Country)
++			location = strings.Trim(location, ", ")
++		}
++	}
+ 
++	var scanID int64
++	err = tx.QueryRow(ctx, `
++		INSERT INTO scans (
++            time, agent_id, duration_ms, targets_count, anomalies_count,
++            source_ip, source_org, source_location, source_asn, source_asn_org, source_provider_label
++        )
++        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
++		scanTime, agentID, report.Metadata.DurationMs, report.Metadata.Targets,
++		report.Metadata.Anomalies, sourceIP, sourceOrg, location,
++		sourceASN, sourceASNOrg, sourceProvider).Scan(&scanID)
+ 	if err != nil {
+-		return err
+-	}
+-
+-	// Используем прямой Exec вместо prepared statement
+-	for _, r := range report.Results {
+-		label := DetermineLabel(r)
+-		_, err := tx.Exec(ctx, `
+-			INSERT INTO results (
+-				scan_id, ip, port, is_alive, error_type, total_ms, country, asn, asn_org,
+-				dpi_fingerprinted, dpi_blocked_by_sni, dpi_blocked_by_ip, dpi_utls_success,
+-				throttle_is_throttled, throttle_jitter_ms, throttle_loss_pct, label_block_type
+-			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
+-			scanID, r.IP, r.Port, r.IsAlive, r.ErrorType, r.TotalMs,
+-			r.Country, r.ASN, r.ASNOrg,
+-			r.DPI.Fingerprinted, r.DPI.BlockedBySNI, r.DPI.BlockedByIP, r.DPI.UTLSSuccess,
+-			r.Throttle.IsThrottled, r.Throttle.JitterMs, r.Throttle.PacketLossPct, label,
++		return fmt.Errorf("insert scan metadata: %w", err)
++	}
++
++	if len(report.Results) > 0 {
++		rows := buildResultCopyRows(scanID, scanTime, report.Results)
++		_, err = tx.CopyFrom(ctx,
++			pgx.Identifier{"results"},
++			[]string{
++				"time", "scan_id", "ip", "port", "is_alive", "error_type", "error_detail",
++				"total_ms", "tcp_handshake_ms", "country", "asn", "asn_org",
++				"dpi_fingerprinted", "dpi_blocked_by_sni", "dpi_blocked_by_ip", "dpi_utls_success",
++				"throttle_is_throttled", "throttle_jitter_ms", "throttle_loss_pct",
++				"reverse_dns", "whois_net_name", "whois_org", "is_rkn_infra", "label_block_type",
++			},
++			pgx.CopyFromRows(rows),
+ 		)
+ 		if err != nil {
+-			return err
++			return fmt.Errorf("bulk insert scan results: %w", err)
+ 		}
+ 	}
+ 
+-	return tx.Commit(ctx)
++	if err := tx.Commit(ctx); err != nil {
++		return fmt.Errorf("commit report transaction: %w", err)
++	}
++	return nil
++}
++
++func buildResultCopyRows(scanID int64, scanTime time.Time, results []models.ProbeResult) [][]any {
++	rows := make([][]any, 0, len(results))
++	for _, r := range results {
++		var asn any
++		if r.ASN > 0 {
++			asn = int64(r.ASN)
++		}
++		rows = append(rows, []any{
++			scanTime, scanID, r.IP, r.Port, r.IsAlive, r.ErrorType, r.ErrorDetail,
++			r.TotalMs, r.TCPHandshakeMs, r.Country, asn, r.ASNOrg,
++			r.DPI.Fingerprinted, r.DPI.BlockedBySNI, r.DPI.BlockedByIP, r.DPI.UTLSSuccess,
++			r.Throttle.IsThrottled, r.Throttle.JitterMs, r.Throttle.PacketLossPct,
++			r.ReverseDNS, r.WhoisNetName, r.WhoisOrg, r.IsRKNInfra, DetermineLabel(r),
++		})
++	}
++	return rows
+ }
+ 
+ func DetermineLabel(r models.ProbeResult) string {
+@@ -152,6 +236,13 @@ func DetermineLabel(r models.ProbeResult) string {
+ 	return "OK"
+ }
+ 
++func (s *TSDBStore) Ping(ctx context.Context) error {
++	if s.pool == nil {
++		return fmt.Errorf("database pool is not initialized")
++	}
++	return s.pool.Ping(ctx)
++}
++
+ func (s *TSDBStore) Close() {
+ 	if s.pool != nil {
+ 		s.pool.Close()
+diff --git a/pkg/db/tsdb_test.go b/pkg/db/tsdb_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..ec159c3c3d4e39817d7c1b3481adbdaffa4f0045
+--- /dev/null
++++ b/pkg/db/tsdb_test.go
+@@ -0,0 +1,28 @@
++package db
++
++import (
++	"testing"
++	"time"
++
++	"ip_checker/pkg/models"
++)
++
++func TestBuildResultCopyRowsMatchesDatabaseColumnCount(t *testing.T) {
++	checkedAt := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
++	probe := models.ProbeResult{
++		IP: "203.0.113.8", Port: 443, IsAlive: true,
++		TCPHandshakeMs: 21.5, TotalMs: 44.2, ASN: 15169, ASNOrg: "Google LLC",
++		Country: "US", ReverseDNS: "dns.example", WhoisNetName: "EXAMPLE",
++		WhoisOrg: "Example Org", DPI: models.DPIAnalysis{UTLSSuccess: true},
++	}
++	rows := buildResultCopyRows(42, checkedAt, []models.ProbeResult{probe})
++	if len(rows) != 1 {
++		t.Fatalf("got %d rows, want 1", len(rows))
++	}
++	if got, want := len(rows[0]), 24; got != want {
++		t.Fatalf("row has %d values, want %d database columns", got, want)
++	}
++	if rows[0][0] != checkedAt || rows[0][1] != int64(42) || rows[0][8] != 21.5 {
++		t.Fatalf("unexpected core values in CopyFrom row: %#v", rows[0][:10])
++	}
++}
+diff --git a/pkg/models/agents.go b/pkg/models/agents.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..0eda5f0514e8310965f81c4f19d96cc65954b4b1
+--- /dev/null
++++ b/pkg/models/agents.go
+@@ -0,0 +1,51 @@
++package models
++
++import "time"
++
++// AgentMetadata is the non-secret information announced by an agent.
++type AgentMetadata struct {
++	Name    string `json:"name,omitempty"`
++	Host    string `json:"hostname"`
++	OS      string `json:"os"`
++	Arch    string `json:"arch"`
++	Version string `json:"version"`
++}
++
++// NetworkObservation is a point-in-time view of the network used by an agent.
++type NetworkObservation struct {
++	PublicIPv4    string    `json:"public_ipv4,omitempty"`
++	PublicIPv6    string    `json:"public_ipv6,omitempty"`
++	ASN           uint64    `json:"asn,omitempty"`
++	ASNOrg        string    `json:"asn_org,omitempty"`
++	ProviderLabel string    `json:"provider_label,omitempty"`
++	Source        string    `json:"source,omitempty"`
++	ObservedAt    time.Time `json:"observed_at,omitempty"`
++}
++
++// AgentHeartbeat reports liveness and, periodically, a network observation.
++type AgentHeartbeat struct {
++	Metadata AgentMetadata       `json:"metadata"`
++	Network  *NetworkObservation `json:"network,omitempty"`
++}
++
++// AgentEnrollmentRequest redeems a one-time enrollment token.
++type AgentEnrollmentRequest struct {
++	EnrollmentToken string        `json:"enrollment_token"`
++	RequestID       string        `json:"request_id"`
++	AgentToken      string        `json:"agent_token"`
++	Metadata        AgentMetadata `json:"metadata"`
++}
++
++// AgentEnrollmentResponse confirms enrollment. The client creates and stores
++// its own permanent token before sending the request, making retries idempotent.
++type AgentEnrollmentResponse struct {
++	AgentID   string    `json:"agent_id"`
++	Name      string    `json:"name"`
++	CreatedAt time.Time `json:"created_at"`
++}
++
++// AgentHeartbeatResponse confirms persistence of the heartbeat.
++type AgentHeartbeatResponse struct {
++	OK         bool      `json:"ok"`
++	ServerTime time.Time `json:"server_time"`
++}
+diff --git a/pkg/models/models.go b/pkg/models/models.go
+index 9e164ac81f6ce925ce56f09b1bbef27687b4d5d5..31090e40dea9c638b145d550a814b716c17fbd19 100644
+--- a/pkg/models/models.go
++++ b/pkg/models/models.go
+@@ -70,12 +70,16 @@ type Report struct {
+ 
+ // SourceInfo — информация об устройстве, с которого проводится проверка
+ type SourceInfo struct {
+-	IP       string `json:"ip"`
+-	City     string `json:"city"`
+-	Region   string `json:"region"`
+-	Country  string `json:"country"`
+-	Org      string `json:"org"`
+-	Timezone string `json:"timezone"`
++	AgentID       string `json:"agent_id,omitempty"`
++	IP            string `json:"ip"`
++	City          string `json:"city"`
++	Region        string `json:"region"`
++	Country       string `json:"country"`
++	Org           string `json:"org"`
++	ASN           uint64 `json:"asn,omitempty"`
++	ASNOrg        string `json:"asn_org,omitempty"`
++	ProviderLabel string `json:"provider_label,omitempty"`
++	Timezone      string `json:"timezone"`
+ }
+ 
+ // ============== Клиент-серверная архитектура ==============
+@@ -92,12 +96,16 @@ type Task struct {
+ 
+ // ReportPayload — то, что агент отправляет на сервер
+ type ReportPayload struct {
+-	AgentID    string        `json:"agent_id"`
+-	Timestamp  time.Time     `json:"timestamp"`
+-	SourceIP   string        `json:"source_ip"`
+-	SourceOrg  string        `json:"source_org"`
+-	SourceCity string        `json:"source_city,omitempty"`
+-	TaskID     string        `json:"task_id"`
+-	DurationMs int64         `json:"duration_ms"`
+-	Results    []ProbeResult `json:"results"`
++	AgentID             string        `json:"agent_id"`
++	Timestamp           time.Time     `json:"timestamp"`
++	SourceIP            string        `json:"source_ip"`
++	SourceOrg           string        `json:"source_org"`
++	SourceCity          string        `json:"source_city,omitempty"`
++	SourceCountry       string        `json:"source_country,omitempty"`
++	SourceASN           uint64        `json:"source_asn,omitempty"`
++	SourceASNOrg        string        `json:"source_asn_org,omitempty"`
++	SourceProviderLabel string        `json:"source_provider_label,omitempty"`
++	TaskID              string        `json:"task_id"`
++	DurationMs          int64         `json:"duration_ms"`
++	Results             []ProbeResult `json:"results"`
+ }
+diff --git a/run.sh b/run.sh
+new file mode 100755
+index 0000000000000000000000000000000000000000..19a2501ddb235e4e3e44ce98a7396e17a930947d
+--- /dev/null
++++ b/run.sh
+@@ -0,0 +1,111 @@
++#!/usr/bin/env bash
++set -uo pipefail
++
++ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
++CONFIG="${CONFIG:-$ROOT_DIR/config.yaml}"
++SERVER_BIN="$ROOT_DIR/checkrkn-server"
++AGENT_BIN="$ROOT_DIR/checkrkn-agent"
++
++pause() {
++    printf '\nPress Enter to continue...'
++    read -r _ || true
++}
++
++require_config() {
++    if [[ ! -f "$CONFIG" ]]; then
++        printf 'Config not found: %s\n' "$CONFIG" >&2
++        printf 'Copy config.example.yaml to config.yaml and configure database.url.\n' >&2
++        return 1
++    fi
++}
++
++build_control_plane() {
++    cd "$ROOT_DIR"
++    go build -o "$SERVER_BIN" ./server || return 1
++    go build -o "$AGENT_BIN" ./agent || return 1
++    printf '\nServer and agent binaries built.\n'
++}
++
++create_agent_token() {
++    require_config || return
++    local name ttl
++    read -r -p 'Agent name (e.g. home-isp-01): ' name
++    [[ -n "$name" ]] || { echo 'Name is required.'; return 1; }
++    read -r -p 'Token TTL [30m]: ' ttl
++    ttl="${ttl:-30m}"
++    if [[ ! -x "$SERVER_BIN" ]]; then
++        build_control_plane || return 1
++    fi
++    "$SERVER_BIN" enroll create -config "$CONFIG" --name "$name" --ttl "$ttl"
++}
++
++list_agents() {
++    require_config || return
++    if [[ ! -x "$SERVER_BIN" ]]; then
++        build_control_plane || return 1
++    fi
++    "$SERVER_BIN" agents list -config "$CONFIG"
++}
++
++revoke_agent() {
++    require_config || return
++    local id
++    read -r -p 'Agent UUID to revoke: ' id
++    [[ -n "$id" ]] || { echo 'Agent ID is required.'; return 1; }
++    if [[ ! -x "$SERVER_BIN" ]]; then
++        build_control_plane || return 1
++    fi
++    "$SERVER_BIN" agents revoke -config "$CONFIG" --id "$id"
++}
++
++server_status() {
++    if command -v systemctl >/dev/null 2>&1; then
++        systemctl --no-pager --full status checkrkn-server.service || true
++    else
++        echo 'systemctl is unavailable.'
++    fi
++}
++
++start_server() {
++    require_config || return
++    if [[ ! -x "$SERVER_BIN" ]]; then
++        build_control_plane || return 1
++    fi
++    "$SERVER_BIN" -config "$CONFIG"
++}
++
++while true; do
++    clear 2>/dev/null || true
++    cat <<'BANNER'
++╔════════════════════════════════════════════════════════════╗
++║                    CheckRKNTools                          ║
++║                Control Plane Management                   ║
++╠════════════════════════════════════════════════════════════╣
++║  BUILD                                                     ║
++║   1. Build server and agent                                ║
++║                                                            ║
++║  AGENT MANAGEMENT                                          ║
++║   2. Create one-time enrollment token                      ║
++║   3. List registered agents                                ║
++║   4. Revoke agent                                          ║
++║                                                            ║
++║  SERVER                                                    ║
++║   5. Start API server in foreground                        ║
++║   6. Show systemd server status                             ║
++║                                                            ║
++║   0. Exit                                                  ║
++╚════════════════════════════════════════════════════════════╝
++BANNER
++    printf 'Config: %s\n\n' "$CONFIG"
++    read -r -p 'Select action: ' choice || exit 0
++    case "$choice" in
++        1) build_control_plane; pause ;;
++        2) create_agent_token; pause ;;
++        3) list_agents; pause ;;
++        4) revoke_agent; pause ;;
++        5) start_server; pause ;;
++        6) server_status; pause ;;
++        0) exit 0 ;;
++        *) echo 'Unknown option.'; pause ;;
++    esac
++done
+diff --git a/server/main.go b/server/main.go
+index bbfbfe1cb1f2b118bcee488a5bc45ded0003c56a..7227bc87dc510ca8c784e2ef77d1f000cdf14a7a 100644
+--- a/server/main.go
++++ b/server/main.go
+@@ -1,88 +1,476 @@
+ package main
+ 
+ import (
++	"context"
++	"crypto/subtle"
+ 	"encoding/json"
++	"errors"
++	"flag"
++	"fmt"
++	"io"
+ 	"log"
+ 	"net/http"
+ 	"os"
++	"os/signal"
++	"strings"
++	"syscall"
++	"time"
+ 
++	"gopkg.in/yaml.v3"
+ 	"ip_checker/pkg/db"
+ 	"ip_checker/pkg/models"
+ )
+ 
+-var dbStore *db.TSDBStore
+-var agentTokens = map[string]bool{
+-	"probe-moscow-01": true,
+-	"probe-berlin-01": true,
++const defaultConfigPath = "config.yaml"
++
++const maxRequestBody = 32 << 20
++
++type serverConfig struct {
++	Database struct {
++		URL string `yaml:"url"`
++	} `yaml:"database"`
++	Server struct {
++		ListenAddr string `yaml:"listen_addr"`
++		PublicURL  string `yaml:"public_url"`
++	} `yaml:"server"`
++}
++
++type registryStore interface {
++	Ping(context.Context) error
++	RedeemEnrollmentToken(context.Context, string, string, string, models.AgentMetadata) (*db.AgentCredential, error)
++	AuthenticateAgentToken(context.Context, string) (*db.AgentRecord, error)
++	RecordAgentHeartbeat(context.Context, string, models.AgentHeartbeat) error
++	SaveReport(*models.Report, *models.SourceInfo) error
++}
++
++type api struct {
++	store registryStore
+ }
+ 
+ func main() {
+-	dbURL := os.Getenv("DB_URL")
+-	if dbURL == "" {
+-		log.Fatal("DB_URL is required")
++	if len(os.Args) > 1 {
++		switch os.Args[1] {
++		case "enroll", "agents":
++			if err := runAdminCommand(os.Args[1:]); err != nil {
++				log.Fatal(err)
++			}
++			return
++		}
++	}
++	if err := runServer(os.Args[1:]); err != nil {
++		log.Fatal(err)
++	}
++}
++
++func loadServerConfig(path string) (serverConfig, error) {
++	var cfg serverConfig
++	data, err := os.ReadFile(path)
++	if err != nil {
++		return cfg, fmt.Errorf("read config %q: %w", path, err)
++	}
++	if err := yaml.Unmarshal(data, &cfg); err != nil {
++		return cfg, fmt.Errorf("parse config %q: %w", path, err)
+ 	}
++	cfg.Database.URL = strings.TrimSpace(os.ExpandEnv(cfg.Database.URL))
++	if cfg.Database.URL == "" {
++		cfg.Database.URL = strings.TrimSpace(os.Getenv("DB_URL"))
++	}
++	if cfg.Database.URL == "" {
++		return cfg, errors.New("database.url or DB_URL is required")
++	}
++	if cfg.Server.ListenAddr == "" {
++		cfg.Server.ListenAddr = "127.0.0.1:8080"
++	}
++	return cfg, nil
++}
+ 
+-	var err error
+-	dbStore, err = db.NewTSDBStore(dbURL)
++func openStore(ctx context.Context, configPath string) (*db.TSDBStore, serverConfig, error) {
++	cfg, err := loadServerConfig(configPath)
++	if err != nil {
++		return nil, cfg, err
++	}
++	store, err := db.NewTSDBStore(cfg.Database.URL)
+ 	if err != nil {
+-		log.Fatalf("DB init error: %v", err)
++		return nil, cfg, err
+ 	}
+-	defer dbStore.Close()
++	return store, cfg, nil
++}
+ 
+-	http.HandleFunc("/api/v1/report", handleReport)
+-	http.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+-		w.Write([]byte("OK"))
+-	})
++func runServer(args []string) error {
++	fs := flag.NewFlagSet("server", flag.ContinueOnError)
++	configPath := fs.String("config", defaultConfigPath, "Path to config.yaml")
++	if err := fs.Parse(args); err != nil {
++		return err
++	}
++
++	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
++	defer cancel()
++
++	store, cfg, err := openStore(ctx, *configPath)
++	if err != nil {
++		return fmt.Errorf("initialize server: %w", err)
++	}
++	defer store.Close()
++
++	app := &api{store: store}
++	mux := http.NewServeMux()
++	mux.HandleFunc("GET /health", app.handleHealth)
++	mux.HandleFunc("POST /api/v1/agents/enroll", app.handleEnroll)
++	mux.HandleFunc("POST /api/v1/agents/heartbeat", app.handleHeartbeat)
++	mux.HandleFunc("GET /api/v1/agents/jobs", app.handleJobs)
++	mux.HandleFunc("POST /api/v1/report", app.handleReport)
++
++	httpServer := &http.Server{
++		Addr:              cfg.Server.ListenAddr,
++		Handler:           securityHeaders(mux),
++		ReadHeaderTimeout: 5 * time.Second,
++		ReadTimeout:       40 * time.Second,
++		WriteTimeout:      40 * time.Second,
++		IdleTimeout:       90 * time.Second,
++		MaxHeaderBytes:    1 << 20,
++	}
++
++	serverErr := make(chan error, 1)
++	go func() {
++		log.Printf("CheckRKNTools server listening on %s", cfg.Server.ListenAddr)
++		if cfg.Server.PublicURL != "" {
++			log.Printf("Public API URL: %s", strings.TrimRight(cfg.Server.PublicURL, "/"))
++		}
++		serverErr <- httpServer.ListenAndServe()
++	}()
++
++	select {
++	case <-ctx.Done():
++		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
++		defer shutdownCancel()
++		return httpServer.Shutdown(shutdownCtx)
++	case err := <-serverErr:
++		if errors.Is(err, http.ErrServerClosed) {
++			return nil
++		}
++		return err
++	}
++}
++
++func runAdminCommand(args []string) error {
++	if len(args) < 2 {
++		return errors.New("usage: checkrkn-server enroll create|agents list|agents revoke")
++	}
++	configPath := defaultConfigPath
++	for i := 1; i < len(args); i++ {
++		if (args[i] == "-config" || args[i] == "--config") && i+1 < len(args) {
++			configPath = args[i+1]
++			break
++		}
++		if strings.HasPrefix(args[i], "-config=") {
++			configPath = strings.TrimPrefix(args[i], "-config=")
++			break
++		}
++		if strings.HasPrefix(args[i], "--config=") {
++			configPath = strings.TrimPrefix(args[i], "--config=")
++			break
++		}
++	}
++	store, _, err := openStore(context.Background(), configPath)
++	if err != nil {
++		return fmt.Errorf("initialize database: %w", err)
++	}
++	defer store.Close()
++
++	switch args[0] {
++	case "enroll":
++		if args[1] != "create" {
++			return errors.New("usage: checkrkn-server enroll create --name NAME [--ttl 30m] [-config config.yaml]")
++		}
++		fs := flag.NewFlagSet("enroll create", flag.ContinueOnError)
++		name := fs.String("name", "", "Agent name")
++		ttlText := fs.String("ttl", "30m", "Token lifetime (5m..72h)")
++		createdBy := fs.String("created-by", "local-admin", "Audit identity")
++		_ = fs.String("config", configPath, "Path to config.yaml")
++		if err := fs.Parse(args[2:]); err != nil {
++			return err
++		}
++		ttl, err := time.ParseDuration(*ttlText)
++		if err != nil {
++			return fmt.Errorf("invalid --ttl: %w", err)
++		}
++		token, err := store.CreateEnrollmentToken(context.Background(), *name, *createdBy, ttl)
++		if err != nil {
++			return err
++		}
++		fmt.Printf("Agent name: %s\n", token.Name)
++		fmt.Printf("Enrollment token (shown once):\n%s\n", token.Token)
++		fmt.Printf("Expires at: %s\n", token.ExpiresAt.Format(time.RFC3339))
++		return nil
+ 
+-	log.Println("🖥️  Server started on :8080")
+-	log.Fatal(http.ListenAndServe(":8080", nil))
++	case "agents":
++		switch args[1] {
++		case "list":
++			agents, err := store.ListAgents(context.Background())
++			if err != nil {
++				return err
++			}
++			if len(agents) == 0 {
++				fmt.Println("No registered agents")
++				return nil
++			}
++			fmt.Printf("%-36s %-18s %-9s %-20s %-18s %-8s %s\n", "ID", "NAME", "STATUS", "LAST SEEN (UTC)", "PUBLIC IPv4", "ASN", "PROVIDER")
++			for _, a := range agents {
++				lastSeen := "never"
++				if a.LastSeenAt != nil {
++					lastSeen = a.LastSeenAt.UTC().Format("2006-01-02 15:04:05")
++				}
++				asn := "-"
++				if a.CurrentASN != nil {
++					asn = fmt.Sprintf("AS%d", *a.CurrentASN)
++				}
++				fmt.Printf("%-36s %-18s %-9s %-20s %-18s %-8s %s\n", a.ID, a.Name, a.Status, lastSeen, a.CurrentPublicIPv4, asn, a.CurrentProvider)
++			}
++			return nil
++		case "revoke":
++			fs := flag.NewFlagSet("agents revoke", flag.ContinueOnError)
++			agentID := fs.String("id", "", "Agent UUID")
++			yes := fs.Bool("yes", false, "Do not ask for confirmation")
++			_ = fs.String("config", configPath, "Path to config.yaml")
++			if err := fs.Parse(args[2:]); err != nil {
++				return err
++			}
++			if *agentID == "" {
++				return errors.New("--id is required")
++			}
++			if !*yes {
++				fmt.Printf("Revoke agent %s? Type 'yes' to continue: ", *agentID)
++				var answer string
++				if _, err := fmt.Scanln(&answer); err != nil {
++					return err
++				}
++				if answer != "yes" {
++					fmt.Println("Cancelled")
++					return nil
++				}
++			}
++			if err := store.RevokeAgent(context.Background(), *agentID); err != nil {
++				return err
++			}
++			fmt.Println("Agent revoked")
++			return nil
++		default:
++			return errors.New("usage: checkrkn-server agents list|revoke")
++		}
++	default:
++		return errors.New("usage: checkrkn-server enroll create|agents list|agents revoke")
++	}
+ }
+ 
+-func handleReport(w http.ResponseWriter, r *http.Request) {
+-	if r.Method != http.MethodPost {
+-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
++func (a *api) handleHealth(w http.ResponseWriter, r *http.Request) {
++	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
++	defer cancel()
++	if err := a.store.Ping(ctx); err != nil {
++		writeError(w, http.StatusServiceUnavailable, "database_unavailable", "database is unavailable")
+ 		return
+ 	}
++	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "database": "ok", "time": time.Now().UTC()})
++}
+ 
+-	token := r.Header.Get("X-Agent-Token")
+-	if !agentTokens[token] {
+-		http.Error(w, "Unauthorized", http.StatusUnauthorized)
++func (a *api) handleEnroll(w http.ResponseWriter, r *http.Request) {
++	if !requireMethod(w, r, http.MethodPost) {
++		return
++	}
++	var request models.AgentEnrollmentRequest
++	if err := decodeJSON(w, r, &request); err != nil {
++		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+ 		return
+ 	}
++	if strings.TrimSpace(request.EnrollmentToken) == "" {
++		writeError(w, http.StatusBadRequest, "missing_enrollment_token", "enrollment_token is required")
++		return
++	}
++	credential, err := a.store.RedeemEnrollmentToken(r.Context(), request.EnrollmentToken, request.RequestID, request.AgentToken, request.Metadata)
++	if err != nil {
++		if errors.Is(err, db.ErrInvalidEnrollmentToken) {
++			writeError(w, http.StatusUnauthorized, "invalid_enrollment_token", err.Error())
++			return
++		}
++		if errors.Is(err, db.ErrInvalidEnrollmentInput) {
++			writeError(w, http.StatusBadRequest, "invalid_enrollment_request", err.Error())
++			return
++		}
++		log.Printf("enrollment failed: %v", err)
++		writeError(w, http.StatusInternalServerError, "enrollment_failed", "unable to complete enrollment")
++		return
++	}
++	writeJSON(w, http.StatusCreated, models.AgentEnrollmentResponse{
++		AgentID: credential.AgentID, Name: credential.Name, CreatedAt: time.Now().UTC(),
++	})
++}
++
++func (a *api) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
++	if !requireMethod(w, r, http.MethodPost) {
++		return
++	}
++	agent, ok := a.authenticate(w, r)
++	if !ok {
++		return
++	}
++	var heartbeat models.AgentHeartbeat
++	if err := decodeJSON(w, r, &heartbeat); err != nil {
++		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
++		return
++	}
++	if err := a.store.RecordAgentHeartbeat(r.Context(), agent.ID, heartbeat); err != nil {
++		if errors.Is(err, db.ErrAgentNotFound) {
++			writeError(w, http.StatusUnauthorized, "agent_revoked", "agent is not active")
++			return
++		}
++		if errors.Is(err, db.ErrInvalidNetworkObservation) {
++			writeError(w, http.StatusBadRequest, "invalid_network_observation", err.Error())
++			return
++		}
++		log.Printf("heartbeat persistence failed for agent %s: %v", agent.ID, err)
++		writeError(w, http.StatusInternalServerError, "heartbeat_failed", "unable to persist heartbeat")
++		return
++	}
++	writeJSON(w, http.StatusOK, models.AgentHeartbeatResponse{OK: true, ServerTime: time.Now().UTC()})
++}
++
++func (a *api) handleJobs(w http.ResponseWriter, r *http.Request) {
++	if !requireMethod(w, r, http.MethodGet) {
++		return
++	}
++	if _, ok := a.authenticate(w, r); !ok {
++		return
++	}
++	// Job delivery is intentionally empty in this increment. The endpoint is
++	// already authenticated so the next scheduler increment can extend it.
++	writeJSON(w, http.StatusOK, map[string]any{"jobs": []any{}})
++}
+ 
++func (a *api) handleReport(w http.ResponseWriter, r *http.Request) {
++	if !requireMethod(w, r, http.MethodPost) {
++		return
++	}
++	agent, ok := a.authenticate(w, r)
++	if !ok {
++		return
++	}
+ 	var payload models.ReportPayload
+-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+-		http.Error(w, "Bad JSON", http.StatusBadRequest)
++	if err := decodeJSON(w, r, &payload); err != nil {
++		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
++		return
++	}
++	if payload.AgentID != "" && subtle.ConstantTimeCompare([]byte(payload.AgentID), []byte(agent.ID)) != 1 {
++		writeError(w, http.StatusForbidden, "agent_id_mismatch", "payload agent_id does not match authenticated agent")
++		return
++	}
++	payload.AgentID = agent.ID
++	if len(payload.Results) > 100000 {
++		writeError(w, http.StatusRequestEntityTooLarge, "too_many_results", "report contains too many results")
+ 		return
+ 	}
+ 
+ 	report := convertToReport(payload)
+ 	source := &models.SourceInfo{
+-		IP:   payload.SourceIP,
+-		Org:  payload.SourceOrg,
+-		City: payload.SourceCity,
++		AgentID: agent.ID,
++		IP:      payload.SourceIP, Org: payload.SourceOrg,
++		City: payload.SourceCity, Country: payload.SourceCountry,
++		ASN: payload.SourceASN, ASNOrg: payload.SourceASNOrg,
++		ProviderLabel: payload.SourceProviderLabel,
+ 	}
+-
+-	if err := dbStore.SaveReport(report, source); err != nil {
+-		log.Printf("DB save error: %v", err)
+-		http.Error(w, "Internal Error", http.StatusInternalServerError)
++	if err := a.store.SaveReport(report, source); err != nil {
++		log.Printf("report save failed for agent %s: %v", agent.ID, err)
++		writeError(w, http.StatusInternalServerError, "report_save_failed", "unable to persist report")
+ 		return
+ 	}
++	writeJSON(w, http.StatusAccepted, map[string]any{"accepted": true, "agent_id": agent.ID})
++}
++
++func (a *api) authenticate(w http.ResponseWriter, r *http.Request) (*db.AgentRecord, bool) {
++	authParts := strings.Fields(r.Header.Get("Authorization"))
++	token := ""
++	if len(authParts) == 2 && strings.EqualFold(authParts[0], "Bearer") {
++		token = strings.TrimSpace(authParts[1])
++	}
++	if token == "" {
++		token = strings.TrimSpace(r.Header.Get("X-Agent-Token"))
++	}
++	if token == "" {
++		writeError(w, http.StatusUnauthorized, "missing_credentials", "agent token required")
++		return nil, false
++	}
++	agent, err := a.store.AuthenticateAgentToken(r.Context(), token)
++	if err != nil {
++		writeError(w, http.StatusUnauthorized, "invalid_credentials", "agent token is invalid or revoked")
++		return nil, false
++	}
++	return agent, true
++}
+ 
+-	log.Printf("✅ Received report from agent %s (%s)", payload.AgentID, payload.SourceIP)
+-	w.WriteHeader(http.StatusOK)
++func decodeJSON(w http.ResponseWriter, r *http.Request, destination any) error {
++	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
++	decoder := json.NewDecoder(r.Body)
++	decoder.DisallowUnknownFields()
++	if err := decoder.Decode(destination); err != nil {
++		return err
++	}
++	var trailing any
++	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
++		if err == nil {
++			return errors.New("request must contain exactly one JSON value")
++		}
++		return err
++	}
++	return nil
++}
++
++func requireMethod(w http.ResponseWriter, r *http.Request, method string) bool {
++	if r.Method == method {
++		return true
++	}
++	w.Header().Set("Allow", method)
++	writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
++	return false
++}
++
++func writeJSON(w http.ResponseWriter, status int, value any) {
++	w.Header().Set("Content-Type", "application/json; charset=utf-8")
++	w.WriteHeader(status)
++	_ = json.NewEncoder(w).Encode(value)
++}
++
++func writeError(w http.ResponseWriter, status int, code, message string) {
++	writeJSON(w, status, map[string]string{"error": code, "message": message})
++}
++
++func securityHeaders(next http.Handler) http.Handler {
++	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		w.Header().Set("X-Content-Type-Options", "nosniff")
++		w.Header().Set("Cache-Control", "no-store")
++		next.ServeHTTP(w, r)
++	})
+ }
+ 
+ func convertToReport(p models.ReportPayload) *models.Report {
+ 	results := make([]models.ProbeResult, len(p.Results))
+-	for i, r := range p.Results {
+-		results[i] = r
++	copy(results, p.Results)
++	timestamp := p.Timestamp
++	if timestamp.IsZero() {
++		timestamp = time.Now().UTC()
++	} else {
++		timestamp = timestamp.UTC()
++	}
++	anomalies := 0
++	for _, result := range results {
++		if !result.IsAlive || result.DPI.Fingerprinted || result.DPI.BlockedByIP ||
++			result.DPI.BlockedBySNI || result.Throttle.IsThrottled || result.IsRKNInfra {
++			anomalies++
++		}
+ 	}
+ 	return &models.Report{
+ 		Metadata: models.ReportMetadata{
+-			Timestamp:  p.Timestamp.Format("2006-01-02T15:04:05Z07:00"),
++			Timestamp:  timestamp.Format(time.RFC3339),
+ 			Targets:    len(p.Results),
+ 			DurationMs: p.DurationMs,
++			Anomalies:  anomalies,
+ 		},
+ 		Results: results,
+ 	}
+diff --git a/server/main_test.go b/server/main_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..6ced8fe931a6baa61e931ed9d2ee9647bfd77658
+--- /dev/null
++++ b/server/main_test.go
+@@ -0,0 +1,234 @@
++package main
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"net/http"
++	"net/http/httptest"
++	"strings"
++	"testing"
++	"time"
++
++	"ip_checker/pkg/db"
++	"ip_checker/pkg/models"
++)
++
++type fakeRegistryStore struct {
++	pingErr    error
++	credential *db.AgentCredential
++	agent      *db.AgentRecord
++	heartbeat  *models.AgentHeartbeat
++	report     *models.Report
++	source     *models.SourceInfo
++}
++
++func (f *fakeRegistryStore) Ping(context.Context) error {
++	return f.pingErr
++}
++
++func (f *fakeRegistryStore) RedeemEnrollmentToken(_ context.Context, token, requestID, agentToken string, _ models.AgentMetadata) (*db.AgentCredential, error) {
++	if token != "valid-enrollment" {
++		return nil, db.ErrInvalidEnrollmentToken
++	}
++	return f.credential, nil
++}
++
++func (f *fakeRegistryStore) AuthenticateAgentToken(_ context.Context, token string) (*db.AgentRecord, error) {
++	if token != "valid-agent-token" {
++		return nil, db.ErrAgentNotFound
++	}
++	return f.agent, nil
++}
++
++func (f *fakeRegistryStore) RecordAgentHeartbeat(_ context.Context, _ string, heartbeat models.AgentHeartbeat) error {
++	f.heartbeat = &heartbeat
++	return nil
++}
++
++func (f *fakeRegistryStore) SaveReport(report *models.Report, source *models.SourceInfo) error {
++	f.report, f.source = report, source
++	return nil
++}
++
++func newTestAPI() (*api, *fakeRegistryStore) {
++	store := &fakeRegistryStore{
++		credential: &db.AgentCredential{AgentID: "agent-uuid", Name: "test-agent"},
++		agent:      &db.AgentRecord{ID: "agent-uuid", Name: "test-agent", Status: "active"},
++	}
++	return &api{store: store}, store
++}
++
++func TestHandleHealthReflectsDatabaseState(t *testing.T) {
++	app, store := newTestAPI()
++	request := httptest.NewRequest(http.MethodGet, "/health", nil)
++	response := httptest.NewRecorder()
++	app.handleHealth(response, request)
++	if response.Code != http.StatusOK {
++		t.Fatalf("healthy database status = %d", response.Code)
++	}
++
++	store.pingErr = errors.New("database unavailable")
++	response = httptest.NewRecorder()
++	app.handleHealth(response, request)
++	if response.Code != http.StatusServiceUnavailable {
++		t.Fatalf("unhealthy database status = %d, want %d", response.Code, http.StatusServiceUnavailable)
++	}
++}
++
++func TestHandleEnrollReturnsCredential(t *testing.T) {
++	app, _ := newTestAPI()
++	body := `{"enrollment_token":"valid-enrollment","request_id":"123e4567-e89b-42d3-a456-426614174000","agent_token":"agt_abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG","metadata":{"hostname":"node1","os":"linux","arch":"amd64","version":"test"}}`
++	req := httptest.NewRequest(http.MethodPost, "/api/v1/agents/enroll", strings.NewReader(body))
++	response := httptest.NewRecorder()
++
++	app.handleEnroll(response, req)
++
++	if response.Code != http.StatusCreated {
++		t.Fatalf("status = %d, body=%s", response.Code, response.Body.String())
++	}
++	var got models.AgentEnrollmentResponse
++	if err := json.Unmarshal(response.Body.Bytes(), &got); err != nil {
++		t.Fatal(err)
++	}
++	if got.AgentID != "agent-uuid" || got.Name != "test-agent" {
++		t.Fatalf("unexpected enrollment response: %+v", got)
++	}
++	if strings.Contains(response.Body.String(), "agent_token") {
++		t.Fatal("server must not return the permanent token; it is generated and persisted by the agent")
++	}
++}
++
++func TestHandleEnrollRejectsInvalidToken(t *testing.T) {
++	app, _ := newTestAPI()
++	req := httptest.NewRequest(http.MethodPost, "/api/v1/agents/enroll", strings.NewReader(`{"enrollment_token":"bad"}`))
++	response := httptest.NewRecorder()
++	app.handleEnroll(response, req)
++	if response.Code != http.StatusUnauthorized {
++		t.Fatalf("status = %d, want %d", response.Code, http.StatusUnauthorized)
++	}
++}
++
++func TestHandleHeartbeatRequiresToken(t *testing.T) {
++	app, _ := newTestAPI()
++	req := httptest.NewRequest(http.MethodPost, "/api/v1/agents/heartbeat", strings.NewReader(`{}`))
++	response := httptest.NewRecorder()
++	app.handleHeartbeat(response, req)
++	if response.Code != http.StatusUnauthorized {
++		t.Fatalf("status = %d, want %d", response.Code, http.StatusUnauthorized)
++	}
++}
++
++func TestHandleHeartbeatRecordsNetwork(t *testing.T) {
++	app, store := newTestAPI()
++	body := `{"metadata":{"hostname":"node1","os":"linux","arch":"amd64","version":"test"},"network":{"public_ipv4":"8.8.8.8","asn":15169,"asn_org":"Google LLC","provider_label":"Google","source":"test"}}`
++	req := httptest.NewRequest(http.MethodPost, "/api/v1/agents/heartbeat", strings.NewReader(body))
++	req.Header.Set("Authorization", "Bearer valid-agent-token")
++	response := httptest.NewRecorder()
++	app.handleHeartbeat(response, req)
++	if response.Code != http.StatusOK {
++		t.Fatalf("status = %d, body=%s", response.Code, response.Body.String())
++	}
++	if store.heartbeat == nil || store.heartbeat.Network == nil || store.heartbeat.Network.PublicIPv4 != "8.8.8.8" {
++		t.Fatalf("heartbeat was not passed to storage: %+v", store.heartbeat)
++	}
++}
++
++func TestHandleReportBindsAuthenticatedAgent(t *testing.T) {
++	app, store := newTestAPI()
++	body := `{"agent_id":"agent-uuid","source_ip":"8.8.8.8","source_org":"AS15169 Google","timestamp":"2026-12-10T12:00:00Z","results":[]}`
++	req := httptest.NewRequest(http.MethodPost, "/api/v1/report", strings.NewReader(body))
++	req.Header.Set("X-Agent-Token", "valid-agent-token")
++	response := httptest.NewRecorder()
++	app.handleReport(response, req)
++	if response.Code != http.StatusAccepted {
++		t.Fatalf("status = %d, body=%s", response.Code, response.Body.String())
++	}
++	if store.source == nil || store.source.AgentID != "agent-uuid" {
++		t.Fatalf("report was not bound to authenticated agent: %+v", store.source)
++	}
++}
++
++func TestHandleReportRejectsAgentIDMismatch(t *testing.T) {
++	app, store := newTestAPI()
++	body := `{"agent_id":"some-other-agent","results":[]}`
++	req := httptest.NewRequest(http.MethodPost, "/api/v1/report", strings.NewReader(body))
++	req.Header.Set("Authorization", "Bearer valid-agent-token")
++	response := httptest.NewRecorder()
++	app.handleReport(response, req)
++	if response.Code != http.StatusForbidden {
++		t.Fatalf("status = %d, want %d", response.Code, http.StatusForbidden)
++	}
++	if store.report != nil {
++		t.Fatal("mismatched report must not be persisted")
++	}
++}
++
++func TestHandleJobsReturnsEmptyListForAuthenticatedAgent(t *testing.T) {
++	app, _ := newTestAPI()
++	req := httptest.NewRequest(http.MethodGet, "/api/v1/agents/jobs", nil)
++	req.Header.Set("Authorization", "Bearer valid-agent-token")
++	response := httptest.NewRecorder()
++	app.handleJobs(response, req)
++	if response.Code != http.StatusOK {
++		t.Fatalf("status = %d", response.Code)
++	}
++	if !strings.Contains(response.Body.String(), `"jobs":[]`) {
++		t.Fatalf("unexpected jobs response: %s", response.Body.String())
++	}
++}
++
++func TestConvertToReportPreservesNetworkTimestampAndCountsAnomalies(t *testing.T) {
++	checkedAt := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
++	payload := models.ReportPayload{
++		Timestamp:  checkedAt,
++		DurationMs: 1250,
++		Results: []models.ProbeResult{
++			{IP: "203.0.113.1", Port: 443, IsAlive: true},
++			{IP: "203.0.113.2", Port: 443, IsAlive: false},
++			{IP: "203.0.113.3", Port: 443, IsAlive: true, Throttle: models.ThrottleAnalysis{IsThrottled: true}},
++		},
++	}
++	got := convertToReport(payload)
++	if got.Metadata.Timestamp != checkedAt.Format(time.RFC3339) {
++		t.Fatalf("timestamp = %q, want %q", got.Metadata.Timestamp, checkedAt.Format(time.RFC3339))
++	}
++	if got.Metadata.Targets != 3 || got.Metadata.Anomalies != 2 || got.Metadata.DurationMs != 1250 {
++		t.Fatalf("unexpected report metadata: %+v", got.Metadata)
++	}
++}
++
++func TestDecodeJSONRejectsTrailingValuesAndUnknownFields(t *testing.T) {
++	app, _ := newTestAPI()
++	for _, body := range []string{
++		`{"enrollment_token":"valid-enrollment"} {}`,
++		`{"enrollment_token":"valid-enrollment","unexpected":true}`,
++	} {
++		req := httptest.NewRequest(http.MethodPost, "/api/v1/agents/enroll", strings.NewReader(body))
++		response := httptest.NewRecorder()
++		app.handleEnroll(response, req)
++		if response.Code != http.StatusBadRequest {
++			t.Fatalf("body %q: status = %d, want bad request", body, response.Code)
++		}
++	}
++}
++
++func TestHandleReportStorageErrorDoesNotReturnAccepted(t *testing.T) {
++	app, store := newTestAPI()
++	store.report = nil
++	broken := &failingRegistryStore{fakeRegistryStore: store}
++	app.store = broken
++	req := httptest.NewRequest(http.MethodPost, "/api/v1/report", strings.NewReader(`{"results":[]}`))
++	req.Header.Set("Authorization", "Bearer valid-agent-token")
++	response := httptest.NewRecorder()
++	app.handleReport(response, req)
++	if response.Code != http.StatusInternalServerError {
++		t.Fatalf("status = %d, want internal server error", response.Code)
++	}
++}
++
++type failingRegistryStore struct{ *fakeRegistryStore }
++
++func (f *failingRegistryStore) SaveReport(*models.Report, *models.SourceInfo) error {
++	return errors.New("database unavailable")
++}

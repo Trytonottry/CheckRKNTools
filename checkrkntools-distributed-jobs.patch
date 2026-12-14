@@ -1,0 +1,3156 @@
+diff --git a/README.md b/README.md
+index aab69c5..1490979 100644
+--- a/README.md
++++ b/README.md
+@@ -91,9 +91,30 @@ MIT License. См. файл LICENSE.
+ Сделано для понимания сетевой безопасности, а не для её нарушения. 🕊
+ </div>
+ 
+-## Distributed agents
++## Distributed agents and scan jobs
+ 
+-The project includes an initial Control Plane and Agent Registry implementation. See
+-[`docs/AGENT_REGISTRY.md`](docs/AGENT_REGISTRY.md) for enrollment, heartbeat, token revocation,
+-reverse-proxy setup, and agent installation. Remote job scheduling and scan execution are not yet
+-implemented; authenticated agents currently register and report liveness/network observations.
++The project includes a Control Plane, Agent Registry, enrollment, heartbeat, and distributed scan
++job execution. See [`docs/AGENT_REGISTRY.md`](docs/AGENT_REGISTRY.md) for agent registration and
++[`docs/DISTRIBUTED_JOBS.md`](docs/DISTRIBUTED_JOBS.md) for job creation, execution, retry/lease
++semantics, scheduled runs, and the local result spool.
++
++Create a manual job from the server host:
++
++```bash
++./checkrkn-server jobs create \
++  --config config.yaml \
++  --file ips.txt \
++  --profile standard \
++  --ports 443 \
++  --domain youtube.com
++
++./checkrkn-server jobs list --config config.yaml
++```
++
++The agent polls for jobs, runs the existing `ip_checker` binary with an argument array (without a
++shell), persists the completed report in a private local spool, then submits it to the server. The
++server writes the scan and its measurements to TimescaleDB in one transaction. Completion requests
++are idempotent and fenced by the job attempt number.
++
++The optional server-side scheduler is disabled by default. Enable `job_scheduler.enabled` in
++`config.yaml` to enqueue jobs for recently seen active agents at the configured UTC times.
+diff --git a/agent/jobs.go b/agent/jobs.go
+new file mode 100644
+index 0000000..b2403c2
+--- /dev/null
++++ b/agent/jobs.go
+@@ -0,0 +1,379 @@
++package main
++
++import (
++	"bytes"
++	"context"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"io"
++	"log"
++	"net/http"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strconv"
++	"strings"
++	"time"
++
++	"ip_checker/pkg/models"
++)
++
++const maxCommandOutput = 16 << 10
++
++// runJobLoop polls the control plane and processes one leased job at a time.
++// Heartbeats run independently in runHeartbeatLoop, so long scans do not hide liveness.
++func (a *agentRuntime) runJobLoop(ctx context.Context) {
++	interval, _ := time.ParseDuration(a.cfg.Agent.JobPollInterval)
++	ticker := time.NewTicker(interval)
++	defer ticker.Stop()
++
++	for {
++		if err := a.replaySpool(ctx); err != nil && !errors.Is(err, context.Canceled) {
++			log.Printf("result spool delivery: %v", err)
++		}
++		job, err := a.pollNextJob(ctx)
++		if err != nil {
++			if !errors.Is(err, context.Canceled) {
++				log.Printf("job polling failed: %v", err)
++			}
++		} else if job != nil {
++			log.Printf("received scan job %s profile=%s targets=%d attempt=%d", job.ID, job.Spec.Profile, len(job.Spec.Targets), job.Attempt)
++			a.processJob(ctx, *job)
++			continue
++		}
++
++		select {
++		case <-ctx.Done():
++			return
++		case <-ticker.C:
++		}
++	}
++}
++
++func (a *agentRuntime) pollNextJob(ctx context.Context) (*models.ScanJob, error) {
++	var response models.AgentJobsResponse
++	endpoint := a.client.base + "/api/v1/agents/jobs"
++	if err := getJSON(ctx, a.client.client, endpoint, a.state.AgentToken, &response); err != nil {
++		return nil, err
++	}
++	if len(response.Jobs) == 0 {
++		return nil, nil
++	}
++	job := response.Jobs[0]
++	if err := job.Spec.Validate(); err != nil {
++		// An invalid server job is reported as failed rather than executed.
++		_ = a.reportJobFailure(ctx, job.ID, job.Attempt, "agent rejected invalid job spec: "+err.Error())
++		return nil, fmt.Errorf("server returned invalid job %s: %w", job.ID, err)
++	}
++	return &job, nil
++}
++
++func (a *agentRuntime) processJob(ctx context.Context, job models.ScanJob) {
++	startEndpoint := a.client.base + "/api/v1/agents/jobs/" + job.ID + "/start"
++	if err := postJSON(ctx, a.client.client, startEndpoint, a.state.AgentToken, models.JobStartRequest{Attempt: job.Attempt}, nil); err != nil {
++		log.Printf("unable to acknowledge start for job %s: %v", job.ID, err)
++		if failErr := a.reportJobFailure(ctx, job.ID, job.Attempt, "start acknowledgement failed: "+err.Error()); failErr != nil {
++			log.Printf("unable to release failed start for job %s; lease will expire: %v", job.ID, failErr)
++		}
++		return
++	}
++
++	// Refresh the source network immediately before measuring targets. If the
++	// external discovery provider is temporarily unavailable, retain the last
++	// known snapshot rather than losing the provider context for this scan.
++	network := a.discoverNetwork(ctx)
++	if network != nil {
++		if err := a.sendHeartbeat(ctx, network); err != nil {
++			log.Printf("pre-scan network heartbeat failed for job %s: %v", job.ID, err)
++		}
++	} else {
++		network = a.currentNetworkSnapshot()
++	}
++
++	payload, err := a.executeScanJob(ctx, job, network)
++	if err != nil {
++		log.Printf("job %s execution failed: %v", job.ID, err)
++		if failErr := a.reportJobFailure(ctx, job.ID, job.Attempt, err.Error()); failErr != nil {
++			log.Printf("unable to report failure for job %s (lease will expire): %v", job.ID, failErr)
++		}
++		return
++	}
++	spoolPath, err := a.persistJobResult(job.ID, payload)
++	if err != nil {
++		log.Printf("job %s completed but local result could not be spooled: %v; reporting failure", job.ID, err)
++		if failErr := a.reportJobFailure(ctx, job.ID, job.Attempt, "persist local result spool: "+err.Error()); failErr != nil {
++			log.Printf("unable to report failure for job %s: %v", job.ID, failErr)
++		}
++		return
++	}
++	if err := a.deliverJobResult(ctx, spoolPath, payload); err != nil {
++		log.Printf("job %s result retained in spool for retry: %v", job.ID, err)
++		return
++	}
++	log.Printf("job %s completed and results acknowledged", job.ID)
++}
++
++func (a *agentRuntime) executeScanJob(parent context.Context, job models.ScanJob, network *models.NetworkObservation) (models.ReportPayload, error) {
++	var payload models.ReportPayload
++	if err := job.Spec.Validate(); err != nil {
++		return payload, fmt.Errorf("validate job spec: %w", err)
++	}
++	runTimeout, err := time.ParseDuration(job.Spec.RunTimeout)
++	if err != nil {
++		return payload, fmt.Errorf("parse job run_timeout: %w", err)
++	}
++	ctx, cancel := context.WithTimeout(parent, runTimeout)
++	defer cancel()
++
++	tempDir, err := os.MkdirTemp("", "checkrkntools-job-")
++	if err != nil {
++		return payload, fmt.Errorf("create job workspace: %w", err)
++	}
++	defer os.RemoveAll(tempDir)
++
++	targetFile := filepath.Join(tempDir, "targets.txt")
++	if err := os.WriteFile(targetFile, []byte(strings.Join(job.Spec.Targets, "\n")+"\n"), 0600); err != nil {
++		return payload, fmt.Errorf("write job targets: %w", err)
++	}
++	reportFile := filepath.Join(tempDir, "report.json")
++	args := buildCheckerArgs(job.Spec, targetFile, reportFile)
++	command := exec.CommandContext(ctx, a.cfg.Agent.CheckerBinary, args...)
++	command.Stdout = io.Discard
++	stderr := &cappedBuffer{limit: maxCommandOutput}
++	command.Stderr = stderr
++	if err := command.Run(); err != nil {
++		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
++			return payload, fmt.Errorf("checker exceeded run_timeout %s", runTimeout)
++		}
++		detail := strings.TrimSpace(stderr.String())
++		if detail != "" {
++			return payload, fmt.Errorf("run checker: %w: %s", err, detail)
++		}
++		return payload, fmt.Errorf("run checker: %w", err)
++	}
++
++	data, err := os.ReadFile(reportFile)
++	if err != nil {
++		return payload, fmt.Errorf("read checker report: %w", err)
++	}
++	var report models.Report
++	if err := json.Unmarshal(data, &report); err != nil {
++		return payload, fmt.Errorf("decode checker report: %w", err)
++	}
++	if len(report.Results) == 0 {
++		return payload, errors.New("checker returned an empty result set")
++	}
++	checkedAt, err := time.Parse(time.RFC3339Nano, report.Metadata.Timestamp)
++	if err != nil {
++		checkedAt = time.Now().UTC()
++	}
++
++	payload = models.ReportPayload{
++		JobID: job.ID, JobAttempt: job.Attempt, TaskID: job.ID, AgentID: a.state.AgentID,
++		Timestamp: checkedAt.UTC(), DurationMs: report.Metadata.DurationMs,
++		TargetsCount: report.Metadata.Targets, Ports: report.Metadata.Ports,
++		Results: report.Results,
++	}
++	if network != nil {
++		if network.PublicIPv4 != "" {
++			payload.SourceIP = network.PublicIPv4
++		} else {
++			payload.SourceIP = network.PublicIPv6
++		}
++		payload.SourceASN = network.ASN
++		payload.SourceASNOrg = network.ASNOrg
++		payload.SourceOrg = network.ASNOrg
++		payload.SourceProviderLabel = network.ProviderLabel
++		payload.SourceNetworkObservedAt = network.ObservedAt.UTC()
++	}
++	return payload, nil
++}
++
++func buildCheckerArgs(spec models.ScanJobSpec, targetFile, reportFile string) []string {
++	ports := make([]string, 0, len(spec.Ports))
++	for _, port := range spec.Ports {
++		ports = append(ports, strconv.Itoa(port))
++	}
++	args := []string{
++		"-file", targetFile,
++		"-ports", strings.Join(ports, ","),
++		"-timeout", spec.Timeout,
++		"-workers", strconv.Itoa(spec.Workers),
++		"-o", reportFile,
++	}
++	if !spec.DoRDNS {
++		args = append(args, "-rdns=false")
++	}
++	if spec.DoWhois {
++		args = append(args, "-whois")
++	}
++	if spec.DoDPI {
++		args = append(args, "-dpi", "-domain", spec.Domain)
++	}
++	if spec.DoThrottle {
++		args = append(args,
++			"-throttle",
++			"-throttle-samples", strconv.Itoa(spec.ThrottleSamples),
++			"-throttle-interval", spec.ThrottleInterval,
++		)
++	}
++	return args
++}
++
++func (a *agentRuntime) reportJobFailure(ctx context.Context, jobID string, attempt int, reason string) error {
++	if len(reason) > 2000 {
++		reason = reason[:2000]
++	}
++	endpoint := a.client.base + "/api/v1/agents/jobs/" + jobID + "/fail"
++	return postJSON(ctx, a.client.client, endpoint, a.state.AgentToken, models.JobFailureRequest{Attempt: attempt, Error: reason}, nil)
++}
++
++func (a *agentRuntime) persistJobResult(jobID string, payload models.ReportPayload) (string, error) {
++	if err := os.MkdirAll(a.cfg.Agent.SpoolDir, 0700); err != nil {
++		return "", fmt.Errorf("create spool directory: %w", err)
++	}
++	filename := fmt.Sprintf("%s-%03d.json", jobID, payload.JobAttempt)
++	path := filepath.Join(a.cfg.Agent.SpoolDir, filename)
++	data, err := json.Marshal(payload)
++	if err != nil {
++		return "", fmt.Errorf("marshal job result: %w", err)
++	}
++	if err := writePrivateFile(path, data); err != nil {
++		return "", err
++	}
++	return path, nil
++}
++
++func (a *agentRuntime) replaySpool(ctx context.Context) error {
++	entries, err := os.ReadDir(a.cfg.Agent.SpoolDir)
++	if errors.Is(err, os.ErrNotExist) {
++		return nil
++	}
++	if err != nil {
++		return fmt.Errorf("read spool directory: %w", err)
++	}
++	for _, entry := range entries {
++		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
++			continue
++		}
++		path := filepath.Join(a.cfg.Agent.SpoolDir, entry.Name())
++		data, err := os.ReadFile(path)
++		if err != nil {
++			log.Printf("read spooled result %s: %v", entry.Name(), err)
++			continue
++		}
++		var payload models.ReportPayload
++		if err := json.Unmarshal(data, &payload); err != nil || payload.JobID == "" {
++			log.Printf("invalid spooled result %s; leaving it for manual inspection", entry.Name())
++			continue
++		}
++		if err := a.deliverJobResult(ctx, path, payload); err != nil {
++			log.Printf("retry spooled result %s: %v", entry.Name(), err)
++		}
++		if ctx.Err() != nil {
++			return ctx.Err()
++		}
++	}
++	return nil
++}
++
++func (a *agentRuntime) deliverJobResult(ctx context.Context, spoolPath string, payload models.ReportPayload) error {
++	var response models.JobCompletionResponse
++	endpoint := a.client.base + "/api/v1/agents/jobs/" + payload.JobID + "/complete"
++	err := postJSON(ctx, a.client.client, endpoint, a.state.AgentToken, payload, &response)
++	if err != nil {
++		var statusErr *httpStatusError
++		if errors.As(err, &statusErr) && (statusErr.StatusCode == http.StatusConflict || statusErr.StatusCode == http.StatusNotFound) {
++			// The lease was reassigned or the job was removed. Keeping this payload
++			// would cause an infinite retry; the server has rejected this agent's lease.
++			_ = os.Remove(spoolPath)
++			return fmt.Errorf("server rejected stale job result with HTTP %d: %s", statusErr.StatusCode, statusErr.Body)
++		}
++		return err
++	}
++	if err := os.Remove(spoolPath); err != nil && !errors.Is(err, os.ErrNotExist) {
++		return fmt.Errorf("server acknowledged result but spool cleanup failed: %w", err)
++	}
++	return nil
++}
++
++func getJSON(ctx context.Context, client *http.Client, endpoint, bearer string, response any) error {
++	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
++	if err != nil {
++		return err
++	}
++	if bearer != "" {
++		req.Header.Set("Authorization", "Bearer "+bearer)
++	}
++	resp, err := client.Do(req)
++	if err != nil {
++		return err
++	}
++	defer resp.Body.Close()
++	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
++		message, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
++		return &httpStatusError{StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(message))}
++	}
++	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(response); err != nil {
++		return fmt.Errorf("decode server response: %w", err)
++	}
++	return nil
++}
++
++func writePrivateFile(path string, data []byte) error {
++	dir := filepath.Dir(path)
++	if err := os.MkdirAll(dir, 0700); err != nil {
++		return err
++	}
++	tmp, err := os.CreateTemp(dir, ".result-*.tmp")
++	if err != nil {
++		return err
++	}
++	tmpPath := tmp.Name()
++	defer os.Remove(tmpPath)
++	if err := tmp.Chmod(0600); err != nil {
++		_ = tmp.Close()
++		return err
++	}
++	if _, err := tmp.Write(data); err != nil {
++		_ = tmp.Close()
++		return err
++	}
++	if err := tmp.Sync(); err != nil {
++		_ = tmp.Close()
++		return err
++	}
++	if err := tmp.Close(); err != nil {
++		return err
++	}
++	return os.Rename(tmpPath, path)
++}
++
++type httpStatusError struct {
++	StatusCode int
++	Body       string
++}
++
++func (e *httpStatusError) Error() string {
++	return fmt.Sprintf("server returned HTTP %d: %s", e.StatusCode, e.Body)
++}
++
++type cappedBuffer struct {
++	buffer bytes.Buffer
++	limit  int
++}
++
++func (b *cappedBuffer) Write(value []byte) (int, error) {
++	remaining := b.limit - b.buffer.Len()
++	if remaining > 0 {
++		if len(value) > remaining {
++			_, _ = b.buffer.Write(value[:remaining])
++		} else {
++			_, _ = b.buffer.Write(value)
++		}
++	}
++	return len(value), nil
++}
++
++func (b *cappedBuffer) String() string { return b.buffer.String() }
+diff --git a/agent/jobs_test.go b/agent/jobs_test.go
+new file mode 100644
+index 0000000..e136250
+--- /dev/null
++++ b/agent/jobs_test.go
+@@ -0,0 +1,75 @@
++package main
++
++import (
++	"encoding/json"
++	"os"
++	"path/filepath"
++	"reflect"
++	"strings"
++	"testing"
++
++	"ip_checker/pkg/models"
++)
++
++func TestBuildCheckerArgsQuickProfile(t *testing.T) {
++	spec := models.ScanJobSpec{
++		Profile: "quick", Targets: []string{"8.8.8.8"}, Ports: []int{443, 8443},
++		Timeout: "3s", Workers: 8, RunTimeout: "5m",
++	}
++	got := buildCheckerArgs(spec, "/tmp/targets.txt", "/tmp/report.json")
++	want := []string{"-file", "/tmp/targets.txt", "-ports", "443,8443", "-timeout", "3s", "-workers", "8", "-o", "/tmp/report.json", "-rdns=false"}
++	if !reflect.DeepEqual(got, want) {
++		t.Fatalf("args = %#v, want %#v", got, want)
++	}
++}
++
++func TestBuildCheckerArgsFullProfile(t *testing.T) {
++	spec := models.ScanJobSpec{
++		Profile: "full", Targets: []string{"8.8.8.8"}, Ports: []int{443},
++		Domain: "youtube.com", Timeout: "3s", Workers: 8, DoDPI: true,
++		DoThrottle: true, DoRDNS: true, DoWhois: true,
++		ThrottleSamples: 5, ThrottleInterval: "50ms", RunTimeout: "5m",
++	}
++	got := buildCheckerArgs(spec, "targets.txt", "report.json")
++	joined := strings.Join(got, " ")
++	for _, expected := range []string{"-dpi", "youtube.com", "-throttle", "-throttle-samples 5", "-throttle-interval 50ms", "-whois"} {
++		if !strings.Contains(joined, expected) {
++			t.Errorf("args %q do not contain %q", joined, expected)
++		}
++	}
++	if strings.Contains(joined, "-rdns=false") {
++		t.Fatal("full profile must keep reverse DNS enabled")
++	}
++}
++
++func TestPersistJobResultUsesPrivateAtomicFile(t *testing.T) {
++	dir := t.TempDir()
++	a := &agentRuntime{}
++	a.cfg.Agent.SpoolDir = dir
++	payload := models.ReportPayload{JobID: "job-123", JobAttempt: 2, AgentID: "agent-123"}
++	path, err := a.persistJobResult(payload.JobID, payload)
++	if err != nil {
++		t.Fatal(err)
++	}
++	info, err := os.Stat(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if info.Mode().Perm() != 0600 {
++		t.Fatalf("spool file mode = %o, want 0600", info.Mode().Perm())
++	}
++	data, err := os.ReadFile(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	var got models.ReportPayload
++	if err := json.Unmarshal(data, &got); err != nil {
++		t.Fatal(err)
++	}
++	if got.JobID != payload.JobID || got.JobAttempt != 2 || got.AgentID != payload.AgentID {
++		t.Fatalf("spooled payload mismatch: %+v", got)
++	}
++	if filepath.Dir(path) != dir {
++		t.Fatalf("spool path directory = %q, want %q", filepath.Dir(path), dir)
++	}
++}
+diff --git a/agent/main.go b/agent/main.go
+index 3c6808e..286b346 100644
+--- a/agent/main.go
++++ b/agent/main.go
+@@ -20,6 +20,7 @@ import (
+ 	"path/filepath"
+ 	"runtime"
+ 	"strings"
++	"sync"
+ 	"syscall"
+ 	"time"
+ 
+@@ -41,6 +42,9 @@ type agentConfig struct {
+ 		HeartbeatInterval   string `yaml:"heartbeat_interval"`
+ 		NetworkPollInterval string `yaml:"network_poll_interval"`
+ 		AllowInsecureHTTP   bool   `yaml:"allow_insecure_http"`
++		JobPollInterval     string `yaml:"job_poll_interval"`
++		CheckerBinary       string `yaml:"checker_binary"`
++		SpoolDir            string `yaml:"spool_dir"`
+ 	} `yaml:"agent"`
+ }
+ 
+@@ -58,6 +62,9 @@ type agentRuntime struct {
+ 	state    agentState
+ 	client   *httpClient
+ 	metadata models.AgentMetadata
++
++	networkMu sync.RWMutex
++	network   *models.NetworkObservation
+ }
+ 
+ // A narrow wrapper keeps request timeout policy in one place.
+@@ -127,6 +134,15 @@ func loadAgentConfig(path string) (agentConfig, error) {
+ 	if cfg.Agent.NetworkPollInterval == "" {
+ 		cfg.Agent.NetworkPollInterval = "15m"
+ 	}
++	if cfg.Agent.JobPollInterval == "" {
++		cfg.Agent.JobPollInterval = "30s"
++	}
++	if cfg.Agent.CheckerBinary == "" {
++		cfg.Agent.CheckerBinary = "ip_checker"
++	}
++	if cfg.Agent.SpoolDir == "" {
++		cfg.Agent.SpoolDir = filepath.Join(filepath.Dir(cfg.Agent.StateFile), "spool")
++	}
+ 	heartbeatInterval, err := time.ParseDuration(cfg.Agent.HeartbeatInterval)
+ 	if err != nil || heartbeatInterval <= 0 {
+ 		return cfg, fmt.Errorf("agent.heartbeat_interval must be a positive duration")
+@@ -135,6 +151,10 @@ func loadAgentConfig(path string) (agentConfig, error) {
+ 	if err != nil || networkInterval <= 0 {
+ 		return cfg, fmt.Errorf("agent.network_poll_interval must be a positive duration")
+ 	}
++	jobPollInterval, err := time.ParseDuration(cfg.Agent.JobPollInterval)
++	if err != nil || jobPollInterval < 5*time.Second || jobPollInterval > 10*time.Minute {
++		return cfg, fmt.Errorf("agent.job_poll_interval must be between 5s and 10m")
++	}
+ 	return cfg, nil
+ }
+ 
+@@ -186,7 +206,7 @@ func newAgentRuntime(ctx context.Context, cfg agentConfig) (*agentRuntime, error
+ 		cfg:   cfg,
+ 		state: state,
+ 		client: &httpClient{
+-			client: &http.Client{Timeout: 25 * time.Second},
++			client: &http.Client{Timeout: 2 * time.Minute},
+ 			base:   cfg.Server.URL,
+ 		},
+ 		metadata: metadata,
+@@ -322,10 +342,25 @@ func (a *agentRuntime) networkInterval() time.Duration {
+ }
+ 
+ func (a *agentRuntime) run(ctx context.Context) error {
+-	heartbeatTicker := time.NewTicker(a.heartbeatInterval())
+-	defer heartbeatTicker.Stop()
+-	networkDue := time.Time{}
++	var wg sync.WaitGroup
++	wg.Add(2)
++	go func() {
++		defer wg.Done()
++		a.runHeartbeatLoop(ctx)
++	}()
++	go func() {
++		defer wg.Done()
++		a.runJobLoop(ctx)
++	}()
++	<-ctx.Done()
++	wg.Wait()
++	return ctx.Err()
++}
+ 
++func (a *agentRuntime) runHeartbeatLoop(ctx context.Context) {
++	ticker := time.NewTicker(a.heartbeatInterval())
++	defer ticker.Stop()
++	networkDue := time.Time{}
+ 	for {
+ 		var network *models.NetworkObservation
+ 		if networkDue.IsZero() || !time.Now().Before(networkDue) {
+@@ -333,15 +368,16 @@ func (a *agentRuntime) run(ctx context.Context) error {
+ 			networkDue = time.Now().Add(a.networkInterval())
+ 		}
+ 		if err := a.sendHeartbeat(ctx, network); err != nil {
+-			log.Printf("heartbeat failed: %v", err)
++			if !errors.Is(err, context.Canceled) {
++				log.Printf("heartbeat failed: %v", err)
++			}
+ 		} else {
+ 			log.Printf("heartbeat acknowledged by server")
+ 		}
+-
+ 		select {
+ 		case <-ctx.Done():
+-			return ctx.Err()
+-		case <-heartbeatTicker.C:
++			return
++		case <-ticker.C:
+ 		}
+ 	}
+ }
+@@ -367,9 +403,22 @@ func (a *agentRuntime) discoverNetwork(ctx context.Context) *models.NetworkObser
+ 	} else {
+ 		observation.PublicIPv6 = ip.String()
+ 	}
++	a.networkMu.Lock()
++	a.network = observation
++	a.networkMu.Unlock()
+ 	return observation
+ }
+ 
++func (a *agentRuntime) currentNetworkSnapshot() *models.NetworkObservation {
++	a.networkMu.RLock()
++	defer a.networkMu.RUnlock()
++	if a.network == nil {
++		return nil
++	}
++	snapshot := *a.network
++	return &snapshot
++}
++
+ func (a *agentRuntime) sendHeartbeat(ctx context.Context, network *models.NetworkObservation) error {
+ 	request := models.AgentHeartbeat{Metadata: a.metadata, Network: network}
+ 	var response models.AgentHeartbeatResponse
+@@ -396,7 +445,7 @@ func postJSON(ctx context.Context, client *http.Client, endpoint, bearer string,
+ 	defer resp.Body.Close()
+ 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+ 		message, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+-		return fmt.Errorf("server returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(message)))
++		return &httpStatusError{StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(message))}
+ 	}
+ 	if response == nil {
+ 		return nil
+diff --git a/agent/main_test.go b/agent/main_test.go
+index e660216..c3cce44 100644
+--- a/agent/main_test.go
++++ b/agent/main_test.go
+@@ -5,6 +5,8 @@ import (
+ 	"path/filepath"
+ 	"testing"
+ 	"time"
++
++	"ip_checker/pkg/models"
+ )
+ 
+ func TestLoadAgentConfigRequiresHTTPS(t *testing.T) {
+@@ -116,3 +118,30 @@ func TestPendingEnrollmentStateCanBeReloaded(t *testing.T) {
+ 		t.Fatalf("unexpected pending state: %+v", got)
+ 	}
+ }
++
++func TestCurrentNetworkSnapshotReturnsCopy(t *testing.T) {
++	want := &models.NetworkObservation{
++		PublicIPv4: "203.0.113.10",
++		ASN:        64500,
++		ASNOrg:     "Example Network",
++	}
++	agent := &agentRuntime{network: want}
++	got := agent.currentNetworkSnapshot()
++	if got == nil {
++		t.Fatal("expected cached network snapshot")
++	}
++	if got.PublicIPv4 != want.PublicIPv4 || got.ASN != want.ASN || got.ASNOrg != want.ASNOrg {
++		t.Fatalf("snapshot = %+v, want %+v", got, want)
++	}
++	got.PublicIPv4 = "198.51.100.1"
++	if agent.network.PublicIPv4 != want.PublicIPv4 {
++		t.Fatal("snapshot must not expose the mutable cached pointer")
++	}
++}
++
++func TestCurrentNetworkSnapshotNilWhenUnavailable(t *testing.T) {
++	agent := &agentRuntime{}
++	if got := agent.currentNetworkSnapshot(); got != nil {
++		t.Fatalf("snapshot = %+v, want nil", got)
++	}
++}
+diff --git a/bot/config.go b/bot/config.go
+index 3a61c44..8ac6088 100644
+--- a/bot/config.go
++++ b/bot/config.go
+@@ -79,13 +79,30 @@ type serverFileConfig struct {
+ 	PublicURL  string `yaml:"public_url"`
+ }
+ 
++// jobSchedulerFileConfig is parsed by the control-plane server. The bot keeps
++// the fields here solely so its strict YAML decoder accepts the shared config.
++type jobSchedulerFileConfig struct {
++	Enabled          bool     `yaml:"enabled"`
++	TargetFile       string   `yaml:"target_file"`
++	TimesUTC         []string `yaml:"times_utc"`
++	Profile          string   `yaml:"profile"`
++	Ports            []int    `yaml:"ports"`
++	Domain           string   `yaml:"domain"`
++	Timeout          string   `yaml:"timeout"`
++	Workers          int      `yaml:"workers"`
++	ThrottleSamples  int      `yaml:"throttle_samples"`
++	ThrottleInterval string   `yaml:"throttle_interval"`
++	RunTimeout       string   `yaml:"run_timeout"`
++}
++
+ type fileConfig struct {
+-	Telegram  telegramFileConfig  `yaml:"telegram"`
+-	Files     filesFileConfig     `yaml:"files"`
+-	Checker   checkerFileConfig   `yaml:"checker"`
+-	Scheduler schedulerFileConfig `yaml:"scheduler"`
+-	Database  databaseFileConfig  `yaml:"database"`
+-	Server    serverFileConfig    `yaml:"server"`
++	Telegram     telegramFileConfig     `yaml:"telegram"`
++	Files        filesFileConfig        `yaml:"files"`
++	Checker      checkerFileConfig      `yaml:"checker"`
++	Scheduler    schedulerFileConfig    `yaml:"scheduler"`
++	Database     databaseFileConfig     `yaml:"database"`
++	Server       serverFileConfig       `yaml:"server"`
++	JobScheduler jobSchedulerFileConfig `yaml:"job_scheduler"`
+ }
+ 
+ func defaultFileConfig() fileConfig {
+diff --git a/config.example.yaml b/config.example.yaml
+index b937c0e..83b8435 100644
+--- a/config.example.yaml
++++ b/config.example.yaml
+@@ -40,3 +40,20 @@ database:
+ server:
+   listen_addr: "127.0.0.1:8080"
+   public_url: "https://checkrkn.example.org"
++
++# Server-side distributed scan schedule. Disabled until explicitly enabled.
++job_scheduler:
++  enabled: false
++  target_file: "ips.txt"
++  times_utc:
++    - "04:00"
++    - "12:00"
++    - "20:00"
++  profile: "standard"       # quick, standard, full
++  ports: [443]
++  domain: "youtube.com"
++  timeout: "3s"
++  workers: 20
++  throttle_samples: 5
++  throttle_interval: "50ms"
++  run_timeout: "30m"
+diff --git a/deploy/agent-config.example.yaml b/deploy/agent-config.example.yaml
+index 0f8f4d9..a29310e 100644
+--- a/deploy/agent-config.example.yaml
++++ b/deploy/agent-config.example.yaml
+@@ -9,5 +9,8 @@ agent:
+   state_file: "/var/lib/checkrkntools-agent/state.json"
+   heartbeat_interval: "5m"
+   network_poll_interval: "15m"
++  job_poll_interval: "30s"
++  checker_binary: "/usr/local/bin/ip_checker"
++  spool_dir: "/var/lib/checkrkntools-agent/spool"
+   # Set true only for isolated development on a trusted network.
+   allow_insecure_http: false
+diff --git a/docs/DISTRIBUTED_JOBS.md b/docs/DISTRIBUTED_JOBS.md
+new file mode 100644
+index 0000000..e49b547
+--- /dev/null
++++ b/docs/DISTRIBUTED_JOBS.md
+@@ -0,0 +1,148 @@
++# Distributed scan jobs
++
++## Scope
++
++The first distributed execution increment implements manual job creation, agent polling, execution
++through the existing `ip_checker` binary, local result spooling, and atomic persistence to
++PostgreSQL/TimescaleDB. The optional scheduler can enqueue one job per recently seen active agent
++at configured UTC slots.
++
++## Server configuration
++
++`config.yaml` uses the `job_scheduler` block (separate from the Telegram bot's existing `scheduler`
++block):
++
++```yaml
++job_scheduler:
++  enabled: false
++  target_file: "ips.txt"
++  times_utc: ["04:00", "12:00", "20:00"]
++  profile: "standard"
++  ports: [443]
++  domain: "youtube.com"
++  timeout: "3s"
++  workers: 20
++  throttle_samples: 5
++  throttle_interval: "50ms"
++  run_timeout: "30m"
++```
++
++The scheduler is disabled unless `enabled: true`. It creates jobs only for agents whose status is
++active and whose heartbeat was received within the previous 15 minutes. A scheduled slot is
++eligible for a 10-minute catch-up window after its UTC time. A unique database key prevents a
++repeated scheduler tick or server restart from creating duplicate jobs for the same agent/slot.
++
++## Manual jobs
++
++From the control-plane host:
++
++```bash
++# Any eligible active agent can claim the job.
++./checkrkn-server jobs create --config config.yaml \
++  --file ips.txt --profile quick --ports 443 --timeout 3s --workers 20
++
++# Pin the job to one registered agent.
++./checkrkn-server jobs create --config config.yaml \
++  --file ips.txt --agent-id AGENT_UUID --profile standard \
++  --ports 443 --domain youtube.com
++
++./checkrkn-server jobs list --config config.yaml --limit 50
++```
++
++Targets are IP literals and may include a per-target port (`IP PORT`, `IPv4:PORT`, or
++`[IPv6]:PORT`). When a target has an explicit port, it overrides the job-wide port list for that IP.
++The API/model validation rejects private, loopback, link-local and multicast targets, duplicate
++target/port pairs, invalid ports, and oversized jobs. Only an authenticated
++agent can claim work; agent credentials do not grant database access.
++
++Profiles:
++
++- `quick`: TCP checks only.
++- `standard`: TCP plus TLS/DPI comparison.
++- `full`: standard plus throttle, reverse DNS, and Whois.
++
++The agent must have the `ip_checker` binary installed and configured using an absolute
++`agent.checker_binary` path in production (for example `/usr/local/bin/ip_checker`).
++
++## Delivery and retries
++
++1. `GET /api/v1/agents/jobs` atomically leases one job to one authenticated agent.
++2. The agent acknowledges start and executes the job with `exec.CommandContext`; it never invokes a
++   shell or accepts arbitrary command strings from the server.
++3. The report is written atomically to a local spool directory with mode `0600` before upload.
++4. The server verifies that every reported IP/port pair belongs to the immutable job and rejects
++   missing, extra, duplicate or malformed measurements.
++5. The server stores `scans` and `results` and marks the job complete in one database transaction.
++   Hypertable time uses server receive time; the client-reported scan start is stored separately
++   in `scans.client_timestamp`. The source-network snapshot time is stored in
++   `scans.source_network_observed_at`, allowing analysts to distinguish fresh and cached
++   provider/IP observations.
++6. The agent removes the attempt-specific spool file only after an acknowledgement. On a network
++   error, it retries delivery after restart/next poll.
++
++Each lease has an attempt number used as a fencing token. Start, failure, and completion operations
++must present the current attempt, so a stale process cannot overwrite the result of a reissued job.
++Completion is idempotent: if the server committed but the HTTP response was lost, retry returns an
++accepted duplicate response without inserting a second scan.
++
++A job claim has a 2-minute lease so a client that disappears before acknowledging start does not
++block the queue for long. Once start is acknowledged, the run lease is extended to 60 minutes; the
++configured maximum run time is capped at 45 minutes. A failed attempt is requeued with backoff until
++`max_attempts` is reached. The API currently issues one job at a time per agent.
++
++## API endpoints
++
++- `GET /api/v1/agents/jobs` — claim one job (bearer agent credential).
++- `POST /api/v1/agents/jobs/{jobID}/start` — acknowledge current attempt.
++- `POST /api/v1/agents/jobs/{jobID}/complete` — submit report and commit it atomically.
++- `POST /api/v1/agents/jobs/{jobID}/fail` — report failure and schedule retry.
++
++The API should be exposed to remote agents only over HTTPS. Plain HTTP is permitted solely for
++isolated LAN development when `agent.allow_insecure_http: true` is explicitly set on the agent.
++
++## Current limitations
++
++- The first version executes one job at a time per agent.
++- The scheduler reads one target file from the server; versioned target-set distribution is a
++  separate follow-up.
++- The agent still uses the existing network-discovery implementation; local GeoLite2 integration
++  is a separate follow-up.
++- Central JSONL dataset export is not part of this increment; completed scan data is persisted in
++  TimescaleDB and the agent keeps an attempt-specific local spool only until server acknowledgement.
++- Network discovery still uses the existing external provider; local GeoLite2 is a separate follow-up.
++
++## First manual end-to-end test
++
++1. Keep `job_scheduler.enabled: false` for the first test.
++2. Install both `checkrkn-agent` and `ip_checker` on the test-agent host. Configure
++   `agent.checker_binary` with the absolute path to `ip_checker`.
++3. Create a small target file containing only public IPs and ports you are authorized to test.
++4. Create an agent-pinned job from the server:
++
++   ```bash
++   ./checkrkn-server jobs create --config config.yaml \
++     --file /opt/CheckRKNTools/test-targets.txt \
++     --agent-id AGENT_UUID --profile quick --ports 443 \
++     --timeout 3s --workers 10 --run-timeout 5m
++   ```
++
++5. Check `./checkrkn-server jobs list --config config.yaml` until the job is completed.
++6. Inspect `scan_jobs`, `scans`, and `results` in TimescaleDB. The report is committed atomically.
++7. After manual jobs are stable, set `job_scheduler.enabled: true`. If the server config lives
++   under `/etc`, use an absolute `job_scheduler.target_file` path or place the target file beside
++   the config file.
++
++Example SQL checks:
++
++```sql
++SELECT id, status, attempt_count, assigned_agent_id, scan_id, created_at, completed_at
++FROM scan_jobs ORDER BY created_at DESC LIMIT 10;
++
++SELECT id, time, client_timestamp, source_network_observed_at, agent_id,
++       source_ip, source_asn, source_provider_label
++FROM scans ORDER BY time DESC LIMIT 10;
++
++SELECT time, scan_id, ip, port, is_alive, tcp_handshake_ms,
++       dpi_tls_client_behavior_diff, dpi_sni_behavior_diff
++FROM results ORDER BY time DESC LIMIT 20;
++```
+diff --git a/ip_checker.go b/ip_checker.go
+index 3ab5efd..a8ad42d 100644
+--- a/ip_checker.go
++++ b/ip_checker.go
+@@ -685,7 +685,7 @@ func main() {
+ 	if *outputFile != "" {
+ 		report := Report{
+ 			Metadata: ReportMetadata{
+-				Timestamp: time.Now().UTC().Format(time.RFC3339),
++				Timestamp: startTime.UTC().Format(time.RFC3339Nano),
+ 				Targets:   len(targets),
+ 				Ports:     ports,
+ 				Config: map[string]string{
+diff --git a/pkg/db/migrations.go b/pkg/db/migrations.go
+index 961e1ff..e3d7c1c 100644
+--- a/pkg/db/migrations.go
++++ b/pkg/db/migrations.go
+@@ -10,8 +10,16 @@ import (
+ //go:embed migrations/001_agent_registry.sql
+ var agentRegistryMigration string
+ 
++//go:embed migrations/002_scan_jobs.sql
++var scanJobsMigration string
++
+ const schemaMigrationLockKey int64 = 0x43484B524E
+ 
++type schemaMigration struct {
++	version string
++	sql     string
++}
++
+ func (s *TSDBStore) applyMigrations(ctx context.Context) error {
+ 	if _, err := s.pool.Exec(ctx, `
+ 		CREATE TABLE IF NOT EXISTS app_schema_migrations (
+@@ -22,14 +30,25 @@ func (s *TSDBStore) applyMigrations(ctx context.Context) error {
+ 		return fmt.Errorf("create migration table: %w", err)
+ 	}
+ 
+-	const version = "001_agent_registry"
++	migrations := []schemaMigration{
++		{version: "001_agent_registry", sql: agentRegistryMigration},
++		{version: "002_scan_jobs", sql: scanJobsMigration},
++	}
++	for _, migration := range migrations {
++		if err := s.applyMigration(ctx, migration); err != nil {
++			return err
++		}
++	}
++	return nil
++}
++
++func (s *TSDBStore) applyMigration(ctx context.Context, migration schemaMigration) error {
+ 	tx, err := s.pool.Begin(ctx)
+ 	if err != nil {
+-		return fmt.Errorf("begin migration %s: %w", version, err)
++		return fmt.Errorf("begin migration %s: %w", migration.version, err)
+ 	}
+ 	defer tx.Rollback(ctx)
+ 
+-	// Serialize schema migrations across concurrently starting server instances.
+ 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, schemaMigrationLockKey); err != nil {
+ 		return fmt.Errorf("lock migration runner: %w", err)
+ 	}
+@@ -37,36 +56,32 @@ func (s *TSDBStore) applyMigrations(ctx context.Context) error {
+ 	var applied bool
+ 	if err := tx.QueryRow(ctx,
+ 		`SELECT EXISTS (SELECT 1 FROM app_schema_migrations WHERE version = $1)`,
+-		version,
++		migration.version,
+ 	).Scan(&applied); err != nil {
+-		return fmt.Errorf("check migration %s: %w", version, err)
++		return fmt.Errorf("check migration %s: %w", migration.version, err)
+ 	}
+ 	if applied {
+ 		return tx.Commit(ctx)
+ 	}
+ 
+-	// Migration files in this repository contain ordinary SQL statements (no
+-	// procedural DO/function bodies). Execute each statement separately so the
+-	// pgx extended protocol never receives a multi-command prepared statement.
+-	for index, statement := range splitMigrationStatements(agentRegistryMigration) {
++	for index, statement := range splitMigrationStatements(migration.sql) {
+ 		if _, err := tx.Exec(ctx, statement); err != nil {
+-			return fmt.Errorf("apply migration %s statement %d: %w", version, index+1, err)
++			return fmt.Errorf("apply migration %s statement %d: %w", migration.version, index+1, err)
+ 		}
+ 	}
+ 	if _, err := tx.Exec(ctx,
+-		`INSERT INTO app_schema_migrations (version) VALUES ($1)`, version,
++		`INSERT INTO app_schema_migrations (version) VALUES ($1)`, migration.version,
+ 	); err != nil {
+-		return fmt.Errorf("record migration %s: %w", version, err)
++		return fmt.Errorf("record migration %s: %w", migration.version, err)
+ 	}
+ 	if err := tx.Commit(ctx); err != nil {
+-		return fmt.Errorf("commit migration %s: %w", version, err)
++		return fmt.Errorf("commit migration %s: %w", migration.version, err)
+ 	}
+ 	return nil
+ }
+ 
+-// splitMigrationStatements is intentionally limited to the repository's plain
+-// DDL migrations. Procedural SQL blocks and semicolons inside quoted literals
+-// must be placed in a dedicated migration runner before being introduced.
++// splitMigrationStatements is intentionally limited to plain DDL migrations.
++// Procedural SQL blocks and semicolons inside quoted literals need a real SQL parser.
+ func splitMigrationStatements(source string) []string {
+ 	parts := strings.Split(source, ";")
+ 	statements := make([]string, 0, len(parts))
+diff --git a/pkg/db/migrations/002_scan_jobs.sql b/pkg/db/migrations/002_scan_jobs.sql
+new file mode 100644
+index 0000000..0c4b39d
+--- /dev/null
++++ b/pkg/db/migrations/002_scan_jobs.sql
+@@ -0,0 +1,49 @@
++CREATE TABLE IF NOT EXISTS scan_jobs (
++    id UUID PRIMARY KEY,
++    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
++    scheduled_for TIMESTAMPTZ NOT NULL DEFAULT NOW(),
++    created_by TEXT NOT NULL DEFAULT 'local-admin',
++    schedule_key TEXT,
++    spec JSONB NOT NULL,
++    status TEXT NOT NULL DEFAULT 'queued'
++        CHECK (status IN ('queued', 'leased', 'running', 'completed', 'failed', 'cancelled')),
++    target_agent_id UUID REFERENCES agents(id) ON DELETE SET NULL,
++    assigned_agent_id UUID REFERENCES agents(id) ON DELETE SET NULL,
++    attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
++    max_attempts INTEGER NOT NULL DEFAULT 3 CHECK (max_attempts BETWEEN 1 AND 10),
++    lease_expires_at TIMESTAMPTZ,
++    started_at TIMESTAMPTZ,
++    completed_at TIMESTAMPTZ,
++    scan_id BIGINT REFERENCES scans(id) ON DELETE SET NULL,
++    failure_reason TEXT NOT NULL DEFAULT ''
++);
++
++CREATE INDEX IF NOT EXISTS idx_scan_jobs_claim
++    ON scan_jobs (status, scheduled_for, created_at)
++    WHERE status IN ('queued', 'leased', 'running');
++
++CREATE INDEX IF NOT EXISTS idx_scan_jobs_agent_status
++    ON scan_jobs (assigned_agent_id, status, created_at DESC);
++
++CREATE INDEX IF NOT EXISTS idx_scan_jobs_target_agent
++    ON scan_jobs (target_agent_id, status, scheduled_for);
++
++CREATE UNIQUE INDEX IF NOT EXISTS idx_scan_jobs_schedule_agent
++    ON scan_jobs (schedule_key, target_agent_id)
++    WHERE schedule_key IS NOT NULL AND target_agent_id IS NOT NULL;
++
++
++-- Preserve new DPI observations without mislabelling them as confirmed blocks.
++ALTER TABLE results
++    ADD COLUMN IF NOT EXISTS dpi_std_tls_no_sni_success BOOLEAN NOT NULL DEFAULT FALSE,
++    ADD COLUMN IF NOT EXISTS dpi_tls_client_behavior_diff BOOLEAN NOT NULL DEFAULT FALSE,
++    ADD COLUMN IF NOT EXISTS dpi_sni_behavior_diff BOOLEAN NOT NULL DEFAULT FALSE;
++
++-- Hypertable time uses server receive time; the agent clock is retained separately.
++ALTER TABLE scans
++    ADD COLUMN IF NOT EXISTS client_timestamp TIMESTAMPTZ;
++
++
++-- Preserve the time of the source-network snapshot used by each scan.
++ALTER TABLE scans
++    ADD COLUMN IF NOT EXISTS source_network_observed_at TIMESTAMPTZ;
+diff --git a/pkg/db/migrations_test.go b/pkg/db/migrations_test.go
+index 5a81b67..87b997a 100644
+--- a/pkg/db/migrations_test.go
++++ b/pkg/db/migrations_test.go
+@@ -19,3 +19,31 @@ func TestAgentRegistryMigrationSplitsIntoSingleStatements(t *testing.T) {
+ 		}
+ 	}
+ }
++
++func TestScanJobsMigrationContainsLeaseAndIdempotencyFields(t *testing.T) {
++	for _, required := range []string{
++		"CREATE TABLE IF NOT EXISTS scan_jobs",
++		"lease_expires_at",
++		"attempt_count",
++		"max_attempts",
++		"scan_id BIGINT REFERENCES scans(id)",
++		"idx_scan_jobs_schedule_agent",
++	} {
++		if !strings.Contains(scanJobsMigration, required) {
++			t.Errorf("scan jobs migration is missing %q", required)
++		}
++	}
++}
++
++func TestScanJobsMigrationPreservesClientTimeAndDPIObservations(t *testing.T) {
++	for _, required := range []string{
++		"client_timestamp TIMESTAMPTZ",
++		"dpi_std_tls_no_sni_success",
++		"dpi_tls_client_behavior_diff",
++		"dpi_sni_behavior_diff",
++	} {
++		if !strings.Contains(scanJobsMigration, required) {
++			t.Errorf("scan jobs migration is missing %q", required)
++		}
++	}
++}
+diff --git a/pkg/db/scan_jobs.go b/pkg/db/scan_jobs.go
+new file mode 100644
+index 0000000..141acc7
+--- /dev/null
++++ b/pkg/db/scan_jobs.go
+@@ -0,0 +1,351 @@
++package db
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"strings"
++	"time"
++
++	"github.com/jackc/pgx/v5"
++	"ip_checker/pkg/models"
++)
++
++var (
++	ErrScanJobNotFound      = errors.New("scan job not found")
++	ErrScanJobNotAssigned   = errors.New("scan job is not assigned to this agent")
++	ErrScanJobInvalid       = errors.New("scan job is invalid")
++	ErrScanJobInvalidResult = errors.New("scan job result does not match assigned targets")
++)
++
++const (
++	scanJobClaimLeaseDuration = 2 * time.Minute
++	scanJobRunLeaseDuration   = 60 * time.Minute
++)
++
++type ScanJobRecord struct {
++	models.ScanJob
++	Status          string
++	TargetAgentID   string
++	AssignedAgentID string
++	CreatedAt       time.Time
++	ScheduledFor    time.Time
++	CompletedAt     *time.Time
++	ScanID          *int64
++	FailureReason   string
++}
++
++func (s *TSDBStore) CreateScanJob(ctx context.Context, spec models.ScanJobSpec, targetAgentID, scheduleKey, createdBy string) (string, bool, error) {
++	if err := spec.Validate(); err != nil {
++		return "", false, fmt.Errorf("%w: %v", ErrScanJobInvalid, err)
++	}
++	if len(spec.Targets) > models.MaxScanJobTargets {
++		return "", false, ErrScanJobInvalid
++	}
++	if createdBy == "" {
++		createdBy = "local-admin"
++	}
++	specJSON, err := json.Marshal(spec)
++	if err != nil {
++		return "", false, fmt.Errorf("marshal scan job spec: %w", err)
++	}
++	jobID, err := newUUID()
++	if err != nil {
++		return "", false, err
++	}
++
++	var targetAgent any
++	if targetAgentID != "" {
++		var status string
++		if err := s.pool.QueryRow(ctx, `SELECT status FROM agents WHERE id = $1`, targetAgentID).Scan(&status); err != nil {
++			if errors.Is(err, pgx.ErrNoRows) {
++				return "", false, ErrAgentNotFound
++			}
++			return "", false, fmt.Errorf("validate target agent: %w", err)
++		}
++		if status != "active" {
++			return "", false, ErrAgentNotFound
++		}
++		targetAgent = targetAgentID
++	}
++	var schedule any
++	if scheduleKey != "" {
++		schedule = scheduleKey
++	}
++	var insertedID string
++	err = s.pool.QueryRow(ctx, `
++		INSERT INTO scan_jobs (id, spec, target_agent_id, schedule_key, created_by)
++		VALUES ($1, $2::jsonb, $3, $4, $5)
++		ON CONFLICT (schedule_key, target_agent_id)
++		WHERE schedule_key IS NOT NULL AND target_agent_id IS NOT NULL
++		DO NOTHING
++		RETURNING id::text
++	`, jobID, string(specJSON), targetAgent, schedule, bounded(createdBy, 120)).Scan(&insertedID)
++	if errors.Is(err, pgx.ErrNoRows) {
++		return "", false, nil
++	}
++	if err != nil {
++		return "", false, fmt.Errorf("insert scan job: %w", err)
++	}
++	return insertedID, true, nil
++}
++
++func (s *TSDBStore) ClaimNextScanJob(ctx context.Context, agentID string) (*models.ScanJob, error) {
++	tx, err := s.pool.Begin(ctx)
++	if err != nil {
++		return nil, fmt.Errorf("begin scan job claim: %w", err)
++	}
++	defer tx.Rollback(ctx)
++
++	// Serialize claims per agent without taking a row lock on agents. A row
++	// lock here could deadlock with job completion, which locks scan_jobs first
++	// and then inserts scans referencing agents through a foreign key.
++	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`, agentID); err != nil {
++		return nil, fmt.Errorf("lock agent job claims: %w", err)
++	}
++	var agentStatus string
++	if err := tx.QueryRow(ctx, `SELECT status FROM agents WHERE id = $1`, agentID).Scan(&agentStatus); err != nil {
++		if errors.Is(err, pgx.ErrNoRows) {
++			return nil, ErrAgentNotFound
++		}
++		return nil, fmt.Errorf("check agent for job claim: %w", err)
++	}
++	if agentStatus != "active" {
++		return nil, ErrAgentNotFound
++	}
++
++	var hasActiveJob bool
++	if err := tx.QueryRow(ctx, `
++		SELECT EXISTS (
++			SELECT 1 FROM scan_jobs
++			WHERE assigned_agent_id = $1
++			  AND status IN ('leased', 'running')
++			  AND lease_expires_at > NOW()
++		)
++	`, agentID).Scan(&hasActiveJob); err != nil {
++		return nil, fmt.Errorf("check existing agent lease: %w", err)
++	}
++	if hasActiveJob {
++		if err := tx.Commit(ctx); err != nil {
++			return nil, fmt.Errorf("commit existing agent lease check: %w", err)
++		}
++		return nil, nil
++	}
++
++	if _, err := tx.Exec(ctx, `
++		UPDATE scan_jobs
++		SET status = 'failed', completed_at = NOW(),
++		    assigned_agent_id = NULL, lease_expires_at = NULL,
++		    failure_reason = 'lease expired after maximum attempts'
++		WHERE status IN ('leased', 'running')
++		  AND lease_expires_at <= NOW()
++		  AND attempt_count >= max_attempts
++	`); err != nil {
++		return nil, fmt.Errorf("expire exhausted scan jobs: %w", err)
++	}
++
++	var job models.ScanJob
++	var specJSON []byte
++	err = tx.QueryRow(ctx, `
++		WITH candidate AS (
++			SELECT id
++			FROM scan_jobs
++			WHERE scheduled_for <= NOW()
++			  AND attempt_count < max_attempts
++			  AND (target_agent_id IS NULL OR target_agent_id = $1)
++			  AND (
++				status = 'queued'
++				OR (status IN ('leased', 'running') AND lease_expires_at <= NOW())
++			  )
++			ORDER BY scheduled_for ASC, created_at ASC
++			LIMIT 1
++			FOR UPDATE SKIP LOCKED
++		)
++		UPDATE scan_jobs AS job
++		SET status = 'leased',
++		    assigned_agent_id = $1,
++		    attempt_count = job.attempt_count + 1,
++		    lease_expires_at = NOW() + make_interval(secs => $2::double precision),
++		    started_at = NULL
++		FROM candidate
++		WHERE job.id = candidate.id
++		RETURNING job.id::text, job.spec, job.attempt_count, job.lease_expires_at
++	`, agentID, int64(scanJobClaimLeaseDuration.Seconds())).Scan(&job.ID, &specJSON, &job.Attempt, &job.LeaseExpiresAt)
++	if errors.Is(err, pgx.ErrNoRows) {
++		if err := tx.Commit(ctx); err != nil {
++			return nil, fmt.Errorf("commit empty scan job claim: %w", err)
++		}
++		return nil, nil
++	}
++	if err != nil {
++		return nil, fmt.Errorf("claim scan job: %w", err)
++	}
++	if err := json.Unmarshal(specJSON, &job.Spec); err != nil {
++		return nil, fmt.Errorf("decode scan job %s: %w", job.ID, err)
++	}
++	if err := tx.Commit(ctx); err != nil {
++		return nil, fmt.Errorf("commit scan job claim: %w", err)
++	}
++	return &job, nil
++}
++
++func (s *TSDBStore) StartScanJob(ctx context.Context, jobID, agentID string, attempt int) error {
++	result, err := s.pool.Exec(ctx, `
++		UPDATE scan_jobs
++		SET status = 'running', started_at = COALESCE(started_at, NOW()),
++		    lease_expires_at = NOW() + make_interval(secs => $4::double precision)
++		WHERE id = $1 AND assigned_agent_id = $2 AND attempt_count = $3
++		  AND status IN ('leased', 'running') AND lease_expires_at > NOW()
++	`, jobID, agentID, attempt, int64(scanJobRunLeaseDuration.Seconds()))
++	if err != nil {
++		return fmt.Errorf("start scan job: %w", err)
++	}
++	if result.RowsAffected() != 1 {
++		return ErrScanJobNotAssigned
++	}
++	return nil
++}
++
++func (s *TSDBStore) CompleteScanJob(ctx context.Context, jobID, agentID string, attempt int, report *models.Report, source *models.SourceInfo) (bool, error) {
++	if report == nil {
++		return false, fmt.Errorf("report is nil")
++	}
++	tx, err := s.pool.Begin(ctx)
++	if err != nil {
++		return false, fmt.Errorf("begin scan job completion: %w", err)
++	}
++	defer tx.Rollback(ctx)
++
++	var status, assignedAgent string
++	var currentAttempt int
++	var specJSON []byte
++	err = tx.QueryRow(ctx, `
++		SELECT status, COALESCE(assigned_agent_id::text, ''), attempt_count, spec
++		FROM scan_jobs WHERE id = $1 FOR UPDATE
++	`, jobID).Scan(&status, &assignedAgent, &currentAttempt, &specJSON)
++	if errors.Is(err, pgx.ErrNoRows) {
++		return false, ErrScanJobNotFound
++	}
++	if err != nil {
++		return false, fmt.Errorf("load scan job for completion: %w", err)
++	}
++	if assignedAgent != agentID || currentAttempt != attempt {
++		return false, ErrScanJobNotAssigned
++	}
++	if status == "completed" {
++		if err := tx.Commit(ctx); err != nil {
++			return false, fmt.Errorf("commit duplicate scan completion: %w", err)
++		}
++		return true, nil
++	}
++	// A completed report may arrive after the run lease elapsed. It is still
++	// safe to accept while this attempt remains current: ClaimNextScanJob locks
++	// the same row and increments attempt_count before any reassignment.
++	if status != "running" {
++		return false, ErrScanJobNotAssigned
++	}
++	var spec models.ScanJobSpec
++	if err := json.Unmarshal(specJSON, &spec); err != nil {
++		return false, fmt.Errorf("decode scan job specification: %w", err)
++	}
++	if err := spec.ValidateResults(report.Results); err != nil {
++		return false, fmt.Errorf("%w: %v", ErrScanJobInvalidResult, err)
++	}
++
++	scanID, err := insertReportTx(ctx, tx, report, source)
++	if err != nil {
++		return false, err
++	}
++	result, err := tx.Exec(ctx, `
++		UPDATE scan_jobs
++		SET status = 'completed', completed_at = NOW(), scan_id = $3,
++		    lease_expires_at = NULL, failure_reason = ''
++		WHERE id = $1 AND assigned_agent_id = $2 AND attempt_count = $4
++	`, jobID, agentID, scanID, attempt)
++	if err != nil {
++		return false, fmt.Errorf("mark scan job completed: %w", err)
++	}
++	if result.RowsAffected() != 1 {
++		return false, ErrScanJobNotAssigned
++	}
++	if err := tx.Commit(ctx); err != nil {
++		return false, fmt.Errorf("commit scan job completion: %w", err)
++	}
++	return false, nil
++}
++
++func (s *TSDBStore) FailScanJob(ctx context.Context, jobID, agentID string, attempt int, reason string) error {
++	reason = strings.TrimSpace(reason)
++	if len(reason) > 2000 {
++		reason = reason[:2000]
++	}
++	result, err := s.pool.Exec(ctx, `
++		UPDATE scan_jobs
++		SET status = CASE WHEN attempt_count < max_attempts THEN 'queued' ELSE 'failed' END,
++		    scheduled_for = CASE WHEN attempt_count < max_attempts
++		        THEN NOW() + make_interval(secs => LEAST(300, GREATEST(15, attempt_count * 30))::double precision)
++		        ELSE scheduled_for END,
++		    assigned_agent_id = NULL,
++		    lease_expires_at = NULL,
++		    started_at = NULL,
++		    completed_at = CASE WHEN attempt_count < max_attempts THEN NULL ELSE NOW() END,
++		    failure_reason = $4
++		WHERE id = $1 AND assigned_agent_id = $2 AND attempt_count = $3
++		  AND status IN ('leased', 'running') AND lease_expires_at > NOW()
++	`, jobID, agentID, attempt, reason)
++	if err != nil {
++		return fmt.Errorf("fail scan job: %w", err)
++	}
++	if result.RowsAffected() != 1 {
++		return ErrScanJobNotAssigned
++	}
++	return nil
++}
++
++func (s *TSDBStore) ListScanJobs(ctx context.Context, limit int) ([]ScanJobRecord, error) {
++	if limit < 1 || limit > 500 {
++		limit = 100
++	}
++	rows, err := s.pool.Query(ctx, `
++		SELECT id::text, spec, status, COALESCE(target_agent_id::text, ''),
++		       COALESCE(assigned_agent_id::text, ''), created_at, scheduled_for,
++		       completed_at, scan_id, failure_reason, attempt_count, lease_expires_at
++		FROM scan_jobs
++		ORDER BY created_at DESC
++		LIMIT $1
++	`, limit)
++	if err != nil {
++		return nil, fmt.Errorf("list scan jobs: %w", err)
++	}
++	defer rows.Close()
++
++	var jobs []ScanJobRecord
++	for rows.Next() {
++		var item ScanJobRecord
++		var specJSON []byte
++		var leaseExpiresAt, completedAt *time.Time
++		var scanID *int64
++		if err := rows.Scan(
++			&item.ID, &specJSON, &item.Status, &item.TargetAgentID,
++			&item.AssignedAgentID, &item.CreatedAt, &item.ScheduledFor,
++			&completedAt, &scanID, &item.FailureReason,
++			&item.Attempt, &leaseExpiresAt,
++		); err != nil {
++			return nil, fmt.Errorf("scan job row: %w", err)
++		}
++		if leaseExpiresAt != nil {
++			item.LeaseExpiresAt = *leaseExpiresAt
++		}
++		item.CompletedAt = completedAt
++		item.ScanID = scanID
++		if err := json.Unmarshal(specJSON, &item.Spec); err != nil {
++			return nil, fmt.Errorf("decode scan job %s: %w", item.ID, err)
++		}
++		jobs = append(jobs, item)
++	}
++	if err := rows.Err(); err != nil {
++		return nil, fmt.Errorf("iterate scan jobs: %w", err)
++	}
++	return jobs, nil
++}
+diff --git a/pkg/db/tsdb.go b/pkg/db/tsdb.go
+index 79ca23a..88f4f34 100644
+--- a/pkg/db/tsdb.go
++++ b/pkg/db/tsdb.go
+@@ -129,16 +129,31 @@ func (s *TSDBStore) SaveReport(report *models.Report, source *models.SourceInfo)
+ 		return fmt.Errorf("begin report transaction: %w", err)
+ 	}
+ 	defer tx.Rollback(ctx)
++	if _, err := insertReportTx(ctx, tx, report, source); err != nil {
++		return err
++	}
++	if err := tx.Commit(ctx); err != nil {
++		return fmt.Errorf("commit report transaction: %w", err)
++	}
++	return nil
++}
+ 
++// insertReportTx persists a report using the caller's transaction. Job completion
++// uses the same transaction to atomically store measurements and mark the job done.
++func insertReportTx(ctx context.Context, tx pgx.Tx, report *models.Report, source *models.SourceInfo) (int64, error) {
++	// The hypertable time dimension is server receive time. Client clocks may
++	// drift, so preserve the client-reported scan start in scans.client_timestamp.
+ 	scanTime := time.Now().UTC()
++	var clientTimestamp any
+ 	if report.Metadata.Timestamp != "" {
+-		if parsed, parseErr := time.Parse(time.RFC3339, report.Metadata.Timestamp); parseErr == nil {
+-			scanTime = parsed.UTC()
++		if parsed, parseErr := time.Parse(time.RFC3339Nano, report.Metadata.Timestamp); parseErr == nil {
++			clientTimestamp = parsed.UTC()
+ 		}
+ 	}
+ 
+ 	var agentID, sourceIP, sourceOrg, sourceASN any
+ 	var sourceASNOrg, sourceProvider string
++	var sourceNetworkObservedAt any
+ 	location := "Unknown"
+ 	if source != nil {
+ 		if source.AgentID != "" {
+@@ -155,6 +170,9 @@ func (s *TSDBStore) SaveReport(report *models.Report, source *models.SourceInfo)
+ 		}
+ 		sourceASNOrg = source.ASNOrg
+ 		sourceProvider = source.ProviderLabel
++		if !source.ObservedAt.IsZero() {
++			sourceNetworkObservedAt = source.ObservedAt.UTC()
++		}
+ 		if source.City != "" || source.Country != "" {
+ 			location = fmt.Sprintf("%s, %s", source.City, source.Country)
+ 			location = strings.Trim(location, ", ")
+@@ -162,17 +180,18 @@ func (s *TSDBStore) SaveReport(report *models.Report, source *models.SourceInfo)
+ 	}
+ 
+ 	var scanID int64
+-	err = tx.QueryRow(ctx, `
++	err := tx.QueryRow(ctx, `
+ 		INSERT INTO scans (
+-            time, agent_id, duration_ms, targets_count, anomalies_count,
+-            source_ip, source_org, source_location, source_asn, source_asn_org, source_provider_label
++            time, client_timestamp, agent_id, duration_ms, targets_count, anomalies_count,
++            source_ip, source_org, source_location, source_asn, source_asn_org,
++            source_provider_label, source_network_observed_at
+         )
+-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+-		scanTime, agentID, report.Metadata.DurationMs, report.Metadata.Targets,
++        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
++		scanTime, clientTimestamp, agentID, report.Metadata.DurationMs, report.Metadata.Targets,
+ 		report.Metadata.Anomalies, sourceIP, sourceOrg, location,
+-		sourceASN, sourceASNOrg, sourceProvider).Scan(&scanID)
++		sourceASN, sourceASNOrg, sourceProvider, sourceNetworkObservedAt).Scan(&scanID)
+ 	if err != nil {
+-		return fmt.Errorf("insert scan metadata: %w", err)
++		return 0, fmt.Errorf("insert scan metadata: %w", err)
+ 	}
+ 
+ 	if len(report.Results) > 0 {
+@@ -183,20 +202,17 @@ func (s *TSDBStore) SaveReport(report *models.Report, source *models.SourceInfo)
+ 				"time", "scan_id", "ip", "port", "is_alive", "error_type", "error_detail",
+ 				"total_ms", "tcp_handshake_ms", "country", "asn", "asn_org",
+ 				"dpi_fingerprinted", "dpi_blocked_by_sni", "dpi_blocked_by_ip", "dpi_utls_success",
++				"dpi_std_tls_no_sni_success", "dpi_tls_client_behavior_diff", "dpi_sni_behavior_diff",
+ 				"throttle_is_throttled", "throttle_jitter_ms", "throttle_loss_pct",
+ 				"reverse_dns", "whois_net_name", "whois_org", "is_rkn_infra", "label_block_type",
+ 			},
+ 			pgx.CopyFromRows(rows),
+ 		)
+ 		if err != nil {
+-			return fmt.Errorf("bulk insert scan results: %w", err)
++			return 0, fmt.Errorf("bulk insert scan results: %w", err)
+ 		}
+ 	}
+-
+-	if err := tx.Commit(ctx); err != nil {
+-		return fmt.Errorf("commit report transaction: %w", err)
+-	}
+-	return nil
++	return scanID, nil
+ }
+ 
+ func buildResultCopyRows(scanID int64, scanTime time.Time, results []models.ProbeResult) [][]any {
+@@ -210,6 +226,7 @@ func buildResultCopyRows(scanID int64, scanTime time.Time, results []models.Prob
+ 			scanTime, scanID, r.IP, r.Port, r.IsAlive, r.ErrorType, r.ErrorDetail,
+ 			r.TotalMs, r.TCPHandshakeMs, r.Country, asn, r.ASNOrg,
+ 			r.DPI.Fingerprinted, r.DPI.BlockedBySNI, r.DPI.BlockedByIP, r.DPI.UTLSSuccess,
++			r.DPI.StdTLSNoSNISuccess, r.DPI.TLSClientBehaviorDiff, r.DPI.SNIBehaviorDiff,
+ 			r.Throttle.IsThrottled, r.Throttle.JitterMs, r.Throttle.PacketLossPct,
+ 			r.ReverseDNS, r.WhoisNetName, r.WhoisOrg, r.IsRKNInfra, DetermineLabel(r),
+ 		})
+@@ -227,6 +244,12 @@ func DetermineLabel(r models.ProbeResult) string {
+ 	if r.DPI.Fingerprinted {
+ 		return "FP_BLOCK"
+ 	}
++	if r.DPI.TLSClientBehaviorDiff {
++		return "TLS_CLIENT_DIFF"
++	}
++	if r.DPI.SNIBehaviorDiff {
++		return "SNI_BEHAVIOR_DIFF"
++	}
+ 	if r.Throttle.IsThrottled {
+ 		return "THROTTLE"
+ 	}
+diff --git a/pkg/db/tsdb_test.go b/pkg/db/tsdb_test.go
+index ec159c3..3ca29c4 100644
+--- a/pkg/db/tsdb_test.go
++++ b/pkg/db/tsdb_test.go
+@@ -19,10 +19,19 @@ func TestBuildResultCopyRowsMatchesDatabaseColumnCount(t *testing.T) {
+ 	if len(rows) != 1 {
+ 		t.Fatalf("got %d rows, want 1", len(rows))
+ 	}
+-	if got, want := len(rows[0]), 24; got != want {
++	if got, want := len(rows[0]), 27; got != want {
+ 		t.Fatalf("row has %d values, want %d database columns", got, want)
+ 	}
+ 	if rows[0][0] != checkedAt || rows[0][1] != int64(42) || rows[0][8] != 21.5 {
+ 		t.Fatalf("unexpected core values in CopyFrom row: %#v", rows[0][:10])
+ 	}
+ }
++
++func TestDetermineLabelUsesObservationNamesNotConfirmedBlocks(t *testing.T) {
++	if got := DetermineLabel(models.ProbeResult{DPI: models.DPIAnalysis{TLSClientBehaviorDiff: true}}); got != "TLS_CLIENT_DIFF" {
++		t.Fatalf("TLS behavior difference label = %q", got)
++	}
++	if got := DetermineLabel(models.ProbeResult{DPI: models.DPIAnalysis{SNIBehaviorDiff: true}}); got != "SNI_BEHAVIOR_DIFF" {
++		t.Fatalf("SNI behavior difference label = %q", got)
++	}
++}
+diff --git a/pkg/models/jobs.go b/pkg/models/jobs.go
+new file mode 100644
+index 0000000..1c4bab8
+--- /dev/null
++++ b/pkg/models/jobs.go
+@@ -0,0 +1,262 @@
++package models
++
++import (
++	"fmt"
++	"math"
++	"net"
++	"strconv"
++	"strings"
++	"time"
++)
++
++const (
++	MaxScanJobTargets = 10000
++	MaxScanJobPorts   = 32
++	MaxScanJobChecks  = 50000
++)
++
++// ScanJobSpec is an immutable, server-approved scan description delivered to an agent.
++// Targets are IP literals, optionally followed by a per-target TCP port. Agents never execute arbitrary URLs or shell commands.
++type ScanJobSpec struct {
++	Profile          string   `json:"profile"`
++	Targets          []string `json:"targets"`
++	Ports            []int    `json:"ports"`
++	Domain           string   `json:"domain,omitempty"`
++	Timeout          string   `json:"timeout"`
++	Workers          int      `json:"workers"`
++	DoDPI            bool     `json:"do_dpi"`
++	DoThrottle       bool     `json:"do_throttle"`
++	DoRDNS           bool     `json:"do_rdns"`
++	DoWhois          bool     `json:"do_whois"`
++	ThrottleSamples  int      `json:"throttle_samples"`
++	ThrottleInterval string   `json:"throttle_interval"`
++	RunTimeout       string   `json:"run_timeout"`
++}
++
++// ScanJob is a leased unit of work returned to one authenticated agent.
++type ScanJob struct {
++	ID             string      `json:"id"`
++	Spec           ScanJobSpec `json:"spec"`
++	Attempt        int         `json:"attempt"`
++	LeaseExpiresAt time.Time   `json:"lease_expires_at"`
++}
++
++type AgentJobsResponse struct {
++	Jobs []ScanJob `json:"jobs"`
++}
++
++type JobStartRequest struct {
++	Attempt int `json:"attempt"`
++}
++
++type JobFailureRequest struct {
++	Attempt int    `json:"attempt"`
++	Error   string `json:"error"`
++}
++
++type JobCompletionResponse struct {
++	Accepted  bool `json:"accepted"`
++	Duplicate bool `json:"duplicate,omitempty"`
++}
++
++// ParseScanTarget normalizes an IP target accepted by ip_checker: IP, "IP PORT",
++// IPv4:PORT, or [IPv6]:PORT. It returns a normalized target-file line.
++func ParseScanTarget(raw string) (string, error) {
++	line := strings.TrimSpace(strings.SplitN(raw, "#", 2)[0])
++	if line == "" {
++		return "", nil
++	}
++	fields := strings.Fields(line)
++	var ipText string
++	var port int
++	switch len(fields) {
++	case 1:
++		if net.ParseIP(fields[0]) != nil {
++			ipText = fields[0]
++		} else {
++			host, portText, err := net.SplitHostPort(fields[0])
++			if err != nil {
++				return "", fmt.Errorf("invalid target %q: expected IP, IP PORT, or IP:PORT", line)
++			}
++			ipText = host
++			port, err = strconv.Atoi(portText)
++			if err != nil || port < 1 || port > 65535 {
++				return "", fmt.Errorf("invalid TCP port %q", portText)
++			}
++		}
++	case 2:
++		ipText = fields[0]
++		var err error
++		port, err = strconv.Atoi(fields[1])
++		if err != nil || port < 1 || port > 65535 {
++			return "", fmt.Errorf("invalid TCP port %q", fields[1])
++		}
++	default:
++		return "", fmt.Errorf("invalid target %q: too many fields", line)
++	}
++	ip := net.ParseIP(ipText)
++	if ip == nil {
++		return "", fmt.Errorf("invalid IP address %q", ipText)
++	}
++	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsMulticast() {
++		return "", fmt.Errorf("target %q must be a public unicast IP address", ipText)
++	}
++	if port > 0 {
++		return fmt.Sprintf("%s %d", ip.String(), port), nil
++	}
++	return ip.String(), nil
++}
++
++func (s ScanJobSpec) Validate() error {
++	s.Profile = strings.ToLower(strings.TrimSpace(s.Profile))
++	switch s.Profile {
++	case "quick", "standard", "full":
++	default:
++		return fmt.Errorf("profile must be quick, standard or full")
++	}
++	if len(s.Targets) == 0 || len(s.Targets) > MaxScanJobTargets {
++		return fmt.Errorf("targets count must be between 1 and %d", MaxScanJobTargets)
++	}
++	seenTargets := make(map[string]map[int]struct{}, len(s.Targets))
++	checks := 0
++	for _, rawTarget := range s.Targets {
++		normalized, err := ParseScanTarget(rawTarget)
++		if err != nil {
++			return err
++		}
++		if normalized == "" {
++			return fmt.Errorf("target must not be empty")
++		}
++		fields := strings.Fields(normalized)
++		ip := fields[0]
++		port := 0
++		if len(fields) == 2 {
++			port, _ = strconv.Atoi(fields[1])
++		}
++		ports, ok := seenTargets[ip]
++		if !ok {
++			ports = make(map[int]struct{})
++			seenTargets[ip] = ports
++		}
++		if _, duplicate := ports[port]; duplicate {
++			return fmt.Errorf("duplicate target %q", normalized)
++		}
++		if _, hasDefault := ports[0]; hasDefault || (port == 0 && len(ports) > 0) {
++			return fmt.Errorf("target %q overlaps another target entry for the same IP", normalized)
++		}
++		ports[port] = struct{}{}
++		if port > 0 {
++			checks++
++		} else {
++			checks += len(s.Ports)
++		}
++	}
++	if len(s.Ports) == 0 || len(s.Ports) > MaxScanJobPorts {
++		return fmt.Errorf("ports count must be between 1 and %d", MaxScanJobPorts)
++	}
++	seenPorts := make(map[int]struct{}, len(s.Ports))
++	for _, port := range s.Ports {
++		if port < 1 || port > 65535 {
++			return fmt.Errorf("port %d is outside 1..65535", port)
++		}
++		if _, ok := seenPorts[port]; ok {
++			return fmt.Errorf("duplicate port %d", port)
++		}
++		seenPorts[port] = struct{}{}
++	}
++	if checks > MaxScanJobChecks {
++		return fmt.Errorf("job exceeds %d target/port checks", MaxScanJobChecks)
++	}
++	if s.Workers < 1 || s.Workers > 256 {
++		return fmt.Errorf("workers must be between 1 and 256")
++	}
++	timeout, err := time.ParseDuration(s.Timeout)
++	if err != nil || timeout < 250*time.Millisecond || timeout > 30*time.Second {
++		return fmt.Errorf("timeout must be between 250ms and 30s")
++	}
++	runTimeout, err := time.ParseDuration(s.RunTimeout)
++	if err != nil || runTimeout < time.Minute || runTimeout > 45*time.Minute {
++		return fmt.Errorf("run_timeout must be between 1m and 45m")
++	}
++	if s.DoDPI {
++		domain := strings.TrimSpace(s.Domain)
++		if domain == "" || strings.ContainsAny(domain, "/\\\r\n\t ") {
++			return fmt.Errorf("domain is required for DPI and must be a hostname")
++		}
++	}
++	if s.DoThrottle {
++		if s.ThrottleSamples < 1 || s.ThrottleSamples > 10 {
++			return fmt.Errorf("throttle_samples must be between 1 and 10")
++		}
++		interval, err := time.ParseDuration(s.ThrottleInterval)
++		if err != nil || interval < 0 || interval > time.Second {
++			return fmt.Errorf("throttle_interval must be between 0 and 1s")
++		}
++	}
++	return nil
++}
++
++type scanResultKey struct {
++	ip   string
++	port int
++}
++
++// ValidateResults ensures an agent report contains exactly the IP/port pairs
++// assigned by this immutable job specification. It rejects missing, extra,
++// duplicate, malformed and non-finite measurements before persistence.
++func (s ScanJobSpec) ValidateResults(results []ProbeResult) error {
++	if err := s.Validate(); err != nil {
++		return fmt.Errorf("invalid job specification: %w", err)
++	}
++	expected := make(map[scanResultKey]struct{})
++	for _, raw := range s.Targets {
++		normalized, err := ParseScanTarget(raw)
++		if err != nil {
++			return err
++		}
++		fields := strings.Fields(normalized)
++		ip := fields[0]
++		if len(fields) == 2 {
++			port, _ := strconv.Atoi(fields[1])
++			expected[scanResultKey{ip: ip, port: port}] = struct{}{}
++			continue
++		}
++		for _, port := range s.Ports {
++			expected[scanResultKey{ip: ip, port: port}] = struct{}{}
++		}
++	}
++	if len(results) != len(expected) {
++		return fmt.Errorf("report has %d results; job requires exactly %d", len(results), len(expected))
++	}
++	seen := make(map[scanResultKey]struct{}, len(results))
++	for index, result := range results {
++		ip := net.ParseIP(strings.TrimSpace(result.IP))
++		if ip == nil || result.Port < 1 || result.Port > 65535 {
++			return fmt.Errorf("result %d has an invalid IP or port", index)
++		}
++		key := scanResultKey{ip: ip.String(), port: result.Port}
++		if _, ok := expected[key]; !ok {
++			return fmt.Errorf("result %d contains an IP/port pair not present in the job", index)
++		}
++		if _, ok := seen[key]; ok {
++			return fmt.Errorf("result %d duplicates an IP/port pair", index)
++		}
++		seen[key] = struct{}{}
++		for field, value := range map[string]float64{
++			"tcp_handshake_ms": result.TCPHandshakeMs,
++			"total_ms":         result.TotalMs,
++			"throttle_avg_ms":  result.Throttle.AvgLatencyMs,
++			"throttle_max_ms":  result.Throttle.MaxLatencyMs,
++			"throttle_jitter":  result.Throttle.JitterMs,
++			"packet_loss_pct":  result.Throttle.PacketLossPct,
++		} {
++			if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 {
++				return fmt.Errorf("result %d has invalid %s", index, field)
++			}
++		}
++		if result.Throttle.PacketLossPct > 100 {
++			return fmt.Errorf("result %d has packet loss above 100%%", index)
++		}
++	}
++	return nil
++}
+diff --git a/pkg/models/jobs_test.go b/pkg/models/jobs_test.go
+new file mode 100644
+index 0000000..d29acd4
+--- /dev/null
++++ b/pkg/models/jobs_test.go
+@@ -0,0 +1,116 @@
++package models
++
++import (
++	"strings"
++	"testing"
++)
++
++func validJobSpec() ScanJobSpec {
++	return ScanJobSpec{
++		Profile: "quick", Targets: []string{"8.8.8.8", "1.1.1.1"},
++		Ports: []int{443}, Timeout: "3s", Workers: 10,
++		ThrottleSamples: 5, ThrottleInterval: "50ms", RunTimeout: "5m",
++	}
++}
++
++func TestScanJobSpecValidateAcceptsPublicIPTargets(t *testing.T) {
++	if err := validJobSpec().Validate(); err != nil {
++		t.Fatalf("valid spec rejected: %v", err)
++	}
++}
++
++func TestScanJobSpecValidateRejectsUnsafeTargets(t *testing.T) {
++	for _, target := range []string{"127.0.0.1", "192.168.1.1", "169.254.1.1", "224.0.0.1", "not-an-ip"} {
++		spec := validJobSpec()
++		spec.Targets = []string{target}
++		if err := spec.Validate(); err == nil {
++			t.Errorf("target %q should be rejected", target)
++		}
++	}
++}
++
++func TestScanJobSpecValidateRejectsExcessiveWork(t *testing.T) {
++	spec := validJobSpec()
++	spec.Workers = 257
++	if err := spec.Validate(); err == nil || !strings.Contains(err.Error(), "workers") {
++		t.Fatalf("expected workers validation error, got %v", err)
++	}
++}
++
++func TestScanJobSpecValidateRequiresDomainForDPI(t *testing.T) {
++	spec := validJobSpec()
++	spec.DoDPI = true
++	if err := spec.Validate(); err == nil {
++		t.Fatal("expected missing DPI domain to fail")
++	}
++	spec.Domain = "youtube.com"
++	if err := spec.Validate(); err != nil {
++		t.Fatalf("valid DPI domain rejected: %v", err)
++	}
++}
++
++func TestParseScanTargetSupportsPerTargetPorts(t *testing.T) {
++	cases := map[string]string{
++		"8.8.8.8":                     "8.8.8.8",
++		"104.20.42.91 80":             "104.20.42.91 80",
++		"1.1.1.1:443":                 "1.1.1.1 443",
++		"[2606:4700:4700::1111]:8443": "2606:4700:4700::1111 8443",
++		"2606:4700:4700::1111":        "2606:4700:4700::1111",
++	}
++	for input, want := range cases {
++		got, err := ParseScanTarget(input)
++		if err != nil {
++			t.Errorf("ParseScanTarget(%q): %v", input, err)
++			continue
++		}
++		if got != want {
++			t.Errorf("ParseScanTarget(%q) = %q, want %q", input, got, want)
++		}
++	}
++}
++
++func TestScanJobSpecAllowsSameIPOnDifferentExplicitPorts(t *testing.T) {
++	spec := validJobSpec()
++	spec.Targets = []string{"8.8.8.8 80", "8.8.8.8 443"}
++	if err := spec.Validate(); err != nil {
++		t.Fatalf("distinct explicit ports for one IP should be accepted: %v", err)
++	}
++}
++
++func TestScanJobSpecValidateResultsRequiresExactAssignedPairs(t *testing.T) {
++	spec := validJobSpec()
++	good := []ProbeResult{
++		{IP: "8.8.8.8", Port: 443, IsAlive: true},
++		{IP: "1.1.1.1", Port: 443, IsAlive: true},
++	}
++	if err := spec.ValidateResults(good); err != nil {
++		t.Fatalf("valid result set rejected: %v", err)
++	}
++	if err := spec.ValidateResults(good[:1]); err == nil {
++		t.Fatal("incomplete result set must be rejected")
++	}
++	extra := append(append([]ProbeResult(nil), good...), ProbeResult{IP: "9.9.9.9", Port: 443})
++	if err := spec.ValidateResults(extra); err == nil {
++		t.Fatal("extra target must be rejected")
++	}
++	duplicate := []ProbeResult{good[0], good[0]}
++	if err := spec.ValidateResults(duplicate); err == nil {
++		t.Fatal("duplicate result pair must be rejected")
++	}
++}
++
++func TestScanJobSpecValidateResultsHonorsPerTargetPorts(t *testing.T) {
++	spec := validJobSpec()
++	spec.Targets = []string{"8.8.8.8 80", "1.1.1.1"}
++	got := []ProbeResult{
++		{IP: "8.8.8.8", Port: 80},
++		{IP: "1.1.1.1", Port: 443},
++	}
++	if err := spec.ValidateResults(got); err != nil {
++		t.Fatalf("per-target port results rejected: %v", err)
++	}
++	got[0].Port = 443
++	if err := spec.ValidateResults(got); err == nil {
++		t.Fatal("wrong per-target port must be rejected")
++	}
++}
+diff --git a/pkg/models/models.go b/pkg/models/models.go
+index 31090e4..aec750f 100644
+--- a/pkg/models/models.go
++++ b/pkg/models/models.go
+@@ -6,11 +6,14 @@ import "time"
+ 
+ // DPIAnalysis — результаты анализа DPI (Deep Packet Inspection)
+ type DPIAnalysis struct {
+-	BlockedByIP   bool `json:"blocked_by_ip"`
+-	BlockedBySNI  bool `json:"blocked_by_sni"`
+-	Fingerprinted bool `json:"fingerprinted"`
+-	UTLSSuccess   bool `json:"utls_success"`
+-	StdTLSSuccess bool `json:"std_tls_success"`
++	BlockedByIP           bool `json:"blocked_by_ip"`
++	BlockedBySNI          bool `json:"blocked_by_sni"`
++	Fingerprinted         bool `json:"fingerprinted"`
++	UTLSSuccess           bool `json:"utls_success"`
++	StdTLSSuccess         bool `json:"std_tls_success"`
++	StdTLSNoSNISuccess    bool `json:"std_tls_no_sni_success"`
++	TLSClientBehaviorDiff bool `json:"tls_client_behavior_diff"`
++	SNIBehaviorDiff       bool `json:"sni_behavior_diff"`
+ }
+ 
+ // ThrottleAnalysis — результаты анализа троттлинга
+@@ -70,16 +73,17 @@ type Report struct {
+ 
+ // SourceInfo — информация об устройстве, с которого проводится проверка
+ type SourceInfo struct {
+-	AgentID       string `json:"agent_id,omitempty"`
+-	IP            string `json:"ip"`
+-	City          string `json:"city"`
+-	Region        string `json:"region"`
+-	Country       string `json:"country"`
+-	Org           string `json:"org"`
+-	ASN           uint64 `json:"asn,omitempty"`
+-	ASNOrg        string `json:"asn_org,omitempty"`
+-	ProviderLabel string `json:"provider_label,omitempty"`
+-	Timezone      string `json:"timezone"`
++	AgentID       string    `json:"agent_id,omitempty"`
++	IP            string    `json:"ip"`
++	City          string    `json:"city"`
++	Region        string    `json:"region"`
++	Country       string    `json:"country"`
++	Org           string    `json:"org"`
++	ASN           uint64    `json:"asn,omitempty"`
++	ASNOrg        string    `json:"asn_org,omitempty"`
++	ProviderLabel string    `json:"provider_label,omitempty"`
++	ObservedAt    time.Time `json:"observed_at,omitempty"`
++	Timezone      string    `json:"timezone"`
+ }
+ 
+ // ============== Клиент-серверная архитектура ==============
+@@ -96,16 +100,21 @@ type Task struct {
+ 
+ // ReportPayload — то, что агент отправляет на сервер
+ type ReportPayload struct {
+-	AgentID             string        `json:"agent_id"`
+-	Timestamp           time.Time     `json:"timestamp"`
+-	SourceIP            string        `json:"source_ip"`
+-	SourceOrg           string        `json:"source_org"`
+-	SourceCity          string        `json:"source_city,omitempty"`
+-	SourceCountry       string        `json:"source_country,omitempty"`
+-	SourceASN           uint64        `json:"source_asn,omitempty"`
+-	SourceASNOrg        string        `json:"source_asn_org,omitempty"`
+-	SourceProviderLabel string        `json:"source_provider_label,omitempty"`
+-	TaskID              string        `json:"task_id"`
+-	DurationMs          int64         `json:"duration_ms"`
+-	Results             []ProbeResult `json:"results"`
++	JobID                   string        `json:"job_id,omitempty"`
++	JobAttempt              int           `json:"job_attempt,omitempty"`
++	AgentID                 string        `json:"agent_id"`
++	Timestamp               time.Time     `json:"timestamp"`
++	SourceIP                string        `json:"source_ip"`
++	SourceOrg               string        `json:"source_org"`
++	SourceCity              string        `json:"source_city,omitempty"`
++	SourceCountry           string        `json:"source_country,omitempty"`
++	SourceASN               uint64        `json:"source_asn,omitempty"`
++	SourceASNOrg            string        `json:"source_asn_org,omitempty"`
++	SourceProviderLabel     string        `json:"source_provider_label,omitempty"`
++	SourceNetworkObservedAt time.Time     `json:"source_network_observed_at,omitempty"`
++	TaskID                  string        `json:"task_id"`
++	DurationMs              int64         `json:"duration_ms"`
++	TargetsCount            int           `json:"targets_count,omitempty"`
++	Ports                   []int         `json:"ports,omitempty"`
++	Results                 []ProbeResult `json:"results"`
+ }
+diff --git a/run.sh b/run.sh
+index 19a2501..baeb659 100755
+--- a/run.sh
++++ b/run.sh
+@@ -2,6 +2,7 @@
+ set -uo pipefail
+ 
+ ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
++cd "$ROOT_DIR" || exit 1
+ CONFIG="${CONFIG:-$ROOT_DIR/config.yaml}"
+ SERVER_BIN="$ROOT_DIR/checkrkn-server"
+ AGENT_BIN="$ROOT_DIR/checkrkn-agent"
+@@ -58,6 +59,37 @@ revoke_agent() {
+     "$SERVER_BIN" agents revoke -config "$CONFIG" --id "$id"
+ }
+ 
++
++create_scan_job() {
++    require_config || return
++    local target_file agent_id profile ports domain timeout workers run_timeout
++    read -r -p "Target file [ips.txt]: " target_file
++    target_file="${target_file:-ips.txt}"
++    read -r -p "Target agent UUID (blank = any active agent): " agent_id
++    read -r -p "Profile [quick/standard/full] (quick): " profile
++    profile="${profile:-quick}"
++    read -r -p "Ports [443]: " ports
++    ports="${ports:-443}"
++    read -r -p "DPI domain [youtube.com]: " domain
++    domain="${domain:-youtube.com}"
++    read -r -p "TCP timeout [3s]: " timeout
++    timeout="${timeout:-3s}"
++    read -r -p "Workers [20]: " workers
++    workers="${workers:-20}"
++    read -r -p "Maximum runtime [30m]: " run_timeout
++    run_timeout="${run_timeout:-30m}"
++    [[ -x "$SERVER_BIN" ]] || build_control_plane || return 1
++    local args=(jobs create --config "$CONFIG" --file "$target_file" --profile "$profile" --ports "$ports" --domain "$domain" --timeout "$timeout" --workers "$workers" --run-timeout "$run_timeout")
++    [[ -z "$agent_id" ]] || args+=(--agent-id "$agent_id")
++    "$SERVER_BIN" "${args[@]}"
++}
++
++list_scan_jobs() {
++    require_config || return
++    [[ -x "$SERVER_BIN" ]] || build_control_plane || return 1
++    "$SERVER_BIN" jobs list --config "$CONFIG"
++}
++
+ server_status() {
+     if command -v systemctl >/dev/null 2>&1; then
+         systemctl --no-pager --full status checkrkn-server.service || true
+@@ -89,9 +121,13 @@ while true; do
+ ║   3. List registered agents                                ║
+ ║   4. Revoke agent                                          ║
+ ║                                                            ║
++║  SCAN JOBS                                                 ║
++║   5. Create scan job                                       ║
++║   6. List scan jobs                                        ║
++║                                                            ║
+ ║  SERVER                                                    ║
+-║   5. Start API server in foreground                        ║
+-║   6. Show systemd server status                             ║
++║   7. Start API server in foreground                        ║
++║   8. Show systemd server status                             ║
+ ║                                                            ║
+ ║   0. Exit                                                  ║
+ ╚════════════════════════════════════════════════════════════╝
+@@ -103,8 +139,10 @@ BANNER
+         2) create_agent_token; pause ;;
+         3) list_agents; pause ;;
+         4) revoke_agent; pause ;;
+-        5) start_server; pause ;;
+-        6) server_status; pause ;;
++        5) create_scan_job; pause ;;
++        6) list_scan_jobs; pause ;;
++        7) start_server; pause ;;
++        8) server_status; pause ;;
+         0) exit 0 ;;
+         *) echo 'Unknown option.'; pause ;;
+     esac
+diff --git a/server/jobs_test.go b/server/jobs_test.go
+new file mode 100644
+index 0000000..ac630bd
+--- /dev/null
++++ b/server/jobs_test.go
+@@ -0,0 +1,58 @@
++package main
++
++import (
++	"os"
++	"path/filepath"
++	"reflect"
++	"testing"
++)
++
++func TestReadJobTargetsSupportsPerTargetPortsAndComments(t *testing.T) {
++	path := filepath.Join(t.TempDir(), "targets.txt")
++	content := "# comment\n8.8.8.8\n104.20.42.91 80 # per-target port\n[2606:4700:4700::1111]:8443\n"
++	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
++		t.Fatal(err)
++	}
++	got, err := readJobTargets(path, "")
++	if err != nil {
++		t.Fatal(err)
++	}
++	want := []string{"8.8.8.8", "104.20.42.91 80", "2606:4700:4700::1111 8443"}
++	if !reflect.DeepEqual(got, want) {
++		t.Fatalf("targets = %#v, want %#v", got, want)
++	}
++}
++
++func TestProfileSpecMapsFlags(t *testing.T) {
++	quick := profileSpec("quick", []string{"8.8.8.8"}, []int{443}, "youtube.com", "3s", 10, "5m")
++	if err := quick.Validate(); err != nil {
++		t.Fatal(err)
++	}
++	if quick.DoDPI || quick.DoThrottle || quick.DoRDNS || quick.DoWhois {
++		t.Fatalf("quick profile unexpectedly enables extra checks: %+v", quick)
++	}
++	standard := profileSpec("standard", []string{"8.8.8.8"}, []int{443}, "youtube.com", "3s", 10, "5m")
++	if err := standard.Validate(); err != nil {
++		t.Fatal(err)
++	}
++	if !standard.DoDPI || standard.DoThrottle || standard.DoWhois {
++		t.Fatalf("unexpected standard profile: %+v", standard)
++	}
++	full := profileSpec("full", []string{"8.8.8.8"}, []int{443}, "youtube.com", "3s", 10, "5m")
++	if err := full.Validate(); err != nil {
++		t.Fatal(err)
++	}
++	if !full.DoDPI || !full.DoThrottle || !full.DoRDNS || !full.DoWhois {
++		t.Fatalf("unexpected full profile: %+v", full)
++	}
++}
++
++func TestScanJobSpecPerTargetPortOverridesGlobalPorts(t *testing.T) {
++	spec := profileSpec("quick", []string{"104.20.42.91 80", "8.8.8.8"}, []int{443}, "", "3s", 10, "5m")
++	if err := spec.Validate(); err != nil {
++		t.Fatalf("per-target port spec rejected: %v", err)
++	}
++	if spec.Targets[0] != "104.20.42.91 80" {
++		t.Fatalf("target with explicit port changed unexpectedly: %q", spec.Targets[0])
++	}
++}
+diff --git a/server/main.go b/server/main.go
+index 7227bc8..a99d5ef 100644
+--- a/server/main.go
++++ b/server/main.go
+@@ -1,6 +1,7 @@
+ package main
+ 
+ import (
++	"bufio"
+ 	"context"
+ 	"crypto/subtle"
+ 	"encoding/json"
+@@ -12,6 +13,8 @@ import (
+ 	"net/http"
+ 	"os"
+ 	"os/signal"
++	"path/filepath"
++	"strconv"
+ 	"strings"
+ 	"syscall"
+ 	"time"
+@@ -33,6 +36,19 @@ type serverConfig struct {
+ 		ListenAddr string `yaml:"listen_addr"`
+ 		PublicURL  string `yaml:"public_url"`
+ 	} `yaml:"server"`
++	Scheduler struct {
++		Enabled          bool     `yaml:"enabled"`
++		TargetFile       string   `yaml:"target_file"`
++		TimesUTC         []string `yaml:"times_utc"`
++		Profile          string   `yaml:"profile"`
++		Ports            []int    `yaml:"ports"`
++		Domain           string   `yaml:"domain"`
++		Timeout          string   `yaml:"timeout"`
++		Workers          int      `yaml:"workers"`
++		ThrottleSamples  int      `yaml:"throttle_samples"`
++		ThrottleInterval string   `yaml:"throttle_interval"`
++		RunTimeout       string   `yaml:"run_timeout"`
++	} `yaml:"job_scheduler"`
+ }
+ 
+ type registryStore interface {
+@@ -41,6 +57,10 @@ type registryStore interface {
+ 	AuthenticateAgentToken(context.Context, string) (*db.AgentRecord, error)
+ 	RecordAgentHeartbeat(context.Context, string, models.AgentHeartbeat) error
+ 	SaveReport(*models.Report, *models.SourceInfo) error
++	ClaimNextScanJob(context.Context, string) (*models.ScanJob, error)
++	StartScanJob(context.Context, string, string, int) error
++	CompleteScanJob(context.Context, string, string, int, *models.Report, *models.SourceInfo) (bool, error)
++	FailScanJob(context.Context, string, string, int, string) error
+ }
+ 
+ type api struct {
+@@ -50,7 +70,7 @@ type api struct {
+ func main() {
+ 	if len(os.Args) > 1 {
+ 		switch os.Args[1] {
+-		case "enroll", "agents":
++		case "enroll", "agents", "jobs":
+ 			if err := runAdminCommand(os.Args[1:]); err != nil {
+ 				log.Fatal(err)
+ 			}
+@@ -81,6 +101,46 @@ func loadServerConfig(path string) (serverConfig, error) {
+ 	if cfg.Server.ListenAddr == "" {
+ 		cfg.Server.ListenAddr = "127.0.0.1:8080"
+ 	}
++	if cfg.Scheduler.Enabled {
++		if cfg.Scheduler.TargetFile == "" {
++			cfg.Scheduler.TargetFile = "ips.txt"
++		}
++		if !filepath.IsAbs(cfg.Scheduler.TargetFile) {
++			cfg.Scheduler.TargetFile = filepath.Join(filepath.Dir(path), cfg.Scheduler.TargetFile)
++		}
++		if len(cfg.Scheduler.TimesUTC) == 0 {
++			cfg.Scheduler.TimesUTC = []string{"04:00", "12:00", "20:00"}
++		}
++		if cfg.Scheduler.Profile == "" {
++			cfg.Scheduler.Profile = "standard"
++		}
++		if len(cfg.Scheduler.Ports) == 0 {
++			cfg.Scheduler.Ports = []int{443}
++		}
++		if cfg.Scheduler.Domain == "" {
++			cfg.Scheduler.Domain = "youtube.com"
++		}
++		if cfg.Scheduler.Timeout == "" {
++			cfg.Scheduler.Timeout = "3s"
++		}
++		if cfg.Scheduler.Workers == 0 {
++			cfg.Scheduler.Workers = 20
++		}
++		if cfg.Scheduler.ThrottleSamples == 0 {
++			cfg.Scheduler.ThrottleSamples = 5
++		}
++		if cfg.Scheduler.ThrottleInterval == "" {
++			cfg.Scheduler.ThrottleInterval = "50ms"
++		}
++		if cfg.Scheduler.RunTimeout == "" {
++			cfg.Scheduler.RunTimeout = "30m"
++		}
++		for _, clock := range cfg.Scheduler.TimesUTC {
++			if _, err := time.Parse("15:04", clock); err != nil {
++				return cfg, fmt.Errorf("scheduler.times_utc entry %q must use HH:MM", clock)
++			}
++		}
++	}
+ 	return cfg, nil
+ }
+ 
+@@ -118,18 +178,25 @@ func runServer(args []string) error {
+ 	mux.HandleFunc("POST /api/v1/agents/enroll", app.handleEnroll)
+ 	mux.HandleFunc("POST /api/v1/agents/heartbeat", app.handleHeartbeat)
+ 	mux.HandleFunc("GET /api/v1/agents/jobs", app.handleJobs)
++	mux.HandleFunc("POST /api/v1/agents/jobs/{jobID}/start", app.handleJobStart)
++	mux.HandleFunc("POST /api/v1/agents/jobs/{jobID}/complete", app.handleJobComplete)
++	mux.HandleFunc("POST /api/v1/agents/jobs/{jobID}/fail", app.handleJobFail)
+ 	mux.HandleFunc("POST /api/v1/report", app.handleReport)
+ 
+ 	httpServer := &http.Server{
+ 		Addr:              cfg.Server.ListenAddr,
+ 		Handler:           securityHeaders(mux),
+ 		ReadHeaderTimeout: 5 * time.Second,
+-		ReadTimeout:       40 * time.Second,
+-		WriteTimeout:      40 * time.Second,
++		ReadTimeout:       3 * time.Minute,
++		WriteTimeout:      3 * time.Minute,
+ 		IdleTimeout:       90 * time.Second,
+ 		MaxHeaderBytes:    1 << 20,
+ 	}
+ 
++	if cfg.Scheduler.Enabled {
++		go runScheduler(ctx, store, cfg)
++	}
++
+ 	serverErr := make(chan error, 1)
+ 	go func() {
+ 		log.Printf("CheckRKNTools server listening on %s", cfg.Server.ListenAddr)
+@@ -154,7 +221,7 @@ func runServer(args []string) error {
+ 
+ func runAdminCommand(args []string) error {
+ 	if len(args) < 2 {
+-		return errors.New("usage: checkrkn-server enroll create|agents list|agents revoke")
++		return errors.New("usage: checkrkn-server enroll create|agents list|agents revoke|jobs create|jobs list")
+ 	}
+ 	configPath := defaultConfigPath
+ 	for i := 1; i < len(args); i++ {
+@@ -257,11 +324,172 @@ func runAdminCommand(args []string) error {
+ 		default:
+ 			return errors.New("usage: checkrkn-server agents list|revoke")
+ 		}
++	case "jobs":
++		return runJobsAdminCommand(store, args[1:], configPath)
+ 	default:
+-		return errors.New("usage: checkrkn-server enroll create|agents list|agents revoke")
++		return errors.New("usage: checkrkn-server enroll create|agents list|agents revoke|jobs create|jobs list")
+ 	}
+ }
+ 
++func runJobsAdminCommand(store *db.TSDBStore, args []string, configPath string) error {
++	if len(args) == 0 {
++		return errors.New("usage: checkrkn-server jobs create|list")
++	}
++	switch args[0] {
++	case "create":
++		fs := flag.NewFlagSet("jobs create", flag.ContinueOnError)
++		agentID := fs.String("agent-id", "", "Target agent UUID; empty means any eligible active agent")
++		filePath := fs.String("file", "", "File with public IP targets, one IP per line")
++		ipsText := fs.String("ips", "", "Comma-separated public IP targets")
++		profile := fs.String("profile", "quick", "Scan profile: quick, standard or full")
++		portsText := fs.String("ports", "443", "Comma-separated ports")
++		domain := fs.String("domain", "youtube.com", "SNI domain for DPI profiles")
++		timeout := fs.String("timeout", "3s", "TCP/TLS timeout")
++		workers := fs.Int("workers", 20, "Concurrent workers")
++		runTimeout := fs.String("run-timeout", "30m", "Maximum job runtime")
++		_ = fs.String("config", configPath, "Path to config.yaml")
++		if err := fs.Parse(args[1:]); err != nil {
++			return err
++		}
++		targets, err := readJobTargets(*filePath, *ipsText)
++		if err != nil {
++			return err
++		}
++		ports, err := parseJobPorts(*portsText)
++		if err != nil {
++			return err
++		}
++		spec := profileSpec(*profile, targets, ports, *domain, *timeout, *workers, *runTimeout)
++		jobID, created, err := store.CreateScanJob(context.Background(), spec, *agentID, "", "local-admin")
++		if err != nil {
++			return err
++		}
++		if !created {
++			return errors.New("job was not created")
++		}
++		fmt.Printf("Scan job created: %s\nTargets: %d\nPorts: %v\nProfile: %s\n", jobID, len(targets), ports, spec.Profile)
++		if *agentID == "" {
++			fmt.Println("Target: next eligible active agent")
++		} else {
++			fmt.Printf("Target agent: %s\n", *agentID)
++		}
++		return nil
++	case "list":
++		fs := flag.NewFlagSet("jobs list", flag.ContinueOnError)
++		limit := fs.Int("limit", 100, "Maximum jobs to display")
++		_ = fs.String("config", configPath, "Path to config.yaml")
++		if err := fs.Parse(args[1:]); err != nil {
++			return err
++		}
++		jobs, err := store.ListScanJobs(context.Background(), *limit)
++		if err != nil {
++			return err
++		}
++		if len(jobs) == 0 {
++			fmt.Println("No scan jobs")
++			return nil
++		}
++		fmt.Printf("%-36s %-10s %-10s %-36s %-8s %s\n", "ID", "PROFILE", "STATUS", "AGENT", "ATTEMPT", "CREATED (UTC)")
++		for _, job := range jobs {
++			agent := job.AssignedAgentID
++			if agent == "" {
++				agent = job.TargetAgentID
++			}
++			if agent == "" {
++				agent = "any"
++			}
++			fmt.Printf("%-36s %-10s %-10s %-36s %-8d %s\n", job.ID, job.Spec.Profile, job.Status, agent, job.Attempt, job.CreatedAt.UTC().Format("2006-01-02 15:04:05"))
++		}
++		return nil
++	default:
++		return errors.New("usage: checkrkn-server jobs create|list")
++	}
++}
++
++func readJobTargets(filePath, ipsText string) ([]string, error) {
++	var targets []string
++	if filePath != "" {
++		file, err := os.Open(filePath)
++		if err != nil {
++			return nil, fmt.Errorf("open target file: %w", err)
++		}
++		defer file.Close()
++		scanner := bufio.NewScanner(file)
++		scanner.Buffer(make([]byte, 4096), 1<<20)
++		lineNumber := 0
++		for scanner.Scan() {
++			lineNumber++
++			value, err := models.ParseScanTarget(scanner.Text())
++			if err != nil {
++				return nil, fmt.Errorf("target file line %d: %w", lineNumber, err)
++			}
++			if value == "" {
++				continue
++			}
++			targets = append(targets, value)
++			if len(targets) > models.MaxScanJobTargets {
++				return nil, fmt.Errorf("target file exceeds %d IP addresses", models.MaxScanJobTargets)
++			}
++		}
++		if err := scanner.Err(); err != nil {
++			return nil, fmt.Errorf("read target file: %w", err)
++		}
++	} else if strings.TrimSpace(ipsText) != "" {
++		for _, raw := range strings.Split(ipsText, ",") {
++			value, err := models.ParseScanTarget(raw)
++			if err != nil {
++				return nil, fmt.Errorf("invalid target: %w", err)
++			}
++			if value != "" {
++				targets = append(targets, value)
++			}
++		}
++	} else {
++		return nil, errors.New("either --file or --ips is required")
++	}
++	if len(targets) == 0 {
++		return nil, errors.New("target list is empty")
++	}
++	return targets, nil
++}
++
++func parseJobPorts(value string) ([]int, error) {
++	parts := strings.Split(value, ",")
++	ports := make([]int, 0, len(parts))
++	seen := make(map[int]struct{}, len(parts))
++	for _, part := range parts {
++		port, err := strconv.Atoi(strings.TrimSpace(part))
++		if err != nil || port < 1 || port > 65535 {
++			return nil, fmt.Errorf("invalid port %q", part)
++		}
++		if _, ok := seen[port]; ok {
++			continue
++		}
++		seen[port] = struct{}{}
++		ports = append(ports, port)
++	}
++	return ports, nil
++}
++
++func profileSpec(profile string, targets []string, ports []int, domain, timeout string, workers int, runTimeout string) models.ScanJobSpec {
++	profile = strings.ToLower(strings.TrimSpace(profile))
++	spec := models.ScanJobSpec{
++		Profile: profile, Targets: targets, Ports: ports, Domain: strings.TrimSpace(domain),
++		Timeout: timeout, Workers: workers, ThrottleSamples: 5,
++		ThrottleInterval: "50ms", RunTimeout: runTimeout,
++	}
++	switch profile {
++	case "standard":
++		spec.DoDPI = true
++	case "full":
++		spec.DoDPI = true
++		spec.DoThrottle = true
++		spec.DoRDNS = true
++		spec.DoWhois = true
++	}
++	return spec
++}
++
+ func (a *api) handleHealth(w http.ResponseWriter, r *http.Request) {
+ 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+ 	defer cancel()
+@@ -337,15 +565,24 @@ func (a *api) handleJobs(w http.ResponseWriter, r *http.Request) {
+ 	if !requireMethod(w, r, http.MethodGet) {
+ 		return
+ 	}
+-	if _, ok := a.authenticate(w, r); !ok {
++	agent, ok := a.authenticate(w, r)
++	if !ok {
+ 		return
+ 	}
+-	// Job delivery is intentionally empty in this increment. The endpoint is
+-	// already authenticated so the next scheduler increment can extend it.
+-	writeJSON(w, http.StatusOK, map[string]any{"jobs": []any{}})
++	job, err := a.store.ClaimNextScanJob(r.Context(), agent.ID)
++	if err != nil {
++		log.Printf("claim scan job for agent %s: %v", agent.ID, err)
++		writeError(w, http.StatusInternalServerError, "job_claim_failed", "unable to claim scan job")
++		return
++	}
++	jobs := make([]models.ScanJob, 0, 1)
++	if job != nil {
++		jobs = append(jobs, *job)
++	}
++	writeJSON(w, http.StatusOK, models.AgentJobsResponse{Jobs: jobs})
+ }
+ 
+-func (a *api) handleReport(w http.ResponseWriter, r *http.Request) {
++func (a *api) handleJobStart(w http.ResponseWriter, r *http.Request) {
+ 	if !requireMethod(w, r, http.MethodPost) {
+ 		return
+ 	}
+@@ -353,29 +590,150 @@ func (a *api) handleReport(w http.ResponseWriter, r *http.Request) {
+ 	if !ok {
+ 		return
+ 	}
++	var request models.JobStartRequest
++	if err := decodeJSON(w, r, &request); err != nil {
++		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
++		return
++	}
++	if request.Attempt < 1 {
++		writeError(w, http.StatusBadRequest, "invalid_attempt", "attempt must be greater than zero")
++		return
++	}
++	if err := a.store.StartScanJob(r.Context(), r.PathValue("jobID"), agent.ID, request.Attempt); err != nil {
++		if errors.Is(err, db.ErrScanJobNotAssigned) || errors.Is(err, db.ErrScanJobNotFound) {
++			writeError(w, http.StatusConflict, "job_lease_lost", "job is no longer leased to this agent")
++			return
++		}
++		log.Printf("start scan job for agent %s: %v", agent.ID, err)
++		writeError(w, http.StatusInternalServerError, "job_start_failed", "unable to start scan job")
++		return
++	}
++	writeJSON(w, http.StatusOK, map[string]bool{"started": true})
++}
++
++func (a *api) handleJobComplete(w http.ResponseWriter, r *http.Request) {
++	if !requireMethod(w, r, http.MethodPost) {
++		return
++	}
++	agent, ok := a.authenticate(w, r)
++	if !ok {
++		return
++	}
++	jobID := r.PathValue("jobID")
+ 	var payload models.ReportPayload
+ 	if err := decodeJSON(w, r, &payload); err != nil {
+ 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+ 		return
+ 	}
++	if payload.JobID != "" && payload.JobID != jobID {
++		writeError(w, http.StatusForbidden, "job_id_mismatch", "payload job_id does not match request path")
++		return
++	}
++	if payload.JobAttempt < 1 {
++		writeError(w, http.StatusBadRequest, "invalid_attempt", "job_attempt must be greater than zero")
++		return
++	}
+ 	if payload.AgentID != "" && subtle.ConstantTimeCompare([]byte(payload.AgentID), []byte(agent.ID)) != 1 {
+ 		writeError(w, http.StatusForbidden, "agent_id_mismatch", "payload agent_id does not match authenticated agent")
+ 		return
+ 	}
+-	payload.AgentID = agent.ID
+-	if len(payload.Results) > 100000 {
++	if len(payload.Results) > models.MaxScanJobChecks {
+ 		writeError(w, http.StatusRequestEntityTooLarge, "too_many_results", "report contains too many results")
+ 		return
+ 	}
+-
++	payload.JobID = jobID
++	payload.AgentID = agent.ID
+ 	report := convertToReport(payload)
+-	source := &models.SourceInfo{
+-		AgentID: agent.ID,
+-		IP:      payload.SourceIP, Org: payload.SourceOrg,
++	source := sourceFromPayload(agent.ID, payload)
++	duplicate, err := a.store.CompleteScanJob(r.Context(), jobID, agent.ID, payload.JobAttempt, report, source)
++	if err != nil {
++		if errors.Is(err, db.ErrScanJobInvalidResult) {
++			writeError(w, http.StatusUnprocessableEntity, "invalid_job_results", err.Error())
++			return
++		}
++		if errors.Is(err, db.ErrScanJobNotFound) {
++			writeError(w, http.StatusNotFound, "job_not_found", "scan job does not exist")
++			return
++		}
++		if errors.Is(err, db.ErrScanJobNotAssigned) {
++			writeError(w, http.StatusConflict, "job_lease_lost", "job is no longer assigned to this agent")
++			return
++		}
++		log.Printf("complete scan job %s for agent %s: %v", jobID, agent.ID, err)
++		writeError(w, http.StatusInternalServerError, "job_completion_failed", "unable to persist job results")
++		return
++	}
++	writeJSON(w, http.StatusAccepted, models.JobCompletionResponse{Accepted: true, Duplicate: duplicate})
++}
++
++func (a *api) handleJobFail(w http.ResponseWriter, r *http.Request) {
++	if !requireMethod(w, r, http.MethodPost) {
++		return
++	}
++	agent, ok := a.authenticate(w, r)
++	if !ok {
++		return
++	}
++	var payload models.JobFailureRequest
++	if err := decodeJSON(w, r, &payload); err != nil {
++		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
++		return
++	}
++	if strings.TrimSpace(payload.Error) == "" {
++		writeError(w, http.StatusBadRequest, "missing_error", "error is required")
++		return
++	}
++	if payload.Attempt < 1 {
++		writeError(w, http.StatusBadRequest, "invalid_attempt", "attempt must be greater than zero")
++		return
++	}
++	if err := a.store.FailScanJob(r.Context(), r.PathValue("jobID"), agent.ID, payload.Attempt, payload.Error); err != nil {
++		if errors.Is(err, db.ErrScanJobNotAssigned) || errors.Is(err, db.ErrScanJobNotFound) {
++			writeError(w, http.StatusConflict, "job_lease_lost", "job is no longer assigned to this agent")
++			return
++		}
++		log.Printf("fail scan job for agent %s: %v", agent.ID, err)
++		writeError(w, http.StatusInternalServerError, "job_failure_update_failed", "unable to update job state")
++		return
++	}
++	writeJSON(w, http.StatusOK, map[string]bool{"recorded": true})
++}
++
++func sourceFromPayload(agentID string, payload models.ReportPayload) *models.SourceInfo {
++	return &models.SourceInfo{
++		AgentID: agentID, IP: payload.SourceIP, Org: payload.SourceOrg,
+ 		City: payload.SourceCity, Country: payload.SourceCountry,
+ 		ASN: payload.SourceASN, ASNOrg: payload.SourceASNOrg,
+ 		ProviderLabel: payload.SourceProviderLabel,
++		ObservedAt:    payload.SourceNetworkObservedAt,
++	}
++}
++
++func (a *api) handleReport(w http.ResponseWriter, r *http.Request) {
++	if !requireMethod(w, r, http.MethodPost) {
++		return
++	}
++	agent, ok := a.authenticate(w, r)
++	if !ok {
++		return
++	}
++	var payload models.ReportPayload
++	if err := decodeJSON(w, r, &payload); err != nil {
++		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
++		return
+ 	}
++	if payload.AgentID != "" && subtle.ConstantTimeCompare([]byte(payload.AgentID), []byte(agent.ID)) != 1 {
++		writeError(w, http.StatusForbidden, "agent_id_mismatch", "payload agent_id does not match authenticated agent")
++		return
++	}
++	payload.AgentID = agent.ID
++	if len(payload.Results) > 100000 {
++		writeError(w, http.StatusRequestEntityTooLarge, "too_many_results", "report contains too many results")
++		return
++	}
++
++	report := convertToReport(payload)
++	source := sourceFromPayload(agent.ID, payload)
+ 	if err := a.store.SaveReport(report, source); err != nil {
+ 		log.Printf("report save failed for agent %s: %v", agent.ID, err)
+ 		writeError(w, http.StatusInternalServerError, "report_save_failed", "unable to persist report")
+@@ -449,26 +807,33 @@ func securityHeaders(next http.Handler) http.Handler {
+ 	})
+ }
+ 
++func reportTargetCount(p models.ReportPayload) int {
++	if p.TargetsCount > 0 {
++		return p.TargetsCount
++	}
++	return len(p.Results)
++}
++
+ func convertToReport(p models.ReportPayload) *models.Report {
+ 	results := make([]models.ProbeResult, len(p.Results))
+ 	copy(results, p.Results)
+-	timestamp := p.Timestamp
+-	if timestamp.IsZero() {
+-		timestamp = time.Now().UTC()
+-	} else {
+-		timestamp = timestamp.UTC()
++	timestamp := p.Timestamp.UTC()
++	timestampText := ""
++	if !p.Timestamp.IsZero() {
++		timestampText = timestamp.Format(time.RFC3339Nano)
+ 	}
+ 	anomalies := 0
+ 	for _, result := range results {
+ 		if !result.IsAlive || result.DPI.Fingerprinted || result.DPI.BlockedByIP ||
+-			result.DPI.BlockedBySNI || result.Throttle.IsThrottled || result.IsRKNInfra {
++			result.DPI.BlockedBySNI || result.DPI.TLSClientBehaviorDiff ||
++			result.DPI.SNIBehaviorDiff || result.Throttle.IsThrottled || result.IsRKNInfra {
+ 			anomalies++
+ 		}
+ 	}
+ 	return &models.Report{
+ 		Metadata: models.ReportMetadata{
+-			Timestamp:  timestamp.Format(time.RFC3339),
+-			Targets:    len(p.Results),
++			Timestamp:  timestampText,
++			Targets:    reportTargetCount(p),
+ 			DurationMs: p.DurationMs,
+ 			Anomalies:  anomalies,
+ 		},
+diff --git a/server/main_test.go b/server/main_test.go
+index 6ced8fe..e6f7629 100644
+--- a/server/main_test.go
++++ b/server/main_test.go
+@@ -15,12 +15,19 @@ import (
+ )
+ 
+ type fakeRegistryStore struct {
+-	pingErr    error
+-	credential *db.AgentCredential
+-	agent      *db.AgentRecord
+-	heartbeat  *models.AgentHeartbeat
+-	report     *models.Report
+-	source     *models.SourceInfo
++	pingErr           error
++	credential        *db.AgentCredential
++	agent             *db.AgentRecord
++	heartbeat         *models.AgentHeartbeat
++	report            *models.Report
++	source            *models.SourceInfo
++	claimedJob        *models.ScanJob
++	startedAttempt    int
++	completedAttempt  int
++	failedAttempt     int
++	failedReason      string
++	completeDuplicate bool
++	jobErr            error
+ }
+ 
+ func (f *fakeRegistryStore) Ping(context.Context) error {
+@@ -51,6 +58,26 @@ func (f *fakeRegistryStore) SaveReport(report *models.Report, source *models.Sou
+ 	return nil
+ }
+ 
++func (f *fakeRegistryStore) ClaimNextScanJob(context.Context, string) (*models.ScanJob, error) {
++	return f.claimedJob, f.jobErr
++}
++
++func (f *fakeRegistryStore) StartScanJob(_ context.Context, _, _ string, attempt int) error {
++	f.startedAttempt = attempt
++	return f.jobErr
++}
++
++func (f *fakeRegistryStore) CompleteScanJob(_ context.Context, _, _ string, attempt int, report *models.Report, source *models.SourceInfo) (bool, error) {
++	f.completedAttempt = attempt
++	f.report, f.source = report, source
++	return f.completeDuplicate, f.jobErr
++}
++
++func (f *fakeRegistryStore) FailScanJob(_ context.Context, _, _ string, attempt int, reason string) error {
++	f.failedAttempt, f.failedReason = attempt, reason
++	return f.jobErr
++}
++
+ func newTestAPI() (*api, *fakeRegistryStore) {
+ 	store := &fakeRegistryStore{
+ 		credential: &db.AgentCredential{AgentID: "agent-uuid", Name: "test-agent"},
+@@ -178,22 +205,83 @@ func TestHandleJobsReturnsEmptyListForAuthenticatedAgent(t *testing.T) {
+ 	}
+ }
+ 
++func TestHandleJobsReturnsClaimedJob(t *testing.T) {
++	app, store := newTestAPI()
++	store.claimedJob = &models.ScanJob{
++		ID: "job-uuid", Attempt: 2,
++		Spec: models.ScanJobSpec{Profile: "quick", Targets: []string{"8.8.8.8"}, Ports: []int{443}},
++	}
++	req := httptest.NewRequest(http.MethodGet, "/api/v1/agents/jobs", nil)
++	req.Header.Set("Authorization", "Bearer valid-agent-token")
++	response := httptest.NewRecorder()
++	app.handleJobs(response, req)
++	if response.Code != http.StatusOK {
++		t.Fatalf("status = %d, body=%s", response.Code, response.Body.String())
++	}
++	var got models.AgentJobsResponse
++	if err := json.Unmarshal(response.Body.Bytes(), &got); err != nil {
++		t.Fatal(err)
++	}
++	if len(got.Jobs) != 1 || got.Jobs[0].ID != "job-uuid" || got.Jobs[0].Attempt != 2 {
++		t.Fatalf("unexpected claimed jobs: %+v", got.Jobs)
++	}
++}
++
++func TestHandleJobStartPassesAttemptToStorage(t *testing.T) {
++	app, store := newTestAPI()
++	req := httptest.NewRequest(http.MethodPost, "/api/v1/agents/jobs/job-uuid/start", strings.NewReader(`{"attempt":3}`))
++	req.SetPathValue("jobID", "job-uuid")
++	req.Header.Set("Authorization", "Bearer valid-agent-token")
++	response := httptest.NewRecorder()
++	app.handleJobStart(response, req)
++	if response.Code != http.StatusOK || store.startedAttempt != 3 {
++		t.Fatalf("status=%d attempt=%d body=%s", response.Code, store.startedAttempt, response.Body.String())
++	}
++}
++
++func TestHandleJobCompleteRequiresAndPersistsAttempt(t *testing.T) {
++	app, store := newTestAPI()
++	body := `{"job_id":"job-uuid","job_attempt":2,"agent_id":"agent-uuid","timestamp":"2026-12-11T12:00:00Z","results":[]}`
++	req := httptest.NewRequest(http.MethodPost, "/api/v1/agents/jobs/job-uuid/complete", strings.NewReader(body))
++	req.SetPathValue("jobID", "job-uuid")
++	req.Header.Set("Authorization", "Bearer valid-agent-token")
++	response := httptest.NewRecorder()
++	app.handleJobComplete(response, req)
++	if response.Code != http.StatusAccepted || store.completedAttempt != 2 {
++		t.Fatalf("status=%d attempt=%d body=%s", response.Code, store.completedAttempt, response.Body.String())
++	}
++}
++
++func TestHandleJobFailRequiresAndPersistsAttempt(t *testing.T) {
++	app, store := newTestAPI()
++	req := httptest.NewRequest(http.MethodPost, "/api/v1/agents/jobs/job-uuid/fail", strings.NewReader(`{"attempt":4,"error":"checker failed"}`))
++	req.SetPathValue("jobID", "job-uuid")
++	req.Header.Set("Authorization", "Bearer valid-agent-token")
++	response := httptest.NewRecorder()
++	app.handleJobFail(response, req)
++	if response.Code != http.StatusOK || store.failedAttempt != 4 || store.failedReason != "checker failed" {
++		t.Fatalf("status=%d attempt=%d reason=%q body=%s", response.Code, store.failedAttempt, store.failedReason, response.Body.String())
++	}
++}
++
+ func TestConvertToReportPreservesNetworkTimestampAndCountsAnomalies(t *testing.T) {
+ 	checkedAt := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+ 	payload := models.ReportPayload{
+-		Timestamp:  checkedAt,
+-		DurationMs: 1250,
++		Timestamp:    checkedAt,
++		DurationMs:   1250,
++		TargetsCount: 4,
+ 		Results: []models.ProbeResult{
+ 			{IP: "203.0.113.1", Port: 443, IsAlive: true},
+ 			{IP: "203.0.113.2", Port: 443, IsAlive: false},
+ 			{IP: "203.0.113.3", Port: 443, IsAlive: true, Throttle: models.ThrottleAnalysis{IsThrottled: true}},
++			{IP: "203.0.113.4", Port: 443, IsAlive: true, DPI: models.DPIAnalysis{SNIBehaviorDiff: true}},
+ 		},
+ 	}
+ 	got := convertToReport(payload)
+ 	if got.Metadata.Timestamp != checkedAt.Format(time.RFC3339) {
+ 		t.Fatalf("timestamp = %q, want %q", got.Metadata.Timestamp, checkedAt.Format(time.RFC3339))
+ 	}
+-	if got.Metadata.Targets != 3 || got.Metadata.Anomalies != 2 || got.Metadata.DurationMs != 1250 {
++	if got.Metadata.Targets != 4 || got.Metadata.Anomalies != 3 || got.Metadata.DurationMs != 1250 {
+ 		t.Fatalf("unexpected report metadata: %+v", got.Metadata)
+ 	}
+ }
+@@ -232,3 +320,40 @@ type failingRegistryStore struct{ *fakeRegistryStore }
+ func (f *failingRegistryStore) SaveReport(*models.Report, *models.SourceInfo) error {
+ 	return errors.New("database unavailable")
+ }
++
++func TestConvertToReportLeavesUnknownClientTimestampEmpty(t *testing.T) {
++	got := convertToReport(models.ReportPayload{Results: []models.ProbeResult{{IP: "8.8.8.8", Port: 443}}})
++	if got.Metadata.Timestamp != "" {
++		t.Fatalf("missing client timestamp must remain empty, got %q", got.Metadata.Timestamp)
++	}
++}
++
++func TestHandleJobCompleteMapsInvalidResultsToUnprocessableEntity(t *testing.T) {
++	app, store := newTestAPI()
++	store.jobErr = db.ErrScanJobInvalidResult
++	body := `{"job_id":"job-uuid","job_attempt":1,"timestamp":"2026-12-11T12:00:00Z","results":[]}`
++	req := httptest.NewRequest(http.MethodPost, "/api/v1/agents/jobs/job-uuid/complete", strings.NewReader(body))
++	req.SetPathValue("jobID", "job-uuid")
++	req.Header.Set("Authorization", "Bearer valid-agent-token")
++	response := httptest.NewRecorder()
++	app.handleJobComplete(response, req)
++	if response.Code != http.StatusUnprocessableEntity {
++		t.Fatalf("status = %d, want %d; body=%s", response.Code, http.StatusUnprocessableEntity, response.Body.String())
++	}
++}
++
++func TestSourceFromPayloadPreservesNetworkObservationTime(t *testing.T) {
++	observedAt := time.Date(2026, 12, 11, 12, 34, 56, 123000000, time.UTC)
++	payload := models.ReportPayload{
++		SourceIP:                "203.0.113.10",
++		SourceASN:               64500,
++		SourceASNOrg:            "Example Transit",
++		SourceProviderLabel:     "Example ISP",
++		SourceNetworkObservedAt: observedAt,
++	}
++	got := sourceFromPayload("agent-uuid", payload)
++	if got.AgentID != "agent-uuid" || got.IP != payload.SourceIP || got.ASN != payload.SourceASN ||
++		got.ProviderLabel != payload.SourceProviderLabel || !got.ObservedAt.Equal(observedAt) {
++		t.Fatalf("source snapshot = %+v", got)
++	}
++}
+diff --git a/server/scheduler.go b/server/scheduler.go
+new file mode 100644
+index 0000000..7044e52
+--- /dev/null
++++ b/server/scheduler.go
+@@ -0,0 +1,116 @@
++package main
++
++import (
++	"context"
++	"fmt"
++	"log"
++	"time"
++
++	"ip_checker/pkg/db"
++)
++
++const (
++	schedulerInterval       = 15 * time.Second
++	schedulerCatchUpWindow  = 10 * time.Minute
++	schedulerAgentOnlineTTL = 15 * time.Minute
++)
++
++// runScheduler creates one immutable job per active agent at each configured UTC slot.
++// A unique (schedule_key, target_agent_id) index makes restarts and multiple server
++// instances idempotent for a given schedule slot.
++func runScheduler(ctx context.Context, store *db.TSDBStore, cfg serverConfig) {
++	ticker := time.NewTicker(schedulerInterval)
++	defer ticker.Stop()
++	for {
++		if err := enqueueDueScheduledJobs(ctx, store, cfg, time.Now().UTC()); err != nil && ctx.Err() == nil {
++			log.Printf("scheduler: %v", err)
++		}
++		select {
++		case <-ctx.Done():
++			return
++		case <-ticker.C:
++		}
++	}
++}
++
++func enqueueDueScheduledJobs(ctx context.Context, store *db.TSDBStore, cfg serverConfig, now time.Time) error {
++	slots := dueScheduleSlots(now.UTC(), cfg.Scheduler.TimesUTC)
++	if len(slots) == 0 {
++		return nil
++	}
++	targets, err := readJobTargets(cfg.Scheduler.TargetFile, "")
++	if err != nil {
++		return fmt.Errorf("load scheduler targets: %w", err)
++	}
++	spec := profileSpec(
++		cfg.Scheduler.Profile, targets, cfg.Scheduler.Ports,
++		cfg.Scheduler.Domain, cfg.Scheduler.Timeout,
++		cfg.Scheduler.Workers, cfg.Scheduler.RunTimeout,
++	)
++	if cfg.Scheduler.Profile == "full" {
++		spec.ThrottleSamples = cfg.Scheduler.ThrottleSamples
++		spec.ThrottleInterval = cfg.Scheduler.ThrottleInterval
++	}
++	if err := spec.Validate(); err != nil {
++		return fmt.Errorf("invalid scheduled scan profile: %w", err)
++	}
++
++	agents, err := store.ListAgents(ctx)
++	if err != nil {
++		return fmt.Errorf("list agents for scheduler: %w", err)
++	}
++	active := make([]db.AgentRecord, 0, len(agents))
++	for _, agent := range agents {
++		if agentEligibleForScheduling(agent, now) {
++			active = append(active, agent)
++		}
++	}
++	if len(active) == 0 {
++		return nil
++	}
++
++	for _, slot := range slots {
++		scheduleKey := slot.Format("2006-01-02T15:04Z")
++		for _, agent := range active {
++			jobID, created, err := store.CreateScanJob(ctx, spec, agent.ID, scheduleKey, "scheduler")
++			if err != nil {
++				return fmt.Errorf("enqueue scheduled job for agent %s: %w", agent.ID, err)
++			}
++			if created {
++				log.Printf("scheduler: created job %s for agent %s (%s)", jobID, agent.Name, scheduleKey)
++			}
++		}
++	}
++	return nil
++}
++
++func agentEligibleForScheduling(agent db.AgentRecord, now time.Time) bool {
++	if agent.Status != "active" || agent.LastSeenAt == nil {
++		return false
++	}
++	age := now.Sub(*agent.LastSeenAt)
++	return age >= -2*time.Minute && age <= schedulerAgentOnlineTTL
++}
++
++func dueScheduleSlots(now time.Time, clocks []string) []time.Time {
++	now = now.UTC()
++	minute := now.Truncate(time.Minute)
++	due := make([]time.Time, 0, len(clocks))
++	seen := make(map[time.Time]struct{}, len(clocks))
++	for _, clock := range clocks {
++		parsed, err := time.Parse("15:04", clock)
++		if err != nil {
++			continue
++		}
++		slot := time.Date(minute.Year(), minute.Month(), minute.Day(), parsed.Hour(), parsed.Minute(), 0, 0, time.UTC)
++		if now.Before(slot) || now.Sub(slot) > schedulerCatchUpWindow {
++			continue
++		}
++		if _, ok := seen[slot]; ok {
++			continue
++		}
++		seen[slot] = struct{}{}
++		due = append(due, slot)
++	}
++	return due
++}
+diff --git a/server/scheduler_test.go b/server/scheduler_test.go
+new file mode 100644
+index 0000000..4998fd7
+--- /dev/null
++++ b/server/scheduler_test.go
+@@ -0,0 +1,42 @@
++package main
++
++import (
++	"testing"
++	"time"
++
++	"ip_checker/pkg/db"
++)
++
++func TestDueScheduleSlotsAllowsShortCatchUpAndDeduplicates(t *testing.T) {
++	now := time.Date(2026, 12, 11, 4, 5, 20, 0, time.UTC)
++	got := dueScheduleSlots(now, []string{"04:00", "12:00", "04:00", "invalid"})
++	if len(got) != 1 || !got[0].Equal(time.Date(2026, 12, 11, 4, 0, 0, 0, time.UTC)) {
++		t.Fatalf("unexpected due slots: %#v", got)
++	}
++}
++
++func TestDueScheduleSlotsIgnoresOldAndFutureSlots(t *testing.T) {
++	now := time.Date(2026, 12, 11, 4, 11, 0, 0, time.UTC)
++	got := dueScheduleSlots(now, []string{"04:00", "12:00"})
++	if len(got) != 0 {
++		t.Fatalf("unexpected due slots outside catch-up window: %#v", got)
++	}
++}
++
++func TestAgentEligibilityRequiresRecentHeartbeat(t *testing.T) {
++	now := time.Now().UTC()
++	recent := now.Add(-5 * time.Minute)
++	stale := now.Add(-30 * time.Minute)
++	if !agentEligibleForScheduling(db.AgentRecord{Status: "active", LastSeenAt: &recent}, now) {
++		t.Fatal("recent active agent should be eligible")
++	}
++	if agentEligibleForScheduling(db.AgentRecord{Status: "active", LastSeenAt: &stale}, now) {
++		t.Fatal("stale agent must not receive scheduled work")
++	}
++	if agentEligibleForScheduling(db.AgentRecord{Status: "revoked", LastSeenAt: &recent}, now) {
++		t.Fatal("revoked agent must not receive scheduled work")
++	}
++	if agentEligibleForScheduling(db.AgentRecord{Status: "active"}, now) {
++		t.Fatal("agent without heartbeat must not receive scheduled work")
++	}
++}

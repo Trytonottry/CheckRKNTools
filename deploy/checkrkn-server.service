@@ -1,0 +1,27 @@
+[Unit]
+Description=CheckRKNTools Control Plane API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=checkrkn
+Group=checkrkn
+WorkingDirectory=/opt/CheckRKNTools
+ExecStart=/opt/CheckRKNTools/checkrkn-server -config /etc/checkrkntools/config.yaml
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

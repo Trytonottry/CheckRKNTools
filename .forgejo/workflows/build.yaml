@@ -1,0 +1,101 @@
+
+name: CheckRKNTools CI
+
+on:
+  push:
+    branches:
+      - "**"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Test and build
+    runs-on: cpp-builder
+
+    steps:
+      - name: Checkout
+        uses: https://code.forgejo.org/actions/checkout@v4
+
+      - name: Install Go
+        run: |
+          set -eu
+
+          GO_VERSION="$(awk '$1 == "go" { print $2; exit }' go.mod)"
+
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates curl tar gcc libc6-dev
+
+          curl -fsSLo /tmp/go.tar.gz \
+            "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz"
+
+          tar -C /usr/local -xzf /tmp/go.tar.gz
+          rm -f /tmp/go.tar.gz
+
+          echo "/usr/local/go/bin" >> "$GITHUB_PATH"
+          export PATH="/usr/local/go/bin:$PATH"
+
+          go version
+
+      - name: Download dependencies
+        run: |
+          set -eu
+          go mod download
+          go mod verify
+
+      - name: Check formatting
+        run: |
+          set -eu
+
+          UNFORMATTED="$(find . -type f -name '*.go' \
+            -not -path './vendor/*' -exec gofmt -l {} +)"
+
+          if [ -n "$UNFORMATTED" ]; then
+            echo "Files require gofmt:"
+            echo "$UNFORMATTED"
+            exit 1
+          fi
+
+      - name: Vet
+        run: |
+          go vet -mod=readonly ./...
+
+      - name: Unit tests
+        run: |
+          go test -mod=readonly -race -v ./...
+
+      - name: Build all binaries
+        run: |
+          set -eu
+
+          mkdir -p dist
+
+          go build -mod=readonly -trimpath \
+            -ldflags="-s -w" \
+            -o dist/ip_checker .
+
+          go build -mod=readonly -trimpath \
+            -ldflags="-s -w" \
+            -o dist/rkn_bot ./bot
+
+          go build -mod=readonly -trimpath \
+            -ldflags="-s -w" \
+            -o dist/rkn-server ./server
+
+          go build -mod=readonly -trimpath \
+            -ldflags="-s -w" \
+            -o dist/rkn-agent ./agent
+
+          for BIN in ip_checker rkn_bot rkn-server rkn-agent; do
+            test -x "dist/$BIN"
+            file "dist/$BIN"
+          done
+
+      - name: Save build artifacts
+        uses: https://code.forgejo.org/forgejo/upload-artifact@v4
+        with:
+          name: checkrkntools-${{ github.sha }}
+          path: dist/

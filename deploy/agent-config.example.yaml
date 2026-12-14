@@ -1,0 +1,16 @@
+# Agent-side configuration. Install as /etc/checkrkntools-agent/agent.yaml.
+server:
+  # The public URL must use HTTPS. TLS is terminated by the server's reverse proxy.
+  url: "https://checkrkn.example.org"
+
+agent:
+  name: "home-isp-01"
+  enrollment_token_file: "/var/lib/checkrkntools-agent/enrollment.token"
+  state_file: "/var/lib/checkrkntools-agent/state.json"
+  heartbeat_interval: "5m"
+  network_poll_interval: "15m"
+  job_poll_interval: "30s"
+  checker_binary: "/usr/local/bin/ip_checker"
+  spool_dir: "/var/lib/checkrkntools-agent/spool"
+  # Set true only for isolated development on a trusted network.
+  allow_insecure_http: false

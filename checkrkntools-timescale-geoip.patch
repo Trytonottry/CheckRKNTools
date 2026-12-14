@@ -1,0 +1,1758 @@
+diff --git a/.forgejo/workflows/build.yaml b/.forgejo/workflows/build.yaml
+index bccda0e..c3fd308 100644
+--- a/.forgejo/workflows/build.yaml
++++ b/.forgejo/workflows/build.yaml
+@@ -66,6 +66,10 @@ jobs:
+       - name: 🔍 Go Vet (проверка кода)
+         run: go vet ./...
+ 
++      # 6.1 Регрессионные тесты
++      - name: 🧪 Go Test
++        run: go test ./...
++
+       # 7. Сборка бинарных файлов
+       - name: 🔨 Сборка бинарников
+         run: make build-all
+diff --git a/Makefile b/Makefile
+index 5103c6a..a13374b 100644
+--- a/Makefile
++++ b/Makefile
+@@ -3,7 +3,7 @@ BINARY_NAME=ip_checker
+ BOT_NAME=rkn_bot
+ GO_FILES=ip_checker.go
+ 
+-.PHONY: all build deps build-bot build-all run-full run-quick bot notify install-cron install-systemd clean help
++.PHONY: all build deps test build-bot build-all run-full run-quick bot notify install-cron install-systemd clean help
+ 
+ all: build
+ 
+@@ -12,7 +12,11 @@ deps:
+ 	@echo "📦 Установка Go-зависимостей..."
+ 	@go mod tidy
+ 
+-# 2. Сборка чекера
++# 2. Тесты
++test:
++	@go test ./...
++
++# 3. Сборка чекера
+ build: deps
+ 	@echo "🔨 Сборка $(BINARY_NAME)..."
+ 	@go build -ldflags="-s -w" -o $(BINARY_NAME) $(GO_FILES)
+@@ -61,6 +65,7 @@ clean:
+ 
+ help:
+ 	@echo "Доступные команды:"
++	@echo "  make test          - выполнить Go-тесты"
+ 	@echo "  make build         - собрать чекер"
+ 	@echo "  make build-bot     - собрать телеграм-бота"
+ 	@echo "  make build-all     - собрать всё"
+diff --git a/README.md b/README.md
+index 216dbf9..7c8f6bc 100644
+--- a/README.md
++++ b/README.md
+@@ -26,10 +26,12 @@
+ Проект имеет модульную структуру, готовую к масштабированию от локального монитора до распределённой системы с агентами-щупами:
+ 
+ ```text
+-├── ip_checker.go              # Ядро: многопоточный чекер с uTLS и OSINT
++├── ip_checker.go              # Ядро: worker pool, TCP/DPI/throttle/OSINT
+ ├── pkg/
+-│   ├── models/                # Общие структуры данных (Report, ProbeResult)
+-│   └── db/                    # Работа с TimescaleDB и определение Source IP
++│   ├── models/                # Общие структуры отчётов
++│   ├── config/                # Общие runtime-настройки config.yaml
++│   ├── geoip/                 # Локальный MaxMind/GeoLite2 lookup
++│   └── db/                    # PostgreSQL/TimescaleDB, пакетная запись
+ ├── bot/                       # Telegram-бот (демон, CLI-команды, планировщик)
+ ├── server/                    # (Опционально) Центральный сервер для приёма отчётов
+ ├── agent/                     # (Опционально) Легковесный щуп для запуска на разных провайдерах
+@@ -53,6 +55,33 @@ nano config.yaml
+ 
+ Укажите `telegram.token` (токен от @BotFather) и `telegram.admins` (числовые Telegram user ID). Параметры проверки, каталоги, расписание и подключение к TimescaleDB также задаются в этом файле. Реальный `config.yaml` игнорируется Git.
+ 
++### GeoIP (локальный режим)
++
++По умолчанию пример конфигурации использует локальную MaxMind DB:
++
++```yaml
++geoip:
++  provider: local
++  asn_database: "./GeoLite2-ASN.mmdb"
++  country_database: ""
++```
++
++Положите `GeoLite2-ASN.mmdb` рядом с проектом. Для заполнения страны дополнительно укажите путь к `GeoLite2-Country.mmdb`. Файлы баз не хранятся в Git (`*.mmdb` находится в `.gitignore`).
++
++Поставщик `api` оставляет прежнее поведение через `ipwho.is`; `off` отключает GeoIP.
++
++### TimescaleDB
++
++Если `database.url` заполнен в `config.yaml` (поддерживается `${DB_URL}`) или задан `DB_URL`, самостоятельный `ip_checker` после проверки сохраняет запуск и все результаты в существующие таблицы `scans` и `results` одной транзакцией. Схема создаётся/обновляется при подключении. Строки результатов передаются пакетно через PostgreSQL COPY, а не отдельным INSERT на каждый IP. Для первой установки расширение TimescaleDB должно быть установлено в PostgreSQL; если у runtime-пользователя нет права `CREATE EXTENSION`, DBA должен выполнить `CREATE EXTENSION timescaledb` заранее.
++
++Telegram-бот и центральный сервер продолжают сохранять отчёты через общий `pkg/db`. Бот запускает дочерний checker с `-no-db`, чтобы один прогон не записывался дважды.
++
++Для CLI можно явно отключить запись флагом `-no-db` либо переопределить URL через `-db-url`.
++
++```bash
++./ip_checker -config config.yaml -file ips.txt -ports 443 -o reports/latest.json
++```
++
+ ### 3. Сборка
+ ```bash
+ make build-all
+@@ -64,7 +93,7 @@ make build-all
+ make run-quick
+ ```
+ 
+-#### Вариант А: Быстрый тест чекера в терминале
++#### Вариант B: Telegram-бот
+ ```bash
+ make bot
+ ```
+@@ -75,7 +104,7 @@ make bot
+ Инструмент сохраняет все замеры в TimescaleDB (гипертаблица results), что позволяет:
+ 
+ Строить дашборды в Grafana (тренды задержек, карты блокировок по ASN).
+-Экспортировать размеченный датасет (ml_dataset.csv) для обучения моделей классификации типов блокировок (Random Forest, XGBoost) на основе признаков: latency, jitter, packet_loss, asn.
++Автоматический экспорт ML-датасета пока не реализован. Данные результатов сохраняются в `results`; схему и критерии разметки нужно определить отдельно, прежде чем использовать их для обучения классификатора. В `results` настроено хранение за последние 90 дней; метаданные запусков в `scans` сохраняются отдельно.
+ 
+ ## 🔒 Безопасность
+ Whitelist: Бот отвечает только на команды из списка TG_ADMINS.
+diff --git a/agent/main.go b/agent/main.go
+index 7edff65..00901a3 100644
+--- a/agent/main.go
++++ b/agent/main.go
+@@ -36,6 +36,7 @@ func runCheckCycle() {
+ 
+ 	reportFile := fmt.Sprintf("/tmp/report-%d.json", time.Now().Unix())
+ 	args := []string{
++		"-no-db", // The central server persists agent reports.
+ 		"-ips", strings.Join(task.IPs, ","),
+ 		"-ports", "443",
+ 		"-o", reportFile,
+diff --git a/bot/config.go b/bot/config.go
+index 9f0e6c4..4727f10 100644
+--- a/bot/config.go
++++ b/bot/config.go
+@@ -74,12 +74,19 @@ type databaseFileConfig struct {
+ 	URL string `yaml:"url"`
+ }
+ 
++type geoIPFileConfig struct {
++	Provider        string `yaml:"provider"`
++	ASNDatabase     string `yaml:"asn_database"`
++	CountryDatabase string `yaml:"country_database"`
++}
++
+ type fileConfig struct {
+ 	Telegram  telegramFileConfig  `yaml:"telegram"`
+ 	Files     filesFileConfig     `yaml:"files"`
+ 	Checker   checkerFileConfig   `yaml:"checker"`
+ 	Scheduler schedulerFileConfig `yaml:"scheduler"`
+ 	Database  databaseFileConfig  `yaml:"database"`
++	GeoIP     geoIPFileConfig     `yaml:"geoip"`
+ }
+ 
+ func defaultFileConfig() fileConfig {
+@@ -154,7 +161,10 @@ func LoadConfig() (*Config, error) {
+ 		Whois:           fileCfg.Checker.Whois,
+ 		ThrottleSamples: fileCfg.Checker.ThrottleSamples,
+ 		ConfigPath:      configPath,
+-		DBURL:           fileCfg.Database.URL,
++		DBURL:           strings.TrimSpace(os.ExpandEnv(fileCfg.Database.URL)),
++	}
++	if cfg.DBURL == "" {
++		cfg.DBURL = strings.TrimSpace(os.Getenv("DB_URL"))
+ 	}
+ 
+ 	if cfg.ProbeTimeout, err = parseConfigDuration("checker.probe_timeout", fileCfg.Checker.ProbeTimeout); err != nil {
+diff --git a/bot/main.go b/bot/main.go
+index 1fe3e08..3c8b43a 100644
+--- a/bot/main.go
++++ b/bot/main.go
+@@ -358,15 +358,8 @@ func (b *Bot) runAndBroadcast(ctx context.Context, header string) error {
+ 		}
+ 	}
+ 
+-	// 4. Обновляем датасет для ML
+-	datasetPath := filepath.Join(b.cfg.ReportDir, "ml_dataset.csv")
+-	if b.db != nil {
+-		if err := b.db.ExportDatasetForML(datasetPath); err != nil {
+-			log.Printf("⚠️ Ошибка обновления датасета: %v", err)
+-		}
+-	}
+-
+-	// 5. Рассылка в Telegram
++	// 4. Рассылка в Telegram. ML export intentionally remains a separate,
++	// explicit operation until its dataset schema and labeling are implemented.
+ 	for _, admin := range b.cfg.Admins {
+ 		b.sendReport(ctx, admin, cur, prev)
+ 	}
+diff --git a/bot/report.go b/bot/report.go
+index bee2e8c..fa8eca5 100644
+--- a/bot/report.go
++++ b/bot/report.go
+@@ -34,7 +34,7 @@ func isAnomaly(p models.ProbeResult) bool {
+ 		p.DPI.BlockedBySNI || p.Throttle.IsThrottled || p.IsRKNInfra
+ }
+ 
+-func reportStats(r *models.Report) (up, down, fp, sni, ipblk, throttle, anomalies int) {
++func reportStats(r *models.Report) (up, down, fp, sni, ipblk, throttle, geoipErrors, anomalies int) {
+ 	for _, p := range r.Results {
+ 		if p.IsAlive {
+ 			up++
+@@ -53,6 +53,9 @@ func reportStats(r *models.Report) (up, down, fp, sni, ipblk, throttle, anomalie
+ 		if p.Throttle.IsThrottled {
+ 			throttle++
+ 		}
++		if p.GeoIPError != "" {
++			geoipErrors++
++		}
+ 		if isAnomaly(p) {
+ 			anomalies++
+ 		}
+@@ -66,7 +69,7 @@ func key(p models.ProbeResult) string { return fmt.Sprintf("%s:%d", p.IP, p.Port
+ 
+ // ReportSummary формирует HTML-сводку для Telegram
+ func ReportSummary(r *models.Report, prev *models.Report, changes []string) string {
+-	up, down, fp, sni, ipblk, throttle, anomalies := reportStats(r)
++	up, down, fp, sni, ipblk, throttle, geoipErrors, anomalies := reportStats(r)
+ 
+ 	var b strings.Builder
+ 	b.WriteString("🛡 <b>CheckRKNTools — отчёт</b>\n")
+@@ -94,6 +97,29 @@ func ReportSummary(r *models.Report, prev *models.Report, changes []string) stri
+ 		}
+ 	}
+ 
++	clientDiff, sniDiff := 0, 0
++	for _, probe := range r.Results {
++		if probe.DPI.TLSClientBehaviorDiff {
++			clientDiff++
++		}
++		if probe.DPI.SNIBehaviorDiff {
++			sniDiff++
++		}
++	}
++	if geoipErrors > 0 {
++		b.WriteString(fmt.Sprintf("\n⚠️ <b>Ошибок GeoIP lookup:</b> %d\n", geoipErrors))
++	}
++
++	if clientDiff+sniDiff > 0 {
++		b.WriteString("\n<b>Наблюдения TLS (не доказательство блокировки):</b>\n")
++		if clientDiff > 0 {
++			b.WriteString(fmt.Sprintf("  • Различие stdlib/uTLS: <b>%d</b>\n", clientDiff))
++		}
++		if sniDiff > 0 {
++			b.WriteString(fmt.Sprintf("  • Различие с SNI/без SNI: <b>%d</b>\n", sniDiff))
++		}
++	}
++
+ 	if len(changes) > 0 {
+ 		b.WriteString("\n🔄 <b>Изменения с прошлой проверки:</b>\n")
+ 		for i, c := range changes {
+@@ -131,6 +157,12 @@ func ReportSummary(r *models.Report, prev *models.Report, changes []string) stri
+ 		if p.DPI.Fingerprinted {
+ 			tags = append(tags, "JA3-FP")
+ 		}
++		if p.DPI.TLSClientBehaviorDiff {
++			tags = append(tags, "TLS-CLIENT-DIFF")
++		}
++		if p.DPI.SNIBehaviorDiff {
++			tags = append(tags, "SNI-BEHAVIOR-DIFF")
++		}
+ 		if p.DPI.BlockedBySNI {
+ 			tags = append(tags, "SNI-BLK")
+ 		}
+@@ -145,7 +177,7 @@ func ReportSummary(r *models.Report, prev *models.Report, changes []string) stri
+ 		}
+ 	}
+ 	if len(anom) > 0 {
+-		b.WriteString("\n🟠 <b>Аномалии на доступных хостах:</b>\n")
++		b.WriteString("\n🟠 <b>Диагностические признаки на доступных хостах:</b>\n")
+ 		for i, s := range anom {
+ 			if i >= 15 {
+ 				b.WriteString(fmt.Sprintf("  … и ещё %d\n", len(anom)-15))
+@@ -156,7 +188,7 @@ func ReportSummary(r *models.Report, prev *models.Report, changes []string) stri
+ 	}
+ 
+ 	if anomalies == 0 {
+-		b.WriteString("\n✅ <b>Аномалий не обнаружено.</b>\n")
++		b.WriteString("\n✅ <b>Подтверждённых аномалий не обнаружено.</b>\n")
+ 	}
+ 	return b.String()
+ }
+@@ -190,6 +222,20 @@ func DiffReports(prev, cur *models.Report) []string {
+ 		if o.DPI.Fingerprinted && !p.DPI.Fingerprinted {
+ 			changes = append(changes, fmt.Sprintf("%s — фингерпринтинг больше не срабатывает", key(p)))
+ 		}
++		if o.DPI.TLSClientBehaviorDiff != p.DPI.TLSClientBehaviorDiff {
++			state := "исчезло"
++			if p.DPI.TLSClientBehaviorDiff {
++				state = "появилось"
++			}
++			changes = append(changes, fmt.Sprintf("%s — %s различие поведения stdlib/uTLS", key(p), state))
++		}
++		if o.DPI.SNIBehaviorDiff != p.DPI.SNIBehaviorDiff {
++			state := "исчезло"
++			if p.DPI.SNIBehaviorDiff {
++				state = "появилось"
++			}
++			changes = append(changes, fmt.Sprintf("%s — %s различие поведения с SNI/без SNI", key(p), state))
++		}
+ 		if !o.DPI.BlockedBySNI && p.DPI.BlockedBySNI {
+ 			changes = append(changes, fmt.Sprintf("%s — появилась блокировка по SNI", key(p)))
+ 		}
+diff --git a/bot/runner.go b/bot/runner.go
+index 76850a1..0787086 100644
+--- a/bot/runner.go
++++ b/bot/runner.go
+@@ -84,6 +84,8 @@ func (r *Runner) Run(ctx context.Context) (*models.Report, *models.Report, error
+ 		fmt.Sprintf("report-%s.json", time.Now().UTC().Format("20060102-150405")))
+ 
+ 	args := []string{
++		"-config", r.cfg.ConfigPath,
++		"-no-db", // The bot persists the resulting report itself; prevent a duplicate CLI insert.
+ 		"-file", r.cfg.IPsFile,
+ 		"-ports", r.cfg.Ports,
+ 		"-timeout", r.cfg.ProbeTimeout.String(),
+diff --git a/config.example.yaml b/config.example.yaml
+index ed6a282..b66be04 100644
+--- a/config.example.yaml
++++ b/config.example.yaml
+@@ -33,5 +33,13 @@ scheduler:
+   max_ips: 500
+ 
+ database:
+-  # Оставьте пустым, если TimescaleDB не используется.
++  # PostgreSQL/TimescaleDB. Можно указать ${DB_URL} и задать переменную окружения.
++  # Оставьте пустым, чтобы не сохранять результаты CLI в БД.
+   url: ""
++
++geoip:
++  # local — без внешних API; api — совместимый fallback ipwho.is; off — отключить GeoIP.
++  provider: "local"
++  asn_database: "./GeoLite2-ASN.mmdb"
++  # Необязательная база для названия страны. Пусто — Country не заполняется.
++  country_database: ""
+diff --git a/go.mod b/go.mod
+index 5a88a40..ae7549c 100644
+--- a/go.mod
++++ b/go.mod
+@@ -6,6 +6,7 @@ require (
+ 	github.com/jackc/pgx/v5 v5.13.0
+ 	github.com/likexian/whois v1.15.7
+ 	github.com/likexian/whois-parser v1.24.21
++	github.com/oschwald/maxminddb-golang/v2 v2.9.1
+ 	github.com/refraction-networking/utls v1.8.2
+ 	gopkg.in/yaml.v3 v3.0.1
+ )
+diff --git a/go.sum b/go.sum
+index 3ab3910..32e2248 100644
+--- a/go.sum
++++ b/go.sum
+@@ -51,3 +51,5 @@ gopkg.in/check.v1 v1.0.0-20201130134442-10cb98267c6c/go.mod h1:JHkPIbrfpd72SG/EV
+ gopkg.in/yaml.v3 v3.0.0-20200313102051-9f266ea9e77c/go.mod h1:K4uyk7z7BCEPqu6E+C64Yfv1cQ7kz7rIZviUmN+EgEM=
+ gopkg.in/yaml.v3 v3.0.1 h1:fxVm/GzAzEWqLHuvctI91KS9hhNmmWOoWu0XTYJS7CA=
+ gopkg.in/yaml.v3 v3.0.1/go.mod h1:K4uyk7z7BCEPqu6E+C64Yfv1cQ7kz7rIZviUmN+EgEM=
++github.com/oschwald/maxminddb-golang/v2 v2.9.1 h1:7o5EFBYe8S7+3ppDmYNaoEn1x/GZ4P9P25vxS9vBGpM=
++github.com/oschwald/maxminddb-golang/v2 v2.9.1/go.mod h1:2hxnjBWl4k944SMuyOImUAWfOnrFGXDK99Bz8o5BDpo=
+diff --git a/ip_checker.go b/ip_checker.go
+index 3ab5efd..8bd29e3 100644
+--- a/ip_checker.go
++++ b/ip_checker.go
+@@ -8,6 +8,7 @@ import (
+ 	"errors"
+ 	"flag"
+ 	"fmt"
++	"io"
+ 	"math"
+ 	"net"
+ 	"net/http"
+@@ -22,12 +23,19 @@ import (
+ 	"github.com/likexian/whois"
+ 	"github.com/likexian/whois-parser"
+ 	utls "github.com/refraction-networking/utls"
++
++	appconfig "ip_checker/pkg/config"
++	"ip_checker/pkg/db"
++	"ip_checker/pkg/geoip"
++	"ip_checker/pkg/models"
+ )
+ 
+ var (
+ 	whoisNetNamePattern = regexp.MustCompile(`(?i)NetName:\s*(.+)`)
+ 	whoisOrgNamePattern = regexp.MustCompile(`(?i)OrgName:\s*(.+)`)
+ 	ansiEscapePattern   = regexp.MustCompile(`\x1b\[[0-9;]*m`)
++	activeGeoIPProvider = appconfig.GeoIPProviderAPI
++	activeGeoIPResolver *geoip.Resolver
+ 	geoHTTPClient       = &http.Client{Transport: &http.Transport{
+ 		Proxy:               http.ProxyFromEnvironment,
+ 		MaxIdleConns:        128,
+@@ -78,6 +86,7 @@ type ProbeResult struct {
+ 	Country      string `json:"country,omitempty"`
+ 	ASN          uint   `json:"asn,omitempty"`
+ 	ASNOrg       string `json:"asn_org,omitempty"`
++	GeoIPError   string `json:"geoip_error,omitempty"`
+ 	WhoisNetName string `json:"whois_net_name,omitempty"`
+ 	WhoisOrg     string `json:"whois_org,omitempty"`
+ 	IsRKNInfra   bool   `json:"is_rkn_infra,omitempty"`
+@@ -263,39 +272,59 @@ func getReverseDNS(ip string, timeout time.Duration) string {
+ 	return strings.TrimSuffix(names[0], ".")
+ }
+ 
+-func getGeoInfoAPI(ip string, timeout time.Duration) (country string, asn uint, asnOrg string) {
++func getGeoInfoAPI(ip string, timeout time.Duration) (country string, asn uint, asnOrg string, lookupErr error) {
+ 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+ 	defer cancel()
+ 
+ 	endpoint := fmt.Sprintf("https://ipwho.is/%s", ip)
+ 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+ 	if err != nil {
+-		return "", 0, ""
++		return "", 0, "", fmt.Errorf("create GeoIP request: %w", err)
+ 	}
+ 	resp, err := geoHTTPClient.Do(req)
+ 	if err != nil {
+-		return "", 0, ""
++		return "", 0, "", fmt.Errorf("GeoIP API request: %w", err)
+ 	}
+ 	defer resp.Body.Close()
+ 	if resp.StatusCode != http.StatusOK {
+-		return "", 0, ""
++		return "", 0, "", fmt.Errorf("GeoIP API returned HTTP %s", resp.Status)
+ 	}
+ 
+ 	var result struct {
+ 		Success    bool   `json:"success"`
++		Message    string `json:"message"`
+ 		Country    string `json:"country"`
+ 		Connection struct {
+ 			ASN uint   `json:"asn"`
+ 			Org string `json:"org"`
+ 		} `json:"connection"`
+ 	}
+-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+-		return "", 0, ""
++	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&result); err != nil {
++		return "", 0, "", fmt.Errorf("decode GeoIP API response: %w", err)
++	}
++	if !result.Success {
++		if strings.TrimSpace(result.Message) == "" {
++			result.Message = "provider returned success=false"
++		}
++		return "", 0, "", fmt.Errorf("GeoIP API: %s", result.Message)
+ 	}
+-	if result.Success {
+-		return result.Country, result.Connection.ASN, result.Connection.Org
++	return result.Country, result.Connection.ASN, result.Connection.Org, nil
++}
++
++func lookupGeoInfo(ip string, timeout time.Duration) (country string, asn uint, asnOrg string, lookupErr error) {
++	switch activeGeoIPProvider {
++	case appconfig.GeoIPProviderOff:
++		return "", 0, "", nil
++	case appconfig.GeoIPProviderLocal:
++		if activeGeoIPResolver == nil {
++			return "", 0, "", fmt.Errorf("local GeoIP resolver is not initialized")
++		}
++		return activeGeoIPResolver.Lookup(ip)
++	case appconfig.GeoIPProviderAPI:
++		return getGeoInfoAPI(ip, timeout)
++	default:
++		return "", 0, "", fmt.Errorf("unsupported GeoIP provider %q", activeGeoIPProvider)
+ 	}
+-	return "", 0, ""
+ }
+ 
+ func getWhoisInfo(ip string, timeout time.Duration) (netName, org string, isRKNInfra bool) {
+@@ -380,11 +409,17 @@ func probeIP(ip string, port int, cfg probeConfig) ProbeResult {
+ 			res.ReverseDNS = getReverseDNS(ip, 1*time.Second)
+ 		}()
+ 	}
+-	wg.Add(1)
+-	go func() {
+-		defer wg.Done()
+-		res.Country, res.ASN, res.ASNOrg = getGeoInfoAPI(ip, 1500*time.Millisecond)
+-	}()
++	if activeGeoIPProvider != appconfig.GeoIPProviderOff {
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			var lookupErr error
++			res.Country, res.ASN, res.ASNOrg, lookupErr = lookupGeoInfo(ip, 1500*time.Millisecond)
++			if lookupErr != nil {
++				res.GeoIPError = lookupErr.Error()
++			}
++		}()
++	}
+ 	if cfg.doWhois {
+ 		wg.Add(1)
+ 		go func() {
+@@ -570,6 +605,12 @@ type Report struct {
+ }
+ 
+ func main() {
++	configPath := flag.String("config", "config.yaml", "Путь к YAML-конфигурации")
++	dbURLFlag := flag.String("db-url", "", "PostgreSQL/TimescaleDB connection string (переопределяет config.yaml)")
++	geoIPProviderFlag := flag.String("geoip-provider", "", "GeoIP provider: local, api или off")
++	geoIPASNDBFlag := flag.String("geoip-asn-db", "", "Путь к GeoLite2-ASN.mmdb")
++	geoIPCountryDBFlag := flag.String("geoip-country-db", "", "Путь к GeoLite2-Country.mmdb")
++	noDB := flag.Bool("no-db", false, "Не сохранять отчёт в БД (для запуска из бота/агента)")
+ 	filePath := flag.String("file", "", "Файл со списком IP")
+ 	ipsFlag := flag.String("ips", "", "IP через запятую")
+ 	portsFlag := flag.String("ports", "443", "Порты через запятую")
+@@ -587,6 +628,63 @@ func main() {
+ 	outputFile := flag.String("o", "", "Путь к JSON-файлу для сохранения отчёта")
+ 	flag.Parse()
+ 
++	runtimeConfig, err := appconfig.LoadRuntime(*configPath)
++	if err != nil {
++		fmt.Fprintf(os.Stderr, "Ошибка runtime-конфигурации: %v\n", err)
++		os.Exit(1)
++	}
++	if strings.TrimSpace(*dbURLFlag) != "" {
++		runtimeConfig.Database.URL = strings.TrimSpace(*dbURLFlag)
++	}
++	if strings.TrimSpace(*geoIPProviderFlag) != "" {
++		runtimeConfig.GeoIP.Provider = strings.ToLower(strings.TrimSpace(*geoIPProviderFlag))
++	}
++	if strings.TrimSpace(*geoIPASNDBFlag) != "" {
++		runtimeConfig.GeoIP.ASNDatabase = strings.TrimSpace(*geoIPASNDBFlag)
++	}
++	if strings.TrimSpace(*geoIPCountryDBFlag) != "" {
++		runtimeConfig.GeoIP.CountryDatabase = strings.TrimSpace(*geoIPCountryDBFlag)
++	}
++	if *noDB {
++		runtimeConfig.Database.URL = ""
++	}
++	switch runtimeConfig.GeoIP.Provider {
++	case appconfig.GeoIPProviderLocal, appconfig.GeoIPProviderAPI, appconfig.GeoIPProviderOff:
++	default:
++		fmt.Fprintf(os.Stderr, "Ошибка: неизвестный GeoIP provider %q\n", runtimeConfig.GeoIP.Provider)
++		os.Exit(1)
++	}
++	if runtimeConfig.GeoIP.Provider == appconfig.GeoIPProviderLocal &&
++		runtimeConfig.GeoIP.ASNDatabase == "" && runtimeConfig.GeoIP.CountryDatabase == "" {
++		fmt.Fprintln(os.Stderr, "Ошибка: для geoip.provider=local укажи ASN- или Country-базу")
++		os.Exit(1)
++	}
++
++	activeGeoIPProvider = runtimeConfig.GeoIP.Provider
++	if activeGeoIPProvider == appconfig.GeoIPProviderLocal {
++		activeGeoIPResolver, err = geoip.Open(runtimeConfig.GeoIP.ASNDatabase, runtimeConfig.GeoIP.CountryDatabase)
++		if err != nil {
++			fmt.Fprintf(os.Stderr, "Ошибка GeoIP: %v\n", err)
++			os.Exit(1)
++		}
++		defer activeGeoIPResolver.Close()
++		fmt.Fprintf(os.Stderr, "🌍 GeoIP: локальные MaxMind DB (ASN=%t, Country=%t)\n",
++			runtimeConfig.GeoIP.ASNDatabase != "", runtimeConfig.GeoIP.CountryDatabase != "")
++	} else {
++		fmt.Fprintf(os.Stderr, "🌍 GeoIP provider: %s\n", activeGeoIPProvider)
++	}
++
++	var dbStore *db.TSDBStore
++	if runtimeConfig.Database.URL != "" {
++		dbStore, err = db.NewTSDBStore(runtimeConfig.Database.URL)
++		if err != nil {
++			fmt.Fprintf(os.Stderr, "Ошибка подключения к TimescaleDB: %v\n", err)
++			os.Exit(1)
++		}
++		defer dbStore.Close()
++		fmt.Fprintln(os.Stderr, "🗄  TimescaleDB: запись результатов включена")
++	}
++
+ 	targets, err := loadProbeTargets(*filePath, *ipsFlag)
+ 	if err != nil {
+ 		fmt.Fprintf(os.Stderr, "Ошибка списка целей: %v\n", err)
+@@ -650,6 +748,7 @@ func main() {
+ 	jobs := make(chan probeJob, *workers)
+ 	results := make(chan ProbeResult, *workers)
+ 	var wg sync.WaitGroup
++	scanTimestamp := time.Now().UTC()
+ 	startTime := time.Now()
+ 
+ 	// Фиксированный пул: количество горутин не зависит от числа IP × портов.
+@@ -681,25 +780,28 @@ func main() {
+ 	// Вывод таблицы в stdout
+ 	printReport(allResults, *testDPI, *testThrottle)
+ 
+-	// Сохранение в JSON-файл, если указан путь
+-	if *outputFile != "" {
+-		report := Report{
+-			Metadata: ReportMetadata{
+-				Timestamp: time.Now().UTC().Format(time.RFC3339),
+-				Targets:   len(targets),
+-				Ports:     ports,
+-				Config: map[string]string{
+-					"timeout":      timeout.String(),
+-					"workers":      fmt.Sprintf("%d", *workers),
+-					"throttle":     fmt.Sprintf("%v", *testThrottle),
+-					"dpi":          fmt.Sprintf("%v", *testDPI),
+-					"targetDomain": *targetDomain,
+-				},
+-				DurationMs: duration.Milliseconds(),
+-				Anomalies:  countAnomalies(allResults),
++	// Один report используется обоими backends: JSON остаётся независимым
++	// экспортом, TimescaleDB — долговременной историей.
++	report := Report{
++		Metadata: ReportMetadata{
++			Timestamp: scanTimestamp.Format(time.RFC3339Nano),
++			Targets:   len(targets),
++			Ports:     ports,
++			Config: map[string]string{
++				"timeout":       timeout.String(),
++				"workers":       fmt.Sprintf("%d", *workers),
++				"throttle":      fmt.Sprintf("%v", *testThrottle),
++				"dpi":           fmt.Sprintf("%v", *testDPI),
++				"targetDomain":  *targetDomain,
++				"geoIPProvider": activeGeoIPProvider,
+ 			},
+-			Results: allResults,
+-		}
++			DurationMs: duration.Milliseconds(),
++			Anomalies:  countAnomalies(allResults),
++		},
++		Results: allResults,
++	}
++
++	if *outputFile != "" {
+ 		if err := saveJSONToFile(report, *outputFile); err != nil {
+ 			fmt.Fprintf(os.Stderr, "❌ Ошибка сохранения JSON: %v\n", err)
+ 		} else {
+@@ -707,13 +809,76 @@ func main() {
+ 		}
+ 	}
+ 
++	if dbStore != nil {
++		if err := dbStore.SaveReport(convertToModelReport(report), nil); err != nil {
++			fmt.Fprintf(os.Stderr, "❌ Ошибка сохранения в TimescaleDB: %v\n", err)
++			os.Exit(1)
++		}
++		fmt.Fprintf(os.Stderr, "🗄  В TimescaleDB сохранено результатов: %d\n", len(allResults))
++	}
++
+ 	fmt.Fprintf(os.Stderr, "\n⏱  Всего: %v\n", duration.Round(time.Millisecond))
+ }
+ 
++func convertToModelReport(report Report) *models.Report {
++	results := make([]models.ProbeResult, len(report.Results))
++	for i, result := range report.Results {
++		results[i] = models.ProbeResult{
++			IP:             result.IP,
++			Port:           result.Port,
++			IsAlive:        result.IsAlive,
++			ErrorType:      result.ErrorType,
++			ErrorDetail:    result.ErrorDetail,
++			TCPHandshakeMs: result.TCPHandshakeMs,
++			TotalMs:        result.TotalMs,
++			DPI: models.DPIAnalysis{
++				BlockedByIP:           result.DPI.BlockedByIP,
++				BlockedBySNI:          result.DPI.BlockedBySNI,
++				Fingerprinted:         result.DPI.Fingerprinted,
++				UTLSSuccess:           result.DPI.UTLSSuccess,
++				StdTLSSuccess:         result.DPI.StdTLSSuccess,
++				StdTLSNoSNISuccess:    result.DPI.StdTLSNoSNISuccess,
++				TLSClientBehaviorDiff: result.DPI.TLSClientBehaviorDiff,
++				SNIBehaviorDiff:       result.DPI.SNIBehaviorDiff,
++			},
++			Throttle: models.ThrottleAnalysis{
++				IsThrottled:   result.Throttle.IsThrottled,
++				AvgLatencyMs:  result.Throttle.AvgLatencyMs,
++				MaxLatencyMs:  result.Throttle.MaxLatencyMs,
++				JitterMs:      result.Throttle.JitterMs,
++				PacketLossPct: result.Throttle.PacketLossPct,
++				RequestCount:  result.Throttle.RequestCount,
++			},
++			ReverseDNS:   result.ReverseDNS,
++			Country:      result.Country,
++			ASN:          result.ASN,
++			ASNOrg:       result.ASNOrg,
++			GeoIPError:   result.GeoIPError,
++			WhoisNetName: result.WhoisNetName,
++			WhoisOrg:     result.WhoisOrg,
++			IsRKNInfra:   result.IsRKNInfra,
++		}
++	}
++
++	return &models.Report{
++		Metadata: models.ReportMetadata{
++			Timestamp:  report.Metadata.Timestamp,
++			Targets:    report.Metadata.Targets,
++			Ports:      append([]int(nil), report.Metadata.Ports...),
++			Config:     report.Metadata.Config,
++			DurationMs: report.Metadata.DurationMs,
++			Anomalies:  report.Metadata.Anomalies,
++		},
++		Results: results,
++	}
++}
++
+ func countAnomalies(results []ProbeResult) int {
+ 	count := 0
+ 	for _, r := range results {
+-		if !r.IsAlive || r.DPI.TLSClientBehaviorDiff || r.DPI.SNIBehaviorDiff ||
++		// TLS-client and SNI differences are observations, not confirmed
++		// blocking events, so they are excluded from the anomaly count.
++		if !r.IsAlive || r.DPI.BlockedByIP || r.DPI.BlockedBySNI || r.DPI.Fingerprinted ||
+ 			r.Throttle.IsThrottled || r.IsRKNInfra {
+ 			count++
+ 		}
+@@ -929,6 +1094,7 @@ func printStats(results []ProbeResult) {
+ 	tlsClientDiff := 0
+ 	sniBehaviorDiff := 0
+ 	throttled := 0
++	geoipErrors := 0
+ 
+ 	for _, r := range results {
+ 		if r.IsAlive {
+@@ -945,6 +1111,9 @@ func printStats(results []ProbeResult) {
+ 		if r.Throttle.IsThrottled {
+ 			throttled++
+ 		}
++		if r.GeoIPError != "" {
++			geoipErrors++
++		}
+ 	}
+ 
+ 	var upPct, downPct float64
+@@ -964,5 +1133,6 @@ func printStats(results []ProbeResult) {
+ 	fmt.Printf("  \033[33mTLS client behavior diff:\033[0m %d\n", tlsClientDiff)
+ 	fmt.Printf("  \033[36mSNI behavior diff:\033[0m        %d\n", sniBehaviorDiff)
+ 	fmt.Printf("  \033[35mThrottled:\033[0m                %d\n", throttled)
++	fmt.Printf("  GeoIP errors:              %d\n", geoipErrors)
+ 	fmt.Println()
+ }
+diff --git a/ip_checker_test.go b/ip_checker_test.go
+index d86d30c..87682d6 100644
+--- a/ip_checker_test.go
++++ b/ip_checker_test.go
+@@ -3,6 +3,7 @@ package main
+ import (
+ 	"io"
+ 	"net"
++	"net/http"
+ 	"os"
+ 	"path/filepath"
+ 	"strings"
+@@ -260,3 +261,61 @@ func TestDialTLSConnRejectsNonPositiveTimeout(t *testing.T) {
+ 		}
+ 	}
+ }
++
++type roundTripFunc func(*http.Request) (*http.Response, error)
++
++func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
++	return f(req)
++}
++
++func TestGetGeoInfoAPIReportsHTTPFailure(t *testing.T) {
++	previousClient := geoHTTPClient
++	geoHTTPClient = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
++		return &http.Response{
++			StatusCode: http.StatusTooManyRequests,
++			Status:     "429 Too Many Requests",
++			Header:     make(http.Header),
++			Body:       io.NopCloser(strings.NewReader("rate limit")),
++			Request:    req,
++		}, nil
++	})}
++	t.Cleanup(func() { geoHTTPClient = previousClient })
++
++	_, _, _, err := getGeoInfoAPI("192.0.2.1", time.Second)
++	if err == nil || !strings.Contains(err.Error(), "429") {
++		t.Fatalf("expected HTTP 429 error, got %v", err)
++	}
++}
++
++func TestGetGeoInfoAPIDecodesSuccessfulResponse(t *testing.T) {
++	previousClient := geoHTTPClient
++	geoHTTPClient = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
++		body := `{"success":true,"country":"Finland","connection":{"asn":12345,"org":"Example ASN"}}`
++		return &http.Response{
++			StatusCode: http.StatusOK,
++			Status:     "200 OK",
++			Header:     make(http.Header),
++			Body:       io.NopCloser(strings.NewReader(body)),
++			Request:    req,
++		}, nil
++	})}
++	t.Cleanup(func() { geoHTTPClient = previousClient })
++
++	country, asn, org, err := getGeoInfoAPI("192.0.2.1", time.Second)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if country != "Finland" || asn != 12345 || org != "Example ASN" {
++		t.Fatalf("unexpected GeoIP result: country=%q asn=%d org=%q", country, asn, org)
++	}
++}
++
++func TestCountAnomaliesExcludesTLSBehaviorDifferences(t *testing.T) {
++	results := []ProbeResult{{
++		IsAlive: true,
++		DPI:     DPIAnalysis{TLSClientBehaviorDiff: true, SNIBehaviorDiff: true},
++	}}
++	if got := countAnomalies(results); got != 0 {
++		t.Fatalf("countAnomalies() = %d, want 0 for observations only", got)
++	}
++}
+diff --git a/pkg/config/runtime.go b/pkg/config/runtime.go
+new file mode 100644
+index 0000000..b1ad0c2
+--- /dev/null
++++ b/pkg/config/runtime.go
+@@ -0,0 +1,81 @@
++package config
++
++import (
++	"bytes"
++	"errors"
++	"fmt"
++	"os"
++	"strings"
++
++	"gopkg.in/yaml.v3"
++)
++
++// Runtime contains settings shared by the standalone checker and helper tools.
++// The rest of config.yaml (Telegram, scheduler, file paths) is intentionally
++// ignored here; bot/config.go validates and loads those sections for the bot.
++type Runtime struct {
++	Database struct {
++		URL string `yaml:"url"`
++	} `yaml:"database"`
++	GeoIP struct {
++		Provider        string `yaml:"provider"`
++		ASNDatabase     string `yaml:"asn_database"`
++		CountryDatabase string `yaml:"country_database"`
++	} `yaml:"geoip"`
++}
++
++const (
++	GeoIPProviderLocal = "local"
++	GeoIPProviderAPI   = "api"
++	GeoIPProviderOff   = "off"
++)
++
++// LoadRuntime loads only database and GeoIP settings from the common YAML file.
++// A missing file is allowed to preserve the checker's historical CLI behavior.
++func LoadRuntime(path string) (Runtime, error) {
++	cfg := Runtime{}
++	cfg.GeoIP.Provider = GeoIPProviderAPI
++
++	if strings.TrimSpace(path) == "" {
++		path = "config.yaml"
++	}
++
++	data, err := os.ReadFile(path)
++	if err != nil {
++		if errors.Is(err, os.ErrNotExist) {
++			cfg.Database.URL = strings.TrimSpace(os.Getenv("DB_URL"))
++			return cfg, nil
++		}
++		return Runtime{}, fmt.Errorf("read runtime config %q: %w", path, err)
++	}
++
++	decoder := yaml.NewDecoder(bytes.NewReader(data))
++	// Other sections are parsed by the bot; the checker only consumes the
++	// database and geoip sections and deliberately ignores unrelated keys.
++	if err := decoder.Decode(&cfg); err != nil {
++		return Runtime{}, fmt.Errorf("parse runtime config %q: %w", path, err)
++	}
++
++	cfg.Database.URL = strings.TrimSpace(os.ExpandEnv(cfg.Database.URL))
++	if cfg.Database.URL == "" {
++		cfg.Database.URL = strings.TrimSpace(os.Getenv("DB_URL"))
++	}
++
++	cfg.GeoIP.Provider = strings.ToLower(strings.TrimSpace(cfg.GeoIP.Provider))
++	if cfg.GeoIP.Provider == "" {
++		cfg.GeoIP.Provider = GeoIPProviderAPI
++	}
++	cfg.GeoIP.ASNDatabase = strings.TrimSpace(cfg.GeoIP.ASNDatabase)
++	cfg.GeoIP.CountryDatabase = strings.TrimSpace(cfg.GeoIP.CountryDatabase)
++
++	switch cfg.GeoIP.Provider {
++	case GeoIPProviderLocal, GeoIPProviderAPI, GeoIPProviderOff:
++	default:
++		return Runtime{}, fmt.Errorf("invalid geoip.provider %q: expected local, api or off", cfg.GeoIP.Provider)
++	}
++	if cfg.GeoIP.Provider == GeoIPProviderLocal && cfg.GeoIP.ASNDatabase == "" && cfg.GeoIP.CountryDatabase == "" {
++		return Runtime{}, fmt.Errorf("geoip.provider=local requires geoip.asn_database and/or geoip.country_database")
++	}
++
++	return cfg, nil
++}
+diff --git a/pkg/config/runtime_test.go b/pkg/config/runtime_test.go
+new file mode 100644
+index 0000000..ea8f716
+--- /dev/null
++++ b/pkg/config/runtime_test.go
+@@ -0,0 +1,47 @@
++package config
++
++import (
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++func TestLoadRuntimeMissingFileUsesLegacyAPIProvider(t *testing.T) {
++	cfg, err := LoadRuntime(filepath.Join(t.TempDir(), "missing.yaml"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if cfg.GeoIP.Provider != GeoIPProviderAPI {
++		t.Fatalf("provider=%q, want %q", cfg.GeoIP.Provider, GeoIPProviderAPI)
++	}
++}
++
++func TestLoadRuntimeReadsDatabaseAndLocalGeoIP(t *testing.T) {
++	t.Setenv("TEST_CHECKRKN_DB", "postgres://tester:secret@localhost/checkrkn")
++	path := filepath.Join(t.TempDir(), "config.yaml")
++	content := "database:\n  url: \"${TEST_CHECKRKN_DB}\"\ngeoip:\n  provider: local\n  asn_database: ./GeoLite2-ASN.mmdb\n"
++	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
++		t.Fatal(err)
++	}
++
++	cfg, err := LoadRuntime(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if cfg.Database.URL != "postgres://tester:secret@localhost/checkrkn" {
++		t.Fatalf("unexpected database URL: %q", cfg.Database.URL)
++	}
++	if cfg.GeoIP.Provider != GeoIPProviderLocal || cfg.GeoIP.ASNDatabase != "./GeoLite2-ASN.mmdb" {
++		t.Fatalf("unexpected GeoIP config: %+v", cfg.GeoIP)
++	}
++}
++
++func TestLoadRuntimeRejectsLocalWithoutDatabases(t *testing.T) {
++	path := filepath.Join(t.TempDir(), "config.yaml")
++	if err := os.WriteFile(path, []byte("geoip:\n  provider: local\n"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := LoadRuntime(path); err == nil {
++		t.Fatal("expected local GeoIP path validation error")
++	}
++}
+diff --git a/pkg/db/source.go b/pkg/db/source.go
+index ee32d96..0de59f6 100644
+--- a/pkg/db/source.go
++++ b/pkg/db/source.go
+@@ -14,6 +14,9 @@ import (
+ 
+ // GetSourceInfo определяет параметры устройства проверки
+ func GetSourceInfo(ctx context.Context) (*models.SourceInfo, error) {
++	if ctx == nil {
++		ctx = context.Background()
++	}
+ 	url := "https://ipinfo.io/json"
+ 
+ 	client := &http.Client{Timeout: 5 * time.Second}
+diff --git a/pkg/db/tsdb.go b/pkg/db/tsdb.go
+index 0eb9cde..a558c29 100644
+--- a/pkg/db/tsdb.go
++++ b/pkg/db/tsdb.go
+@@ -2,14 +2,22 @@ package db
+ 
+ import (
+ 	"context"
++	"encoding/json"
+ 	"fmt"
+-	"log"
++	"strings"
+ 	"time"
+ 
++	"github.com/jackc/pgx/v5"
+ 	"github.com/jackc/pgx/v5/pgxpool"
+ 	"ip_checker/pkg/models"
+ )
+ 
++const (
++	dbConnectTimeout = 10 * time.Second
++	dbSchemaTimeout  = 5 * time.Minute
++	dbWriteTimeout   = 60 * time.Second
++)
++
+ type TSDBStore struct {
+ 	pool *pgxpool.Pool
+ }
+@@ -17,148 +25,418 @@ type TSDBStore struct {
+ func NewTSDBStore(connString string) (*TSDBStore, error) {
+ 	config, err := pgxpool.ParseConfig(connString)
+ 	if err != nil {
+-		return nil, fmt.Errorf("ошибка парсинга строки подключения БД: %w", err)
++		return nil, fmt.Errorf("parse PostgreSQL connection string: %w", err)
+ 	}
+ 
+ 	config.MaxConns = 10
+-	config.MinConns = 2
+-	config.HealthCheckPeriod = 1 * time.Minute
++	config.MinConns = 1
++	config.HealthCheckPeriod = time.Minute
+ 
+ 	pool, err := pgxpool.NewWithConfig(context.Background(), config)
+ 	if err != nil {
+-		return nil, fmt.Errorf("ошибка подключения к БД: %w", err)
++		return nil, fmt.Errorf("create PostgreSQL connection pool: %w", err)
+ 	}
+ 
+ 	store := &TSDBStore{pool: pool}
+-	if err := store.initSchema(); err != nil {
+-		return nil, fmt.Errorf("ошибка инициализации схемы БД: %w", err)
++	ctx, cancel := context.WithTimeout(context.Background(), dbConnectTimeout)
++	defer cancel()
++
++	if err := pool.Ping(ctx); err != nil {
++		pool.Close()
++		return nil, fmt.Errorf("connect to PostgreSQL: %w", err)
++	}
++	schemaCtx, schemaCancel := context.WithTimeout(context.Background(), dbSchemaTimeout)
++	defer schemaCancel()
++	if err := store.initSchema(schemaCtx); err != nil {
++		pool.Close()
++		return nil, fmt.Errorf("initialize TimescaleDB schema: %w", err)
+ 	}
+ 	return store, nil
+ }
+ 
+-func (s *TSDBStore) initSchema() error {
+-	ctx := context.Background()
+-
+-	_, _ = s.pool.Exec(ctx, "CREATE EXTENSION IF NOT EXISTS timescaledb;")
+-
+-	schema := `
+-	CREATE TABLE IF NOT EXISTS scans (
+-		id BIGSERIAL PRIMARY KEY,
+-		time TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+-		duration_ms INTEGER,
+-		targets_count INTEGER,
+-		anomalies_count INTEGER,
+-		source_ip TEXT,
+-		source_org TEXT,
+-		source_location TEXT
+-	);
+-
+-	CREATE TABLE IF NOT EXISTS results (
+-		time TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+-		scan_id BIGINT REFERENCES scans(id) ON DELETE CASCADE,
+-		ip TEXT NOT NULL,
+-		port INTEGER NOT NULL,
+-		is_alive BOOLEAN,
+-		error_type TEXT,
+-		total_ms REAL,
+-		country TEXT,
+-		asn INTEGER,
+-		asn_org TEXT,
+-		dpi_fingerprinted BOOLEAN,
+-		dpi_blocked_by_sni BOOLEAN,
+-		dpi_blocked_by_ip BOOLEAN,
+-		dpi_utls_success BOOLEAN,
+-		throttle_is_throttled BOOLEAN,
+-		throttle_jitter_ms REAL,
+-		throttle_loss_pct REAL,
+-		label_block_type TEXT
+-	);
+-
+-	SELECT create_hypertable('results', 'time', if_not_exists => TRUE);
+-	
+-	CREATE INDEX IF NOT EXISTS idx_results_ip ON results(ip);
+-	CREATE INDEX IF NOT EXISTS idx_results_scan ON results(scan_id);
+-	CREATE INDEX IF NOT EXISTS idx_results_label ON results(label_block_type);
+-	CREATE INDEX IF NOT EXISTS idx_scans_source ON scans(source_ip);
+-
+-	SELECT add_retention_policy('results', INTERVAL '90 days', if_not_exists => TRUE);
+-	`
+-	_, err := s.pool.Exec(ctx, schema)
+-	return err
++// initSchema is intentionally idempotent and keeps the existing scans/results
++// table names so current bot/server installations and historical data remain
++// compatible. Each statement is executed separately: pgx's default execution
++// mode does not accept a prepared multi-statement string.
++func (s *TSDBStore) initSchema(ctx context.Context) error {
++	statements := []string{
++		`CREATE EXTENSION IF NOT EXISTS timescaledb`,
++		`CREATE TABLE IF NOT EXISTS scans (
++			id BIGSERIAL PRIMARY KEY,
++			time TIMESTAMPTZ NOT NULL DEFAULT NOW(),
++			duration_ms BIGINT NOT NULL DEFAULT 0,
++			targets_count INTEGER NOT NULL DEFAULT 0,
++			anomalies_count INTEGER NOT NULL DEFAULT 0,
++			source_ip TEXT,
++			source_org TEXT,
++			source_location TEXT,
++			config JSONB NOT NULL DEFAULT '{}'::jsonb,
++			ports INTEGER[] NOT NULL DEFAULT '{}'
++		)`,
++		`CREATE TABLE IF NOT EXISTS results (
++			time TIMESTAMPTZ NOT NULL DEFAULT NOW(),
++			scan_id BIGINT REFERENCES scans(id) ON DELETE CASCADE,
++			ip TEXT NOT NULL,
++			port INTEGER NOT NULL,
++			is_alive BOOLEAN NOT NULL DEFAULT FALSE,
++			error_type TEXT,
++			error_detail TEXT,
++			tcp_handshake_ms DOUBLE PRECISION NOT NULL DEFAULT 0,
++			total_ms DOUBLE PRECISION NOT NULL DEFAULT 0,
++			country TEXT,
++			asn BIGINT,
++			asn_org TEXT,
++			geoip_error TEXT,
++			reverse_dns TEXT,
++			whois_net_name TEXT,
++			whois_org TEXT,
++			is_rkn_infra BOOLEAN NOT NULL DEFAULT FALSE,
++			dpi_fingerprinted BOOLEAN NOT NULL DEFAULT FALSE,
++			dpi_blocked_by_sni BOOLEAN NOT NULL DEFAULT FALSE,
++			dpi_blocked_by_ip BOOLEAN NOT NULL DEFAULT FALSE,
++			dpi_utls_success BOOLEAN NOT NULL DEFAULT FALSE,
++			dpi_std_tls_success BOOLEAN NOT NULL DEFAULT FALSE,
++			dpi_std_tls_no_sni_success BOOLEAN NOT NULL DEFAULT FALSE,
++			dpi_tls_client_behavior_diff BOOLEAN NOT NULL DEFAULT FALSE,
++			dpi_sni_behavior_diff BOOLEAN NOT NULL DEFAULT FALSE,
++			throttle_is_throttled BOOLEAN NOT NULL DEFAULT FALSE,
++			throttle_avg_latency_ms DOUBLE PRECISION NOT NULL DEFAULT 0,
++			throttle_max_latency_ms DOUBLE PRECISION NOT NULL DEFAULT 0,
++			throttle_jitter_ms DOUBLE PRECISION NOT NULL DEFAULT 0,
++			throttle_loss_pct DOUBLE PRECISION NOT NULL DEFAULT 0,
++			throttle_request_count INTEGER NOT NULL DEFAULT 0,
++			label_block_type TEXT
++		)`,
++		`ALTER TABLE scans
++			ADD COLUMN IF NOT EXISTS duration_ms BIGINT NOT NULL DEFAULT 0,
++			ADD COLUMN IF NOT EXISTS targets_count INTEGER NOT NULL DEFAULT 0,
++			ADD COLUMN IF NOT EXISTS anomalies_count INTEGER NOT NULL DEFAULT 0,
++			ADD COLUMN IF NOT EXISTS source_ip TEXT,
++			ADD COLUMN IF NOT EXISTS source_org TEXT,
++			ADD COLUMN IF NOT EXISTS source_location TEXT,
++			ADD COLUMN IF NOT EXISTS config JSONB NOT NULL DEFAULT '{}'::jsonb,
++			ADD COLUMN IF NOT EXISTS ports INTEGER[] NOT NULL DEFAULT '{}'`,
++		`ALTER TABLE results
++			ADD COLUMN IF NOT EXISTS ip TEXT,
++			ADD COLUMN IF NOT EXISTS port INTEGER NOT NULL DEFAULT 0,
++			ADD COLUMN IF NOT EXISTS is_alive BOOLEAN NOT NULL DEFAULT FALSE,
++			ADD COLUMN IF NOT EXISTS error_type TEXT,
++			ADD COLUMN IF NOT EXISTS error_detail TEXT,
++			ADD COLUMN IF NOT EXISTS tcp_handshake_ms DOUBLE PRECISION NOT NULL DEFAULT 0,
++			ADD COLUMN IF NOT EXISTS total_ms DOUBLE PRECISION NOT NULL DEFAULT 0,
++			ADD COLUMN IF NOT EXISTS geoip_error TEXT,
++			ADD COLUMN IF NOT EXISTS country TEXT,
++			ADD COLUMN IF NOT EXISTS asn BIGINT,
++			ADD COLUMN IF NOT EXISTS asn_org TEXT,
++			ADD COLUMN IF NOT EXISTS reverse_dns TEXT,
++			ADD COLUMN IF NOT EXISTS whois_net_name TEXT,
++			ADD COLUMN IF NOT EXISTS whois_org TEXT,
++			ADD COLUMN IF NOT EXISTS is_rkn_infra BOOLEAN NOT NULL DEFAULT FALSE,
++			ADD COLUMN IF NOT EXISTS dpi_fingerprinted BOOLEAN NOT NULL DEFAULT FALSE,
++			ADD COLUMN IF NOT EXISTS dpi_blocked_by_sni BOOLEAN NOT NULL DEFAULT FALSE,
++			ADD COLUMN IF NOT EXISTS dpi_blocked_by_ip BOOLEAN NOT NULL DEFAULT FALSE,
++			ADD COLUMN IF NOT EXISTS dpi_utls_success BOOLEAN NOT NULL DEFAULT FALSE,
++			ADD COLUMN IF NOT EXISTS dpi_std_tls_success BOOLEAN NOT NULL DEFAULT FALSE,
++			ADD COLUMN IF NOT EXISTS dpi_std_tls_no_sni_success BOOLEAN NOT NULL DEFAULT FALSE,
++			ADD COLUMN IF NOT EXISTS dpi_tls_client_behavior_diff BOOLEAN NOT NULL DEFAULT FALSE,
++			ADD COLUMN IF NOT EXISTS dpi_sni_behavior_diff BOOLEAN NOT NULL DEFAULT FALSE,
++			ADD COLUMN IF NOT EXISTS throttle_is_throttled BOOLEAN NOT NULL DEFAULT FALSE,
++			ADD COLUMN IF NOT EXISTS throttle_avg_latency_ms DOUBLE PRECISION NOT NULL DEFAULT 0,
++			ADD COLUMN IF NOT EXISTS throttle_max_latency_ms DOUBLE PRECISION NOT NULL DEFAULT 0,
++			ADD COLUMN IF NOT EXISTS throttle_jitter_ms DOUBLE PRECISION NOT NULL DEFAULT 0,
++			ADD COLUMN IF NOT EXISTS throttle_loss_pct DOUBLE PRECISION NOT NULL DEFAULT 0,
++			ADD COLUMN IF NOT EXISTS throttle_request_count INTEGER NOT NULL DEFAULT 0,
++			ADD COLUMN IF NOT EXISTS label_block_type TEXT`,
++	}
++
++	for i, statement := range statements {
++		if _, err := s.pool.Exec(ctx, statement); err != nil {
++			return fmt.Errorf("schema step %d: %w", i+1, err)
++		}
++	}
++
++	// Convert legacy scalar types only when they differ. Repeating ALTER TYPE
++	// unconditionally on every service start would take unnecessary table locks.
++	const convertLegacyTypes = `
++	DO $$
++	DECLARE current_type TEXT;
++	BEGIN
++		SELECT data_type INTO current_type FROM information_schema.columns
++		 WHERE table_schema = current_schema() AND table_name = 'scans' AND column_name = 'duration_ms';
++		IF current_type IS NOT NULL AND current_type <> 'bigint' THEN
++			ALTER TABLE scans ALTER COLUMN duration_ms TYPE BIGINT USING duration_ms::bigint;
++		END IF;
++
++		SELECT data_type INTO current_type FROM information_schema.columns
++		 WHERE table_schema = current_schema() AND table_name = 'results' AND column_name = 'total_ms';
++		IF current_type IS NOT NULL AND current_type <> 'double precision' THEN
++			ALTER TABLE results ALTER COLUMN total_ms TYPE DOUBLE PRECISION USING total_ms::double precision;
++		END IF;
++
++		SELECT data_type INTO current_type FROM information_schema.columns
++		 WHERE table_schema = current_schema() AND table_name = 'results' AND column_name = 'throttle_jitter_ms';
++		IF current_type IS NOT NULL AND current_type <> 'double precision' THEN
++			ALTER TABLE results ALTER COLUMN throttle_jitter_ms TYPE DOUBLE PRECISION USING throttle_jitter_ms::double precision;
++		END IF;
++
++		SELECT data_type INTO current_type FROM information_schema.columns
++		 WHERE table_schema = current_schema() AND table_name = 'results' AND column_name = 'throttle_loss_pct';
++		IF current_type IS NOT NULL AND current_type <> 'double precision' THEN
++			ALTER TABLE results ALTER COLUMN throttle_loss_pct TYPE DOUBLE PRECISION USING throttle_loss_pct::double precision;
++		END IF;
++
++		SELECT data_type INTO current_type FROM information_schema.columns
++		 WHERE table_schema = current_schema() AND table_name = 'results' AND column_name = 'asn';
++		IF current_type IS NOT NULL AND current_type <> 'bigint' THEN
++			ALTER TABLE results ALTER COLUMN asn TYPE BIGINT USING asn::bigint;
++		END IF;
++	END $$`
++	if _, err := s.pool.Exec(ctx, convertLegacyTypes); err != nil {
++		return fmt.Errorf("convert legacy column types: %w", err)
++	}
++
++	// Do not lock scans or invoke create_hypertable on every service restart.
++	var isHypertable bool
++	if err := s.pool.QueryRow(ctx, `
++		SELECT EXISTS (
++			SELECT 1 FROM timescaledb_information.hypertables
++			WHERE hypertable_schema = current_schema() AND hypertable_name = 'results'
++		)`).Scan(&isHypertable); err != nil {
++		return fmt.Errorf("check results hypertable: %w", err)
++	}
++	if !isHypertable {
++		// With the existing FK from results to scans, TimescaleDB recommends
++		// locking the referenced table in the same transaction during migration.
++		tx, err := s.pool.Begin(ctx)
++		if err != nil {
++			return fmt.Errorf("begin hypertable migration: %w", err)
++		}
++		defer func() { _ = tx.Rollback(context.Background()) }()
++		if _, err := tx.Exec(ctx, `LOCK TABLE scans IN SHARE ROW EXCLUSIVE MODE`); err != nil {
++			return fmt.Errorf("lock scans for hypertable migration: %w", err)
++		}
++		if _, err := tx.Exec(ctx, `SELECT create_hypertable('results', 'time', if_not_exists => TRUE, migrate_data => TRUE)`); err != nil {
++			return fmt.Errorf("convert results to TimescaleDB hypertable: %w", err)
++		}
++		if err := tx.Commit(ctx); err != nil {
++			return fmt.Errorf("commit hypertable migration: %w", err)
++		}
++	}
++
++	postHypertableStatements := []string{
++		`CREATE INDEX IF NOT EXISTS idx_results_ip_time ON results (ip, time DESC)`,
++		`CREATE INDEX IF NOT EXISTS idx_results_scan_time ON results (scan_id, time DESC)`,
++		`CREATE INDEX IF NOT EXISTS idx_results_label_time ON results (label_block_type, time DESC)`,
++		`CREATE INDEX IF NOT EXISTS idx_scans_source ON scans (source_ip)`,
++		`SELECT add_retention_policy('results', INTERVAL '90 days', if_not_exists => TRUE)`,
++	}
++	for i, statement := range postHypertableStatements {
++		if _, err := s.pool.Exec(ctx, statement); err != nil {
++			return fmt.Errorf("post-hypertable schema step %d: %w", i+1, err)
++		}
++	}
++	return nil
+ }
+ 
++// SaveReport keeps the original API used by the bot and server.
+ func (s *TSDBStore) SaveReport(report *models.Report, source *models.SourceInfo) error {
+-	ctx := context.Background()
++	ctx, cancel := context.WithTimeout(context.Background(), dbWriteTimeout)
++	defer cancel()
++	return s.SaveReportContext(ctx, report, source)
++}
++
++// SaveReportContext writes a scan and all of its probe rows atomically. COPY
++// avoids one INSERT round-trip per IP and is substantially faster for larger
++// target lists.
++func (s *TSDBStore) SaveReportContext(ctx context.Context, report *models.Report, source *models.SourceInfo) error {
++	if ctx == nil {
++		ctx = context.Background()
++	}
++	if report == nil {
++		return fmt.Errorf("report is nil")
++	}
++	if s == nil || s.pool == nil {
++		return fmt.Errorf("database store is not initialized")
++	}
++
++	ctx, cancel := context.WithTimeout(ctx, dbWriteTimeout)
++	defer cancel()
++
++	scanTime := time.Now().UTC()
++	if report.Metadata.Timestamp != "" {
++		parsed, err := time.Parse(time.RFC3339Nano, report.Metadata.Timestamp)
++		if err != nil {
++			return fmt.Errorf("parse report timestamp %q: %w", report.Metadata.Timestamp, err)
++		}
++		scanTime = parsed.UTC()
++	}
++
++	var sourceIP, sourceOrg, sourceLocation string
++	if source != nil {
++		sourceIP = source.IP
++		sourceOrg = source.Org
++		locationParts := make([]string, 0, 2)
++		if strings.TrimSpace(source.City) != "" {
++			locationParts = append(locationParts, strings.TrimSpace(source.City))
++		}
++		if strings.TrimSpace(source.Country) != "" {
++			locationParts = append(locationParts, strings.TrimSpace(source.Country))
++		}
++		sourceLocation = strings.Join(locationParts, ", ")
++	}
++
++	configValues := report.Metadata.Config
++	if configValues == nil {
++		configValues = map[string]string{}
++	}
++	configJSON, err := json.Marshal(configValues)
++	if err != nil {
++		return fmt.Errorf("marshal scan config: %w", err)
++	}
++	ports := make([]int32, len(report.Metadata.Ports))
++	for i, port := range report.Metadata.Ports {
++		ports[i] = int32(port)
++	}
++
+ 	tx, err := s.pool.Begin(ctx)
+ 	if err != nil {
+-		return err
++		return fmt.Errorf("begin report transaction: %w", err)
+ 	}
+-	defer tx.Rollback(ctx)
++	defer func() {
++		rollbackCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
++		defer cancel()
++		_ = tx.Rollback(rollbackCtx)
++	}()
+ 
+ 	var scanID int64
+-	location := fmt.Sprintf("%s, %s", source.City, source.Country)
+-	if location == ", " {
+-		location = "Unknown"
++	err = tx.QueryRow(ctx, `
++		INSERT INTO scans (
++			time, duration_ms, targets_count, anomalies_count,
++			source_ip, source_org, source_location, config, ports
++		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
++		RETURNING id`,
++		scanTime,
++		report.Metadata.DurationMs,
++		report.Metadata.Targets,
++		report.Metadata.Anomalies,
++		nilIfEmpty(sourceIP),
++		nilIfEmpty(sourceOrg),
++		nilIfEmpty(sourceLocation),
++		string(configJSON),
++		ports,
++	).Scan(&scanID)
++	if err != nil {
++		return fmt.Errorf("insert scan metadata: %w", err)
+ 	}
+ 
+-	err = tx.QueryRow(ctx, `
+-		INSERT INTO scans (duration_ms, targets_count, anomalies_count, source_ip, source_org, source_location) 
+-		VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+-		report.Metadata.DurationMs, report.Metadata.Targets, report.Metadata.Anomalies,
+-		source.IP, source.Org, location).Scan(&scanID)
++	if len(report.Results) > 0 {
++		columns := resultCopyColumns()
++		rows := make([][]any, 0, len(report.Results))
++		for _, result := range report.Results {
++			rows = append(rows, resultCopyRow(scanTime, scanID, result))
++		}
+ 
+-	if err != nil {
+-		return err
+-	}
+-
+-	// Используем прямой Exec вместо prepared statement
+-	for _, r := range report.Results {
+-		label := DetermineLabel(r)
+-		_, err := tx.Exec(ctx, `
+-			INSERT INTO results (
+-				scan_id, ip, port, is_alive, error_type, total_ms, country, asn, asn_org,
+-				dpi_fingerprinted, dpi_blocked_by_sni, dpi_blocked_by_ip, dpi_utls_success,
+-				throttle_is_throttled, throttle_jitter_ms, throttle_loss_pct, label_block_type
+-			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
+-			scanID, r.IP, r.Port, r.IsAlive, r.ErrorType, r.TotalMs,
+-			r.Country, r.ASN, r.ASNOrg,
+-			r.DPI.Fingerprinted, r.DPI.BlockedBySNI, r.DPI.BlockedByIP, r.DPI.UTLSSuccess,
+-			r.Throttle.IsThrottled, r.Throttle.JitterMs, r.Throttle.PacketLossPct, label,
+-		)
++		copied, err := tx.CopyFrom(ctx, pgx.Identifier{"results"}, columns, pgx.CopyFromRows(rows))
+ 		if err != nil {
+-			return err
++			return fmt.Errorf("bulk insert probe results: %w", err)
++		}
++		if copied != int64(len(rows)) {
++			return fmt.Errorf("bulk insert wrote %d rows, expected %d", copied, len(rows))
+ 		}
+ 	}
+ 
+-	return tx.Commit(ctx)
++	if err := tx.Commit(ctx); err != nil {
++		return fmt.Errorf("commit report transaction: %w", err)
++	}
++	return nil
+ }
+ 
+-func DetermineLabel(r models.ProbeResult) string {
+-	if r.DPI.BlockedByIP {
+-		return "IP_BLOCK"
+-	}
+-	if r.DPI.BlockedBySNI {
+-		return "SNI_BLOCK"
++func resultCopyColumns() []string {
++	return []string{
++		"time", "scan_id", "ip", "port", "is_alive", "error_type", "error_detail",
++		"tcp_handshake_ms", "total_ms", "country", "asn", "asn_org", "geoip_error", "reverse_dns",
++		"whois_net_name", "whois_org", "is_rkn_infra", "dpi_fingerprinted",
++		"dpi_blocked_by_sni", "dpi_blocked_by_ip", "dpi_utls_success",
++		"dpi_std_tls_success", "dpi_std_tls_no_sni_success",
++		"dpi_tls_client_behavior_diff", "dpi_sni_behavior_diff",
++		"throttle_is_throttled", "throttle_avg_latency_ms", "throttle_max_latency_ms",
++		"throttle_jitter_ms", "throttle_loss_pct", "throttle_request_count", "label_block_type",
+ 	}
+-	if r.DPI.Fingerprinted {
+-		return "FP_BLOCK"
++}
++
++func resultCopyRow(scanTime time.Time, scanID int64, result models.ProbeResult) []any {
++	return []any{
++		scanTime,
++		scanID,
++		result.IP,
++		int32(result.Port),
++		result.IsAlive,
++		nilIfEmpty(result.ErrorType),
++		nilIfEmpty(result.ErrorDetail),
++		result.TCPHandshakeMs,
++		result.TotalMs,
++		nilIfEmpty(result.Country),
++		int64(result.ASN),
++		nilIfEmpty(result.ASNOrg),
++		nilIfEmpty(result.GeoIPError),
++		nilIfEmpty(result.ReverseDNS),
++		nilIfEmpty(result.WhoisNetName),
++		nilIfEmpty(result.WhoisOrg),
++		result.IsRKNInfra,
++		result.DPI.Fingerprinted,
++		result.DPI.BlockedBySNI,
++		result.DPI.BlockedByIP,
++		result.DPI.UTLSSuccess,
++		result.DPI.StdTLSSuccess,
++		result.DPI.StdTLSNoSNISuccess,
++		result.DPI.TLSClientBehaviorDiff,
++		result.DPI.SNIBehaviorDiff,
++		result.Throttle.IsThrottled,
++		result.Throttle.AvgLatencyMs,
++		result.Throttle.MaxLatencyMs,
++		result.Throttle.JitterMs,
++		result.Throttle.PacketLossPct,
++		int32(result.Throttle.RequestCount),
++		DetermineLabel(result),
+ 	}
+-	if r.Throttle.IsThrottled {
+-		return "THROTTLE"
++}
++
++func nilIfEmpty(value string) any {
++	if strings.TrimSpace(value) == "" {
++		return nil
+ 	}
+-	if !r.IsAlive {
++	return value
++}
++
++func DetermineLabel(r models.ProbeResult) string {
++	switch {
++	case !r.IsAlive:
+ 		return "DOWN"
++	case r.DPI.BlockedByIP:
++		return "IP_BLOCK" // legacy reports only; not inferred from TLS failures
++	case r.DPI.BlockedBySNI:
++		return "SNI_BLOCK" // legacy reports only; not inferred from TLS failures
++	case r.DPI.Fingerprinted:
++		return "FP_BLOCK" // legacy reports only; not inferred from TLS failures
++	case r.Throttle.IsThrottled:
++		return "THROTTLE"
++	case r.IsRKNInfra:
++		return "RKN_INFRA"
++	case r.DPI.TLSClientBehaviorDiff:
++		return "TLS_CLIENT_DIFF"
++	case r.DPI.SNIBehaviorDiff:
++		return "SNI_BEHAVIOR_DIFF"
++	default:
++		return "OK"
+ 	}
+-	return "OK"
+ }
+ 
+ func (s *TSDBStore) Close() {
+-	if s.pool != nil {
++	if s != nil && s.pool != nil {
+ 		s.pool.Close()
+ 	}
+ }
+ 
+ func (s *TSDBStore) ExportDatasetForML(outputPath string) error {
+-	log.Printf("ExportDatasetForML: %s (TODO: реализовать)", outputPath)
+-	return nil
++	return fmt.Errorf("ML dataset export is not implemented yet (requested path: %s)", outputPath)
+ }
+diff --git a/pkg/db/tsdb_test.go b/pkg/db/tsdb_test.go
+new file mode 100644
+index 0000000..a6ab41b
+--- /dev/null
++++ b/pkg/db/tsdb_test.go
+@@ -0,0 +1,53 @@
++package db
++
++import (
++	"testing"
++	"time"
++
++	"ip_checker/pkg/models"
++)
++
++func TestDetermineLabelDoesNotCallTLSDifferencesBlocks(t *testing.T) {
++	got := DetermineLabel(models.ProbeResult{
++		IsAlive: true,
++		DPI: models.DPIAnalysis{
++			TLSClientBehaviorDiff: true,
++			SNIBehaviorDiff:       true,
++		},
++	})
++	if got != "TLS_CLIENT_DIFF" {
++		t.Fatalf("label=%q, want TLS_CLIENT_DIFF", got)
++	}
++}
++
++func TestDetermineLabelLegacyFlagsAndState(t *testing.T) {
++	tests := []struct {
++		name  string
++		probe models.ProbeResult
++		want  string
++	}{
++		{name: "down takes precedence", probe: models.ProbeResult{IsAlive: false, DPI: models.DPIAnalysis{BlockedByIP: true}}, want: "DOWN"},
++		{name: "legacy ip flag", probe: models.ProbeResult{IsAlive: true, DPI: models.DPIAnalysis{BlockedByIP: true}}, want: "IP_BLOCK"},
++		{name: "throttle", probe: models.ProbeResult{IsAlive: true, Throttle: models.ThrottleAnalysis{IsThrottled: true}}, want: "THROTTLE"},
++		{name: "ok", probe: models.ProbeResult{IsAlive: true}, want: "OK"},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			if got := DetermineLabel(tt.probe); got != tt.want {
++				t.Fatalf("label=%q, want %q", got, tt.want)
++			}
++		})
++	}
++}
++
++func TestResultCopyColumnsMatchRowWidth(t *testing.T) {
++	probe := models.ProbeResult{
++		IP: "192.0.2.10", Port: 443, IsAlive: true,
++		DPI:      models.DPIAnalysis{TLSClientBehaviorDiff: true},
++		Throttle: models.ThrottleAnalysis{RequestCount: 5},
++	}
++	row := resultCopyRow(time.Now().UTC(), 42, probe)
++	if got, want := len(row), len(resultCopyColumns()); got != want {
++		t.Fatalf("COPY row has %d values, columns have %d", got, want)
++	}
++}
+diff --git a/pkg/geoip/resolver.go b/pkg/geoip/resolver.go
+new file mode 100644
+index 0000000..9cf442e
+--- /dev/null
++++ b/pkg/geoip/resolver.go
+@@ -0,0 +1,114 @@
++package geoip
++
++import (
++	"fmt"
++	"net/netip"
++	"strings"
++
++	"github.com/oschwald/maxminddb-golang/v2"
++)
++
++// Resolver holds read-only memory-mapped MaxMind databases. Reader lookups are
++// safe to run concurrently, so one Resolver can be shared by all probe workers.
++type Resolver struct {
++	asnDB     *maxminddb.Reader
++	countryDB *maxminddb.Reader
++}
++
++type asnRecord struct {
++	Number       uint   `maxminddb:"autonomous_system_number"`
++	Organization string `maxminddb:"autonomous_system_organization"`
++}
++
++type countryRecord struct {
++	Country struct {
++		ISOCode string            `maxminddb:"iso_code"`
++		Names   map[string]string `maxminddb:"names"`
++	} `maxminddb:"country"`
++}
++
++// Open opens the configured GeoLite2 databases. Either database may be omitted.
++func Open(asnPath, countryPath string) (*Resolver, error) {
++	if strings.TrimSpace(asnPath) == "" && strings.TrimSpace(countryPath) == "" {
++		return nil, fmt.Errorf("at least one GeoIP database path must be provided")
++	}
++
++	resolver := &Resolver{}
++	var err error
++	if strings.TrimSpace(asnPath) != "" {
++		resolver.asnDB, err = maxminddb.Open(asnPath)
++		if err != nil {
++			return nil, fmt.Errorf("open ASN database %q: %w", asnPath, err)
++		}
++	}
++	if strings.TrimSpace(countryPath) != "" {
++		resolver.countryDB, err = maxminddb.Open(countryPath)
++		if err != nil {
++			resolver.Close()
++			return nil, fmt.Errorf("open Country database %q: %w", countryPath, err)
++		}
++	}
++	return resolver, nil
++}
++
++// Lookup returns country name, ASN and ASN organization for an IP address.
++// Empty fields mean that the address was not present in the relevant database.
++func (r *Resolver) Lookup(ip string) (country string, asn uint, asnOrg string, err error) {
++	if r == nil {
++		return "", 0, "", nil
++	}
++
++	addr, err := netip.ParseAddr(strings.TrimSpace(ip))
++	if err != nil {
++		return "", 0, "", fmt.Errorf("parse IP %q: %w", ip, err)
++	}
++	addr = addr.WithZone("").Unmap()
++
++	if r.asnDB != nil {
++		result := r.asnDB.Lookup(addr)
++		if err := result.Err(); err != nil {
++			return "", 0, "", fmt.Errorf("ASN lookup %s: %w", addr, err)
++		}
++		if result.Found() {
++			var record asnRecord
++			if err := result.Decode(&record); err != nil {
++				return "", 0, "", fmt.Errorf("decode ASN record for %s: %w", addr, err)
++			}
++			asn = record.Number
++			asnOrg = record.Organization
++		}
++	}
++
++	if r.countryDB != nil {
++		result := r.countryDB.Lookup(addr)
++		if err := result.Err(); err != nil {
++			return country, asn, asnOrg, fmt.Errorf("Country lookup %s: %w", addr, err)
++		}
++		if result.Found() {
++			var record countryRecord
++			if err := result.Decode(&record); err != nil {
++				return country, asn, asnOrg, fmt.Errorf("decode Country record for %s: %w", addr, err)
++			}
++			country = record.Country.Names["en"]
++			if country == "" {
++				country = record.Country.ISOCode
++			}
++		}
++	}
++
++	return country, asn, asnOrg, nil
++}
++
++func (r *Resolver) Close() {
++	if r == nil {
++		return
++	}
++	if r.asnDB != nil {
++		r.asnDB.Close()
++		r.asnDB = nil
++	}
++	if r.countryDB != nil {
++		r.countryDB.Close()
++		r.countryDB = nil
++	}
++}
+diff --git a/pkg/geoip/resolver_test.go b/pkg/geoip/resolver_test.go
+new file mode 100644
+index 0000000..17c713c
+--- /dev/null
++++ b/pkg/geoip/resolver_test.go
+@@ -0,0 +1,39 @@
++package geoip
++
++import (
++	"path/filepath"
++	"testing"
++)
++
++func TestOpenRequiresAtLeastOneDatabase(t *testing.T) {
++	if _, err := Open("", ""); err == nil {
++		t.Fatal("expected error when no database path is provided")
++	}
++}
++
++func TestOpenReportsMissingDatabase(t *testing.T) {
++	path := filepath.Join(t.TempDir(), "missing.mmdb")
++	if _, err := Open(path, ""); err == nil {
++		t.Fatal("expected missing database error")
++	}
++}
++
++func TestLookupRejectsInvalidIP(t *testing.T) {
++	// A Resolver with no readers is useful for validating the IP parser without
++	// requiring a licensed GeoLite2 database in the test repository.
++	resolver := &Resolver{}
++	if _, _, _, err := resolver.Lookup("not-an-ip"); err == nil {
++		t.Fatal("expected invalid IP error")
++	}
++}
++
++func TestCloseIsIdempotent(t *testing.T) {
++	resolver := &Resolver{}
++	resolver.Close()
++	resolver.Close()
++
++	// The test also guards the nil receiver path used during partial Open cleanup.
++	var nilResolver *Resolver
++	nilResolver.Close()
++
++}
+diff --git a/pkg/models/models.go b/pkg/models/models.go
+index 9e164ac..e5814cd 100644
+--- a/pkg/models/models.go
++++ b/pkg/models/models.go
+@@ -6,11 +6,14 @@ import "time"
+ 
+ // DPIAnalysis — результаты анализа DPI (Deep Packet Inspection)
+ type DPIAnalysis struct {
+-	BlockedByIP   bool `json:"blocked_by_ip"`
+-	BlockedBySNI  bool `json:"blocked_by_sni"`
+-	Fingerprinted bool `json:"fingerprinted"`
+-	UTLSSuccess   bool `json:"utls_success"`
+-	StdTLSSuccess bool `json:"std_tls_success"`
++	BlockedByIP           bool `json:"blocked_by_ip"`
++	BlockedBySNI          bool `json:"blocked_by_sni"`
++	Fingerprinted         bool `json:"fingerprinted"`
++	UTLSSuccess           bool `json:"utls_success"`
++	StdTLSSuccess         bool `json:"std_tls_success"`
++	StdTLSNoSNISuccess    bool `json:"std_tls_no_sni_success"`
++	TLSClientBehaviorDiff bool `json:"tls_client_behavior_diff"`
++	SNIBehaviorDiff       bool `json:"sni_behavior_diff"`
+ }
+ 
+ // ThrottleAnalysis — результаты анализа троттлинга
+@@ -42,6 +45,7 @@ type ProbeResult struct {
+ 	Country      string `json:"country,omitempty"`
+ 	ASN          uint   `json:"asn,omitempty"`
+ 	ASNOrg       string `json:"asn_org,omitempty"`
++	GeoIPError   string `json:"geoip_error,omitempty"`
+ 	WhoisNetName string `json:"whois_net_name,omitempty"`
+ 	WhoisOrg     string `json:"whois_org,omitempty"`
+ 	IsRKNInfra   bool   `json:"is_rkn_infra,omitempty"`

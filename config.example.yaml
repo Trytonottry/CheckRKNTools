@@ -1,0 +1,59 @@
+# Секреты и параметры CheckRKNTools.
+# Скопируйте в config.yaml, заполните telegram.token и telegram.admins.
+# config.yaml должен иметь права 0600 и не должен попадать в Git.
+
+telegram:
+  token: ""
+  admins: []
+
+files:
+  ips_file: "ips.txt"
+  checker_bin: "./ip_checker"
+  report_dir: "reports"
+
+checker:
+  ports: "443"
+  target_domain: "youtube.com"
+  probe_timeout: "3s"
+  run_timeout: "15m"
+  workers: 20
+  throttle: true
+  dpi: true
+  rdns: true
+  whois: false
+  throttle_samples: 5
+  # Раньше использовалось 150ms после каждого замера (включая последний).
+  # Теперь пауза применяется только между замерами.
+  throttle_interval: "50ms"
+
+scheduler:
+  # 0s — отключить встроенный планировщик и использовать cron/systemd timer.
+  interval: "12h"
+  cooldown: "2m"
+  max_ips: 500
+
+database:
+  # Оставьте пустым, если TimescaleDB не используется.
+  url: ""
+
+# Central API server. Bind to localhost when running behind Caddy/Nginx.
+server:
+  listen_addr: "127.0.0.1:8080"
+  public_url: "https://checkrkn.example.org"
+
+# Server-side distributed scan schedule. Disabled until explicitly enabled.
+job_scheduler:
+  enabled: false
+  target_file: "ips.txt"
+  times_utc:
+    - "04:00"
+    - "12:00"
+    - "20:00"
+  profile: "standard"       # quick, standard, full
+  ports: [443]
+  domain: "youtube.com"
+  timeout: "3s"
+  workers: 20
+  throttle_samples: 5
+  throttle_interval: "50ms"
+  run_timeout: "30m"

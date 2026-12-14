@@ -1,0 +1,32 @@
+[Unit]
+Description=CheckRKNTools Network Measurement Agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=checkrkn-agent
+Group=checkrkn-agent
+StateDirectory=checkrkntools-agent
+StateDirectoryMode=0700
+ConfigurationDirectory=checkrkntools-agent
+ConfigurationDirectoryMode=0750
+WorkingDirectory=/var/lib/checkrkntools-agent
+ExecStart=/usr/local/bin/checkrkn-agent -config /etc/checkrkntools-agent/agent.yaml
+Restart=always
+RestartSec=15
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/var/lib/checkrkntools-agent
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,2421 @@
+diff -ruN -x .git orig/.forgejo/workflows/build.yaml src/checkrkntools/.forgejo/workflows/build.yaml
+--- a/.forgejo/workflows/build.yaml	2026-12-09 02:14:07.477668046 -0500
++++ b/.forgejo/workflows/build.yaml	2026-12-09 02:16:43.746472120 -0500
+@@ -66,6 +66,10 @@
+       - name: 🔍 Go Vet (проверка кода)
+         run: go vet ./...
+ 
++      # 6.1 Юнит-тесты
++      - name: 🧪 Go Test
++        run: go test ./...
++
+       # 7. Сборка бинарных файлов
+       - name: 🔨 Сборка бинарников
+         run: make build-all
+diff -ruN -x .git orig/.gitignore src/checkrkntools/.gitignore
+--- a/.gitignore	2026-12-09 02:14:07.477712392 -0500
++++ b/.gitignore	2026-12-09 02:16:43.743881464 -0500
+@@ -103,6 +103,7 @@
+ # Секреты и конфигурации
+ # ============================
+ # НИКОГДА не коммитить ключи и пароли
++/config.yaml
+ .env
+ .env.*
+ *.pem
+diff -ruN -x .git orig/Makefile src/checkrkntools/Makefile
+--- a/Makefile	2026-12-09 02:14:07.477732419 -0500
++++ b/Makefile	2026-12-09 02:16:43.744156837 -0500
+@@ -3,7 +3,7 @@
+ BOT_NAME=rkn_bot
+ GO_FILES=ip_checker.go
+ 
+-.PHONY: all build deps build-bot build-all run-full run-quick bot notify install-cron install-systemd clean help
++.PHONY: all build deps build-bot build-all run-full run-quick bot notify config test migrate-env install-cron install-systemd clean help
+ 
+ all: build
+ 
+@@ -36,7 +36,20 @@
+ 
+ # 6. Управление ботом
+ bot: build-all
+-	@set -a; . ./.env; set +a; ./$(BOT_NAME)
++	@test -f config.yaml || { echo "❌ Нет config.yaml: make config (или make migrate-env)"; exit 1; }
++	@./$(BOT_NAME) -config config.yaml
++
++# Создать config.yaml из шаблона (существующий не трогаем)
++config:
++	@if [ -f config.yaml ]; then echo "config.yaml уже существует"; else cp config.example.yaml config.yaml && chmod 600 config.yaml && echo "✅ Создан config.yaml — заполните telegram.token и telegram.admins"; fi
++
++# Перенести настройки из старого .env в config.yaml
++migrate-env:
++	@./scripts/migrate_env.sh .env config.yaml
++
++# Юнит-тесты
++test:
++	@go test ./...
+ 
+ notify: build-all
+ 	@./scripts/check_and_notify.sh
+@@ -68,5 +81,8 @@
+ 	@echo "  make run-quick     - быстрый анализ"
+ 	@echo "  make bot           - запустить демона бота"
+ 	@echo "  make notify        - разовый запуск проверки и рассылки"
++	@echo "  make config        - создать config.yaml из config.example.yaml"
++	@echo "  make migrate-env   - перенести .env в config.yaml"
++	@echo "  make test          - go test ./..."
+ 	@echo "  make install-cron  - установить задачу в crontab"
+ 	@echo "  make clean         - удалить бинарники"
+diff -ruN -x .git orig/README.md src/checkrkntools/README.md
+--- a/README.md	2026-12-09 02:14:07.477744102 -0500
++++ b/README.md	2026-12-09 07:02:26.438576545 -0500
+@@ -26,9 +26,12 @@
+ Проект имеет модульную структуру, готовую к масштабированию от локального монитора до распределённой системы с агентами-щупами:
+ 
+ ```text
+-├── ip_checker.go              # Ядро: многопоточный чекер с uTLS и OSINT
++├── ip_checker.go              # Ядро: пул воркеров, параллельные этапы проверки, uTLS и OSINT
++├── config.example.yaml        # Шаблон конфигурации (копируется в config.yaml)
+ ├── pkg/
+ │   ├── models/                # Общие структуры данных (Report, ProbeResult)
++│   ├── config/                # Загрузка и валидация config.yaml
++│   ├── osint/                 # Файловый кэш geo/whois
+ │   └── db/                    # Работа с TimescaleDB и определение Source IP
+ ├── bot/                       # Telegram-бот (демон, CLI-команды, планировщик)
+ ├── server/                    # (Опционально) Центральный сервер для приёма отчётов
+@@ -43,13 +46,22 @@
+ cd CheckRKNTools
+ make deps
+ ```
+-### 2. Настройка окружения
++### 2. Настройка (config.yaml)
++
+ ```bash
+-cp .env.example .env
+-chmod 600 .env
+-nano .env  # Укажите TG_BOT_TOKEN и TG_ADMINS (ваш числовой ID из @userinfobot)
++make config            # cp config.example.yaml config.yaml && chmod 600
++nano config.yaml       # telegram.token и telegram.admins (ваш числовой ID из @userinfobot)
+ ```
+-(Для сохранения в БД раскомментируйте и заполните DB_URL)
++
++Все настройки (бот, чекер, планировщик, БД, сервер) лежат в одном `config.yaml`; `.env` больше не используется.
++Для сохранения в БД укажите `database.url`. Длительности пишутся строкой с единицей: `500ms`, `3s`, `12h`, «выключено» — `0s`.
++Неизвестные ключи — ошибка запуска (опечатки не проходят молча).
++
++Если у вас уже есть `.env`: `make migrate-env` (или `scripts/migrate_env.sh .env config.yaml`) перенесёт значения, после проверки `.env` можно удалить.
++
++Параметры скорости (секция `checker`): `workers` — сколько адресов проверяется одновременно;
++`osint_cache` / `osint_cache_ttl` — кэш geo/whois между запусками; `geo`, `rdns`, `whois` — включение источников OSINT;
++`throttle_probes` / `throttle_interval` — число и пауза замеров троттлинга.
+ 
+ ### 3. Сборка
+ ```bash
+@@ -79,7 +91,7 @@
+ Whitelist: Бот отвечает только на команды из списка TG_ADMINS.
+ Безопасный exec: Запуск чекера осуществляется через exec.Command с массивом аргументов, что исключает Shell Injection.
+ Атомарная запись: Файл ips.txt обновляется атомарно (через временный файл и rename), что предотвращает повреждение данных при параллельных записях.
+-Конфиденциальность: Файл .env добавлен в .gitignore и никогда не должен попадать в репозиторий.
++Конфиденциальность: Файл config.yaml (токен, пароль БД) добавлен в .gitignore и никогда не должен попадать в репозиторий.
+ 
+ ## 📄 Лицензия
+ MIT License. См. файл LICENSE.
+diff -ruN -x .git orig/bot/config.go src/checkrkntools/bot/config.go
+--- a/bot/config.go	2026-12-09 02:14:07.477793693 -0500
++++ b/bot/config.go	2026-12-09 02:16:07.960631132 -0500
+@@ -1,15 +1,22 @@
+ package main
+ 
+ import (
++	"errors"
+ 	"flag"
+ 	"fmt"
++	"io/fs"
+ 	"os"
+-	"strconv"
+-	"strings"
++	"path/filepath"
+ 	"time"
++
++	"ip_checker/pkg/config"
+ )
+ 
++// Config — рабочая конфигурация бота, собранная из config.yaml.
++// Поля сохранены плоскими, чтобы остальной код бота не зависел от структуры YAML.
+ type Config struct {
++	ConfigPath string // абсолютный путь к config.yaml (передаётся чекеру через -config)
++
+ 	Token        string
+ 	Admins       []int64
+ 	IPsFile      string
+@@ -31,80 +38,74 @@
+ 	ReportFile string
+ }
+ 
+-func envStr(key, def string) string {
+-	if v := os.Getenv(key); v != "" {
+-		return v
+-	}
+-	return def
+-}
++// LoadConfig читает config.yaml. Через CLI остаются только режимы запуска:
++//
++//	-config <путь>       путь к config.yaml (по умолчанию ./config.yaml)
++//	-notify              one-shot: проверка + рассылка, затем выход
++//	-report-file <путь>  one-shot: отправить готовый JSON-отчёт
++//	-interval <dur>      переопределить scheduler.interval (0 = выкл., для cron/systemd timer)
++func LoadConfig() (*Config, error) {
++	var (
++		cfgPath    string
++		notify     bool
++		reportFile string
++		interval   time.Duration
++	)
++	flag.StringVar(&cfgPath, "config", "config.yaml", "Путь к config.yaml")
++	flag.BoolVar(&notify, "notify", false, "One-shot: проверка + рассылка, затем выход")
++	flag.StringVar(&reportFile, "report-file", "", "One-shot: отправить готовый JSON-отчёт")
++	flag.DurationVar(&interval, "interval", 0, "Переопределить scheduler.interval (0 = выкл., использовать cron)")
++	flag.Parse()
+ 
+-func envBool(key string, def bool) bool {
+-	if v := os.Getenv(key); v != "" {
+-		b, err := strconv.ParseBool(v)
+-		if err == nil {
+-			return b
++	intervalSet := false
++	flag.Visit(func(f *flag.Flag) {
++		if f.Name == "interval" {
++			intervalSet = true
+ 		}
+-	}
+-	return def
+-}
++	})
+ 
+-func envDur(key string, def time.Duration) time.Duration {
+-	if v := os.Getenv(key); v != "" {
+-		d, err := time.ParseDuration(v)
+-		if err == nil {
+-			return d
++	y, err := config.Load(cfgPath)
++	if err != nil {
++		if errors.Is(err, fs.ErrNotExist) {
++			return nil, fmt.Errorf("%w\n  создайте файл: cp config.example.yaml config.yaml && chmod 600 config.yaml", err)
+ 		}
++		return nil, err
+ 	}
+-	return def
+-}
+-
+-func LoadConfig() (*Config, error) {
+-	cfg := &Config{}
+-	var adminsRaw string
+-	var maxIPs int
+-
+-	flag.StringVar(&cfg.Token, "token", envStr("TG_BOT_TOKEN", ""), "Токен Telegram-бота")
+-	flag.StringVar(&adminsRaw, "admins", envStr("TG_ADMINS", ""), "Разрешённые user ID через запятую")
+-	flag.StringVar(&cfg.IPsFile, "ips", envStr("IPS_FILE", "ips.txt"), "Файл со списком IP")
+-	flag.StringVar(&cfg.CheckerBin, "bin", envStr("CHECKER_BIN", "./ip_checker"), "Путь к бинарнику чекера")
+-	flag.StringVar(&cfg.ReportDir, "reports", envStr("REPORT_DIR", "reports"), "Каталог отчётов")
+-	flag.StringVar(&cfg.Ports, "ports", envStr("PORTS", "443"), "Порты")
+-	flag.StringVar(&cfg.DBURL, "db-url", envStr("DB_URL", ""), "PostgreSQL/TimescaleDB connection string")
+-	flag.StringVar(&cfg.Domain, "domain", envStr("TARGET_DOMAIN", "youtube.com"), "Домен для DPI-теста")
+-	flag.DurationVar(&cfg.ProbeTimeout, "probe-timeout", envDur("PROBE_TIMEOUT", 3*time.Second), "Таймаут пробы")
+-	flag.DurationVar(&cfg.RunTimeout, "run-timeout", envDur("RUN_TIMEOUT", 15*time.Minute), "Таймаут всего прогона")
+-	flag.BoolVar(&cfg.Throttle, "throttle", envBool("THROTTLE", true), "Анализ троттлинга")
+-	flag.BoolVar(&cfg.DPI, "dpi", envBool("DPI", true), "Анализ DPI/uTLS")
+-	flag.BoolVar(&cfg.Whois, "whois", envBool("WHOIS", false), "Whois-запросы")
+-	flag.DurationVar(&cfg.Interval, "interval", envDur("CHECK_INTERVAL", 12*time.Hour), "Период автопроверки (0 = выкл, использовать cron)")
+-	flag.DurationVar(&cfg.Cooldown, "cooldown", envDur("CHECK_COOLDOWN", 2*time.Minute), "Минимальный интервал между /check")
+-	flag.IntVar(&maxIPs, "max-ips", 500, "Максимум IP в списке")
+-	flag.BoolVar(&cfg.Notify, "notify", false, "One-shot: проверка + рассылка, затем выход")
+-	flag.StringVar(&cfg.ReportFile, "report-file", "", "One-shot: отправить готовый JSON-отчёт")
+-	flag.StringVar(&cfg.DBURL, "db-url", envStr("DB_URL", ""), "PostgreSQL/TimescaleDB connection string")
+-	flag.Parse()
+-
+-	cfg.MaxIPs = maxIPs
+-
+-	if cfg.Token == "" {
+-		return nil, fmt.Errorf("не задан токен: -token или TG_BOT_TOKEN")
++	if err := y.ValidateBot(); err != nil {
++		return nil, fmt.Errorf("%s: %w", cfgPath, err)
+ 	}
+-	if adminsRaw == "" {
+-		return nil, fmt.Errorf("не задан whitelist: -admins или TG_ADMINS (укажите свой user ID)")
++	if w := config.PermWarning(cfgPath); w != "" {
++		fmt.Fprintln(os.Stderr, "⚠️ "+w)
+ 	}
+-	for _, s := range strings.Split(adminsRaw, ",") {
+-		s = strings.TrimSpace(s)
+-		if s == "" {
+-			continue
+-		}
+-		id, err := strconv.ParseInt(s, 10, 64)
+-		if err != nil {
+-			return nil, fmt.Errorf("некорректный user ID %q: %w", s, err)
+-		}
+-		cfg.Admins = append(cfg.Admins, id)
++
++	abs, err := filepath.Abs(cfgPath)
++	if err != nil {
++		abs = cfgPath
++	}
++
++	cfg := &Config{
++		ConfigPath:   abs,
++		Token:        y.Telegram.Token,
++		Admins:       y.Telegram.Admins,
++		IPsFile:      y.Paths.IPsFile,
++		CheckerBin:   y.Paths.CheckerBin,
++		ReportDir:    y.Paths.ReportDir,
++		Ports:        config.JoinPorts(y.Checker.Ports),
++		Domain:       y.Checker.Domain,
++		ProbeTimeout: y.Checker.ProbeTimeout,
++		RunTimeout:   y.Checker.RunTimeout,
++		Throttle:     y.Checker.Throttle,
++		DPI:          y.Checker.DPI,
++		Whois:        y.Checker.Whois,
++		Interval:     y.Scheduler.Interval,
++		Cooldown:     y.Scheduler.Cooldown,
++		MaxIPs:       y.Limits.MaxIPs,
++		DBURL:        y.Database.URL,
++		Notify:       notify,
++		ReportFile:   reportFile,
+ 	}
+-	if len(cfg.Admins) == 0 {
+-		return nil, fmt.Errorf("whitelist админов пуст")
++	if intervalSet {
++		cfg.Interval = interval
+ 	}
+ 	return cfg, nil
+ }
+diff -ruN -x .git orig/bot/main.go src/checkrkntools/bot/main.go
+--- a/bot/main.go	2026-12-09 02:14:07.477806091 -0500
++++ b/bot/main.go	2026-12-09 02:16:14.677011489 -0500
+@@ -55,7 +55,7 @@
+ 		defer dbStore.Close()
+ 		log.Println("✅ Подключение к TimescaleDB установлено")
+ 	} else {
+-		log.Println("⚠️ DB_URL не задан. Работа без сохранения в БД.")
++		log.Println("⚠️ database.url не задан в config.yaml. Работа без сохранения в БД.")
+ 	}
+ 
+ 	bot := &Bot{
+@@ -91,7 +91,7 @@
+ 	if cfg.Interval > 0 {
+ 		go bot.scheduler(ctx)
+ 	} else {
+-		log.Printf("ℹ️ Встроенный планировщик выключен (-interval 0), ожидается cron/systemd timer")
++		log.Printf("ℹ️ Встроенный планировщик выключен (scheduler.interval: 0), ожидается cron/systemd timer")
+ 	}
+ 
+ 	bot.pollLoop(ctx)
+diff -ruN -x .git orig/bot/runner.go src/checkrkntools/bot/runner.go
+--- a/bot/runner.go	2026-12-09 02:14:07.477833986 -0500
++++ b/bot/runner.go	2026-12-09 02:16:14.676768541 -0500
+@@ -83,21 +83,13 @@
+ 	reportPath := filepath.Join(r.cfg.ReportDir,
+ 		fmt.Sprintf("report-%s.json", time.Now().UTC().Format("20060102-150405")))
+ 
++	// Параметры проверки (порты, домен, DPI, троттлинг, воркеры, кэш…) чекер читает
++	// из того же config.yaml, поэтому бот передаёт только путь к нему и пути прогона.
+ 	args := []string{
++		"-config", r.cfg.ConfigPath,
+ 		"-file", r.cfg.IPsFile,
+-		"-ports", r.cfg.Ports,
+-		"-timeout", r.cfg.ProbeTimeout.String(),
+ 		"-o", reportPath,
+ 	}
+-	if r.cfg.DPI && r.cfg.Domain != "" {
+-		args = append(args, "-dpi", "-domain", r.cfg.Domain)
+-	}
+-	if r.cfg.Throttle {
+-		args = append(args, "-throttle")
+-	}
+-	if r.cfg.Whois {
+-		args = append(args, "-whois")
+-	}
+ 
+ 	runCtx, cancel := context.WithTimeout(ctx, r.cfg.RunTimeout)
+ 	defer cancel()
+diff -ruN -x .git orig/config.example.yaml src/checkrkntools/config.example.yaml
+--- a/config.example.yaml	1969-12-31 19:00:00.000000000 -0500
++++ b/config.example.yaml	2026-12-09 02:16:23.932631492 -0500
+@@ -0,0 +1,53 @@
++# CheckRKNTools — конфигурация (заменяет .env).
++#
++#   cp config.example.yaml config.yaml && chmod 600 config.yaml
++#
++# config.yaml содержит токен бота и пароль БД — он в .gitignore и не должен попадать в репозиторий.
++# Длительности — строки Go: 500ms, 3s, 2m, 12h, 168h. Неизвестные ключи — ошибка запуска.
++
++telegram:
++  token: "123456789:AAExxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" # токен от @BotFather
++  admins: # user ID из @userinfobot; whitelist, остальным бот не отвечает
++    - 123456789
++
++paths:
++  ips_file: ips.txt
++  checker_bin: ./ip_checker
++  report_dir: reports
++
++checker:
++  ports: [443]
++  domain: youtube.com # домен для DPI-теста (нужен при dpi: true)
++  probe_timeout: 3s # таймаут одной TCP/TLS-пробы
++  run_timeout: 15m # лимит на весь прогон (для бота)
++  workers: 50 # сколько адресов проверяется одновременно
++
++  dpi: true # std TLS vs uTLS (Chrome 120) + проверка без SNI
++  throttle: true # серия замеров для оценки джиттера и потерь
++  throttle_probes: 5 # число замеров (>= 2)
++  throttle_interval: 150ms # пауза между замерами
++
++  rdns: true # reverse DNS
++  geo: true # страна/ASN через ipwho.is
++  whois: false # whois — самый медленный источник, включайте при необходимости
++  rdns_timeout: 1s
++  geo_timeout: 1500ms
++  whois_timeout: 3s
++
++  # Кэш geo/whois между запусками: ASN и организация адреса почти не меняются.
++  # Пустой osint_cache или osint_cache_ttl: 0s — кэш выключен.
++  osint_cache: reports/osint_cache.json
++  osint_cache_ttl: 168h
++
++scheduler:
++  interval: 12h # 0s = встроенный планировщик выключен (используйте cron / systemd timer)
++  cooldown: 2m # минимальный интервал между командами /check
++
++limits:
++  max_ips: 500
++
++database:
++  url: "" # postgres://user:password@host:5432/dbname?sslmode=disable (пусто = без БД)
++
++server: # только для центрального сервера (./server)
++  listen: ":8080"
+diff -ruN -x .git orig/deploy/checkrkn-bot.service src/checkrkntools/deploy/checkrkn-bot.service
+--- a/deploy/checkrkn-bot.service	2026-12-09 02:14:07.477883100 -0500
++++ b/deploy/checkrkn-bot.service	2026-12-09 02:16:43.745425701 -0500
+@@ -7,8 +7,7 @@
+ Type=simple
+ User=sysadmin
+ WorkingDirectory=/opt/CheckRKNTools
+-EnvironmentFile=/opt/CheckRKNTools/.env
+-ExecStart=/opt/CheckRKNTools/rkn_bot -interval 0
++ExecStart=/opt/CheckRKNTools/rkn_bot -config /opt/CheckRKNTools/config.yaml -interval 0
+ Restart=always
+ RestartSec=10
+ NoNewPrivileges=true
+diff -ruN -x .git orig/deploy/checkrkn-check.service src/checkrkntools/deploy/checkrkn-check.service
+--- a/deploy/checkrkn-check.service	2026-12-09 02:14:07.477896451 -0500
++++ b/deploy/checkrkn-check.service	2026-12-09 02:16:43.745543956 -0500
+@@ -6,5 +6,5 @@
+ Type=oneshot
+ User=sysadmin
+ WorkingDirectory=/opt/CheckRKNTools
+-EnvironmentFile=/opt/CheckRKNTools/.env
++Environment=CHECKRKN_CONFIG=/opt/CheckRKNTools/config.yaml
+ ExecStart=/opt/CheckRKNTools/scripts/check_and_notify.sh
+diff -ruN -x .git orig/deploy/docker-compose.yml src/checkrkntools/deploy/docker-compose.yml
+--- a/deploy/docker-compose.yml	2026-12-09 02:14:07.477925539 -0500
++++ b/deploy/docker-compose.yml	2026-12-09 02:16:43.746028900 -0500
+@@ -34,10 +34,12 @@
+ 
+   bot:
+     build: .
+-    environment:
+-      DB_URL: "postgres://soc_user:secure_password_123@postgres/checkrkn_db?sslmode=disable"
+-      TG_BOT_TOKEN: ${TG_BOT_TOKEN}
+-      TG_ADMINS: ${TG_ADMINS}
++    # Все настройки (токен, admins, database.url) — в config.yaml.
++    # В нём database.url должен указывать на сервис postgres:
++    #   postgres://soc_user:secure_password_123@postgres/checkrkn_db?sslmode=disable
++    command: ["-config", "/app/config.yaml"]
++    volumes:
++      - ../config.yaml:/app/config.yaml:ro
+     depends_on:
+       - postgres
+ 
+diff -ruN -x .git orig/env.example src/checkrkntools/env.example
+--- a/env.example	2026-12-09 02:14:07.477946519 -0500
++++ b/env.example	1969-12-31 19:00:00.000000000 -0500
+@@ -1,25 +0,0 @@
+-# Токен от @BotFather
+-TG_BOT_TOKEN=123456789:AAExxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+-
+-# Ваш user ID (узнать у @userinfobot). Через запятую для нескольких админов.
+-TG_ADMINS=123456789
+-
+-# Пути
+-IPS_FILE=ips.txt
+-CHECKER_BIN=./ip_checker
+-REPORT_DIR=reports
+-
+-# Параметры проверки
+-PORTS=443
+-TARGET_DOMAIN=youtube.com
+-PROBE_TIMEOUT=3s
+-RUN_TIMEOUT=15m
+-THROTTLE=true
+-DPI=true
+-WHOIS=false
+-
+-# Планировщик: 0 = управляется cron/systemd timer
+-CHECK_INTERVAL=12h
+-CHECK_COOLDOWN=2m
+-
+-DB_URL=postgres://user:password@host:5432/dbname?sslmode=disable
+diff -ruN -x .git orig/go.mod src/checkrkntools/go.mod
+--- a/go.mod	2026-12-09 02:14:07.477956056 -0500
++++ b/go.mod	2026-12-09 02:18:03.262003421 -0500
+@@ -7,6 +7,7 @@
+ 	github.com/likexian/whois v1.15.7
+ 	github.com/likexian/whois-parser v1.24.21
+ 	github.com/refraction-networking/utls v1.8.2
++	gopkg.in/yaml.v3 v3.0.1
+ )
+ 
+ require (
+diff -ruN -x .git orig/ip_checker.go src/checkrkntools/ip_checker.go
+--- a/ip_checker.go	2026-12-09 02:14:07.477977037 -0500
++++ b/ip_checker.go	2026-12-09 02:15:53.896630525 -0500
+@@ -8,11 +8,15 @@
+ 	"errors"
+ 	"flag"
+ 	"fmt"
++	"io"
++	"io/fs"
+ 	"math"
+ 	"net"
+ 	"net/http"
++	"net/url"
+ 	"os"
+ 	"regexp"
++	"strconv"
+ 	"strings"
+ 	"sync"
+ 	"syscall"
+@@ -21,6 +25,9 @@
+ 	"github.com/likexian/whois"
+ 	"github.com/likexian/whois-parser"
+ 	utls "github.com/refraction-networking/utls"
++
++	"ip_checker/pkg/config"
++	"ip_checker/pkg/osint"
+ )
+ 
+ // ============== МОДЕЛИ ДАННЫХ ==============
+@@ -78,14 +85,14 @@
+ 		var sysErr *os.SyscallError
+ 		if errors.As(opErr.Err, &sysErr) {
+ 			switch sysErr.Err {
+-				case syscall.ECONNREFUSED:
+-					return "CONN_REFUSED", "Порт закрыт"
+-				case syscall.ETIMEDOUT:
+-					return "TIMEOUT", "Таймаут (DROP)"
+-				case syscall.EHOSTUNREACH:
+-					return "HOST_UNREACH", "Хост недоступен"
+-				case syscall.ECONNRESET:
+-					return "CONN_RESET", "Соединение сброшено (RST, возможен ТСПУ)"
++			case syscall.ECONNREFUSED:
++				return "CONN_REFUSED", "Порт закрыт"
++			case syscall.ETIMEDOUT:
++				return "TIMEOUT", "Таймаут (DROP)"
++			case syscall.EHOSTUNREACH:
++				return "HOST_UNREACH", "Хост недоступен"
++			case syscall.ECONNRESET:
++				return "CONN_RESET", "Соединение сброшено (RST, возможен ТСПУ)"
+ 			}
+ 			return "SYSCALL_ERROR", sysErr.Error()
+ 		}
+@@ -99,28 +106,37 @@
+ 
+ // ============== ПРОДВИНУТЫЙ АНАЛИЗ ==============
+ 
++// dialWithDeadline открывает TCP-соединение и ограничивает единым дедлайном
++// и сам dial, и последующий TLS handshake (раньше handshake мог висеть бесконечно).
++func dialWithDeadline(ip string, port int, timeout time.Duration) (net.Conn, error) {
++	deadline := time.Now().Add(timeout)
++	d := &net.Dialer{Deadline: deadline}
++	conn, err := d.Dial("tcp", net.JoinHostPort(ip, strconv.Itoa(port)))
++	if err != nil {
++		return nil, err
++	}
++	_ = conn.SetDeadline(deadline)
++	return conn, nil
++}
++
+ // checkUTLS выполняет TLS handshake с отпечатком Chrome 120
+ func checkUTLS(ip string, port int, sni string, timeout time.Duration) bool {
+-	dialer := &net.Dialer{Timeout: timeout}
+-	conn, err := dialer.Dial("tcp", net.JoinHostPort(ip, fmt.Sprintf("%d", port)))
++	conn, err := dialWithDeadline(ip, port, timeout)
+ 	if err != nil {
+ 		return false
+ 	}
+ 	defer conn.Close()
+ 
+-	config := &utls.Config{
++	uconn := utls.UClient(conn, &utls.Config{
+ 		ServerName:         sni,
+ 		InsecureSkipVerify: true,
+-	}
+-	uconn := utls.UClient(conn, config, utls.HelloChrome_120)
+-	err = uconn.Handshake()
+-	return err == nil
++	}, utls.HelloChrome_120)
++	return uconn.Handshake() == nil
+ }
+ 
+ // checkStdTLS выполняет TLS handshake через стандартную библиотеку Go
+ func checkStdTLS(ip string, port int, sni string, timeout time.Duration) bool {
+-	dialer := &net.Dialer{Timeout: timeout}
+-	conn, err := dialer.Dial("tcp", net.JoinHostPort(ip, fmt.Sprintf("%d", port)))
++	conn, err := dialWithDeadline(ip, port, timeout)
+ 	if err != nil {
+ 		return false
+ 	}
+@@ -130,26 +146,36 @@
+ 		ServerName:         sni,
+ 		InsecureSkipVerify: true,
+ 	})
+-	err = tlsConn.Handshake()
+-	return err == nil
++	return tlsConn.Handshake() == nil
+ }
+ 
+-// analyzeDPI сравнивает поведение std lib TLS и uTLS с разными SNI
++// analyzeDPI сравнивает поведение std lib TLS и uTLS с разными SNI.
++// Три handshake независимы, поэтому идут параллельно: худший случай — один
++// таймаут вместо трёх подряд.
+ func analyzeDPI(ip string, port int, targetDomain string, timeout time.Duration) DPIAnalysis {
+ 	res := DPIAnalysis{}
+ 	if port != 443 || targetDomain == "" {
+ 		return res
+ 	}
+ 
+-	// 1. uTLS с целевым SNI (имитация Chrome)
+-	res.UTLSSuccess = checkUTLS(ip, port, targetDomain, timeout)
+-
+-	// 2. std lib TLS с целевым SNI (стандартный Go-клиент)
+-	res.StdTLSSuccess = checkStdTLS(ip, port, targetDomain, timeout)
+-
+-	// 3. std lib TLS БЕЗ SNI (проверка блокировки по чистому IP)
+-	ipBlocked := !checkStdTLS(ip, port, "", timeout)
++	var wg sync.WaitGroup
++	var noSNIOK bool
++	wg.Add(3)
++	go func() { // 1. uTLS с целевым SNI (имитация Chrome)
++		defer wg.Done()
++		res.UTLSSuccess = checkUTLS(ip, port, targetDomain, timeout)
++	}()
++	go func() { // 2. std lib TLS с целевым SNI (стандартный Go-клиент)
++		defer wg.Done()
++		res.StdTLSSuccess = checkStdTLS(ip, port, targetDomain, timeout)
++	}()
++	go func() { // 3. std lib TLS БЕЗ SNI (проверка блокировки по чистому IP)
++		defer wg.Done()
++		noSNIOK = checkStdTLS(ip, port, "", timeout)
++	}()
++	wg.Wait()
+ 
++	ipBlocked := !noSNIOK
+ 	res.BlockedByIP = ipBlocked
+ 	res.BlockedBySNI = !res.StdTLSSuccess && !ipBlocked
+ 	// Если std lib блокируется, а uTLS проходит — значит DPI ловит на JA3/JA4 фингерпринте
+@@ -158,16 +184,21 @@
+ 	return res
+ }
+ 
+-// detectThrottling выполняет серию запросов для выявления искусственного замедления
+-func detectThrottling(ip string, port int, count int, timeout time.Duration) ThrottleAnalysis {
++// detectThrottling выполняет серию запросов для выявления искусственного замедления.
++// Замеры намеренно последовательные: параллельные соединения исказили бы джиттер.
++func detectThrottling(ip string, port int, count int, interval, timeout time.Duration) ThrottleAnalysis {
+ 	res := ThrottleAnalysis{RequestCount: count}
+-	var latencies []float64
++	if count <= 0 {
++		return res
++	}
++	latencies := make([]float64, 0, count)
+ 	successes := 0
++	addr := net.JoinHostPort(ip, strconv.Itoa(port))
++	dialer := &net.Dialer{Timeout: timeout}
+ 
+ 	for i := 0; i < count; i++ {
+ 		start := time.Now()
+-		dialer := &net.Dialer{Timeout: timeout}
+-		conn, err := dialer.Dial("tcp", net.JoinHostPort(ip, fmt.Sprintf("%d", port)))
++		conn, err := dialer.Dial("tcp", addr)
+ 		latency := float64(time.Since(start).Microseconds()) / 1000.0
+ 
+ 		if err == nil {
+@@ -175,7 +206,9 @@
+ 			successes++
+ 			latencies = append(latencies, latency)
+ 		}
+-		time.Sleep(150 * time.Millisecond)
++		if i < count-1 { // пауза после последнего замера не нужна
++			time.Sleep(interval)
++		}
+ 	}
+ 
+ 	res.PacketLossPct = float64(count-successes) / float64(count) * 100.0
+@@ -204,6 +237,25 @@
+ 
+ // ============== OSINT ФУНКЦИИ ==============
+ 
++// Регулярки компилируются один раз (раньше — при каждом вызове, в т.ч. на каждую строку таблицы).
++var (
++	reNetName = regexp.MustCompile(`(?i)NetName:\s*(.+)`)
++	reOrgName = regexp.MustCompile(`(?i)OrgName:\s*(.+)`)
++	reANSI    = regexp.MustCompile(`\x1b\[[0-9;]*m`)
++)
++
++type geoInfo struct {
++	Country string `json:"country"`
++	ASN     uint   `json:"asn"`
++	Org     string `json:"org"`
++}
++
++type whoisInfo struct {
++	NetName string `json:"net_name"`
++	Org     string `json:"org"`
++	IsRKN   bool   `json:"is_rkn"`
++}
++
+ func getReverseDNS(ip string, timeout time.Duration) string {
+ 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+ 	defer cancel()
+@@ -214,14 +266,28 @@
+ 	return strings.TrimSuffix(names[0], ".")
+ }
+ 
+-func getGeoInfoAPI(ip string, timeout time.Duration) (country string, asn uint, asnOrg string) {
+-	url := fmt.Sprintf("https://ipwho.is/%s", ip)
+-	client := &http.Client{Timeout: timeout}
+-	resp, err := client.Get(url)
++// getGeoInfoAPI возвращает страну/ASN. Успешные ответы кэшируются, ошибки — нет.
++func getGeoInfoAPI(client *http.Client, cache *osint.Cache, ip string, timeout time.Duration) geoInfo {
++	key := "geo:" + ip
++	var gi geoInfo
++	if cache.Get(key, &gi) {
++		return gi
++	}
++
++	ctx, cancel := context.WithTimeout(context.Background(), timeout)
++	defer cancel()
++	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://ipwho.is/"+url.PathEscape(ip), nil)
+ 	if err != nil {
+-		return "", 0, ""
++		return geoInfo{}
++	}
++	resp, err := client.Do(req)
++	if err != nil {
++		return geoInfo{}
+ 	}
+ 	defer resp.Body.Close()
++	if resp.StatusCode != http.StatusOK {
++		return geoInfo{}
++	}
+ 
+ 	var result struct {
+ 		Success    bool   `json:"success"`
+@@ -231,16 +297,22 @@
+ 			Org string `json:"org"`
+ 		} `json:"connection"`
+ 	}
+-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+-		return "", 0, ""
+-	}
+-	if result.Success {
+-		return result.Country, result.Connection.ASN, result.Connection.Org
++	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&result); err != nil || !result.Success {
++		return geoInfo{}
+ 	}
+-	return "", 0, ""
++	gi = geoInfo{Country: result.Country, ASN: result.Connection.ASN, Org: result.Connection.Org}
++	cache.Put(key, gi)
++	return gi
+ }
+ 
+-func getWhoisInfo(ip string, timeout time.Duration) (netName, org string, isRKNInfra bool) {
++// getWhoisInfo возвращает данные whois (самый медленный источник). Успешные ответы кэшируются.
++func getWhoisInfo(cache *osint.Cache, ip string, timeout time.Duration) (netName, org string, isRKNInfra bool) {
++	key := "whois:" + ip
++	var wi whoisInfo
++	if cache.Get(key, &wi) {
++		return wi.NetName, wi.Org, wi.IsRKN
++	}
++
+ 	client := whois.NewClient().SetTimeout(timeout)
+ 	raw, err := client.Whois(ip)
+ 	if err != nil {
+@@ -250,50 +322,90 @@
+ 	if parsed.Registrant != nil && parsed.Registrant.Organization != "" {
+ 		org = parsed.Registrant.Organization
+ 	}
+-	reNetName := regexp.MustCompile(`(?i)NetName:\s*(.+)`)
+-	reOrgName := regexp.MustCompile(`(?i)OrgName:\s*(.+)`)
+ 	if m := reNetName.FindStringSubmatch(raw); len(m) > 1 {
+ 		netName = strings.TrimSpace(m[1])
+ 	}
+ 	if m := reOrgName.FindStringSubmatch(raw); len(m) > 1 && org == "" {
+ 		org = strings.TrimSpace(m[1])
+ 	}
++	isRKNInfra = classifyRKNInfra(netName, org)
++	cache.Put(key, whoisInfo{NetName: netName, Org: org, IsRKN: isRKNInfra})
++	return netName, org, isRKNInfra
++}
+ 
++// classifyRKNInfra — эвристика по названию сети/организации.
++func classifyRKNInfra(netName, org string) bool {
+ 	lowerNetName, lowerOrg := strings.ToLower(netName), strings.ToLower(org)
+ 	exclusions := []string{"mail.ru", "vk.com", "yandex", "google", "cloudflare", "amazon", "microsoft"}
+ 	for _, exc := range exclusions {
+ 		if strings.Contains(lowerOrg, exc) || strings.Contains(lowerNetName, exc) {
+-			return netName, org, false
++			return false
+ 		}
+ 	}
+ 	for _, kw := range []string{"rkn", "roskomnadzor", "reestr", "fgis", "dpi", "zapret", "erid"} {
+ 		if strings.Contains(lowerNetName, kw) || strings.Contains(lowerOrg, kw) {
+-			isRKNInfra = true
+-			break
++			return true
+ 		}
+ 	}
+-	return netName, org, isRKNInfra
++	return false
+ }
+ 
+ // ============== ОСНОВНАЯ ЛОГИКА ==============
+ 
+ type probeConfig struct {
+-	timeout      time.Duration
+-	doRDNS       bool
+-	doWhois      bool
+-	testThrottle bool
+-	testDPI      bool
+-	targetDomain string
+-}
+-
++	timeout          time.Duration
++	doRDNS           bool
++	doGeo            bool
++	doWhois          bool
++	testThrottle     bool
++	testDPI          bool
++	targetDomain     string
++	throttleProbes   int
++	throttleInterval time.Duration
++	rdnsTimeout      time.Duration
++	geoTimeout       time.Duration
++	whoisTimeout     time.Duration
++
++	httpClient *http.Client // общий клиент: keep-alive к geo-API вместо нового клиента на каждый IP
++	cache      *osint.Cache
++}
++
++// probeIP проверяет один адрес. OSINT (rDNS/geo/whois) не зависит от остальных
++// этапов и идёт параллельно с ними; TCP → DPI → троттлинг выполняются по порядку,
++// чтобы собственный DPI-трафик не искажал замеры задержек.
+ func probeIP(ip string, port int, cfg probeConfig) ProbeResult {
+ 	res := ProbeResult{IP: ip, Port: port}
+ 	totalStart := time.Now()
+ 
++	// OSINT — в фоне, пишет в непересекающиеся поля res
++	var wg sync.WaitGroup
++	if cfg.doRDNS {
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			res.ReverseDNS = getReverseDNS(ip, cfg.rdnsTimeout)
++		}()
++	}
++	if cfg.doGeo {
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			g := getGeoInfoAPI(cfg.httpClient, cfg.cache, ip, cfg.geoTimeout)
++			res.Country, res.ASN, res.ASNOrg = g.Country, g.ASN, g.Org
++		}()
++	}
++	if cfg.doWhois {
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			res.WhoisNetName, res.WhoisOrg, res.IsRKNInfra = getWhoisInfo(cfg.cache, ip, cfg.whoisTimeout)
++		}()
++	}
++
+ 	// 1. Базовая TCP проверка
+ 	start := time.Now()
+ 	dialer := &net.Dialer{Timeout: cfg.timeout}
+-	conn, err := dialer.Dial("tcp", net.JoinHostPort(ip, fmt.Sprintf("%d", port)))
++	conn, err := dialer.Dial("tcp", net.JoinHostPort(ip, strconv.Itoa(port)))
+ 	res.TCPHandshakeMs = float64(time.Since(start).Microseconds()) / 1000.0
+ 
+ 	if err != nil {
+@@ -310,45 +422,63 @@
+ 	}
+ 
+ 	if res.IsAlive && cfg.testThrottle {
+-		res.Throttle = detectThrottling(ip, port, 5, cfg.timeout)
++		res.Throttle = detectThrottling(ip, port, cfg.throttleProbes, cfg.throttleInterval, cfg.timeout)
+ 	}
+ 
+-	// 3. OSINT (параллельно)
++	wg.Wait()
++	res.TotalMs = float64(time.Since(totalStart).Microseconds()) / 1000.0
++	return res
++}
++
++// runProbes проверяет все пары IP×порт пулом воркеров. Порядок результатов
++// совпадает с порядком входа (раньше он зависел от того, кто закончит первым).
++func runProbes(targets []string, ports []int, workers int, cfg probeConfig) []ProbeResult {
++	type job struct {
++		idx  int
++		ip   string
++		port int
++	}
++	total := len(targets) * len(ports)
++	results := make([]ProbeResult, total)
++	if total == 0 {
++		return results
++	}
++	if workers > total {
++		workers = total
++	}
++
++	jobs := make(chan job)
+ 	var wg sync.WaitGroup
+-	if cfg.doRDNS {
++	for w := 0; w < workers; w++ {
+ 		wg.Add(1)
+ 		go func() {
+ 			defer wg.Done()
+-			res.ReverseDNS = getReverseDNS(ip, 1*time.Second)
++			for j := range jobs {
++				results[j.idx] = probeIP(j.ip, j.port, cfg)
++			}
+ 		}()
+ 	}
+-	wg.Add(1)
+-	go func() {
+-		defer wg.Done()
+-		res.Country, res.ASN, res.ASNOrg = getGeoInfoAPI(ip, 1500*time.Millisecond)
+-	}()
+-	if cfg.doWhois {
+-		wg.Add(1)
+-		go func() {
+-			defer wg.Done()
+-			res.WhoisNetName, res.WhoisOrg, res.IsRKNInfra = getWhoisInfo(ip, 3*time.Second)
+-		}()
++	idx := 0
++	for _, ip := range targets {
++		for _, port := range ports {
++			jobs <- job{idx: idx, ip: ip, port: port}
++			idx++
++		}
+ 	}
++	close(jobs)
+ 	wg.Wait()
+-
+-	res.TotalMs = float64(time.Since(totalStart).Microseconds()) / 1000.0
+-	return res
++	return results
+ }
+ 
+ // ============== CLI ==============
+ 
+ type ReportMetadata struct {
+-	Timestamp   string            `json:"timestamp"`
+-	Targets     int               `json:"targets"`
+-	Ports       []int             `json:"ports"`
+-	Config      map[string]string `json:"config"`
+-	DurationMs  int64             `json:"duration_ms"`
+-	Anomalies   int               `json:"anomalies_count"`
++	Timestamp  string            `json:"timestamp"`
++	Targets    int               `json:"targets"`
++	Ports      []int             `json:"ports"`
++	Config     map[string]string `json:"config"`
++	DurationMs int64             `json:"duration_ms"`
++	Anomalies  int               `json:"anomalies_count"`
+ }
+ 
+ type Report struct {
+@@ -356,102 +486,194 @@
+ 	Results  []ProbeResult  `json:"results"`
+ }
+ 
++// findConfigArg ищет -config до разбора остальных флагов: от файла зависят их значения по умолчанию.
++func findConfigArg(args []string) (path string, explicit bool) {
++	path = "config.yaml"
++	for i := 0; i < len(args); i++ {
++		a := strings.TrimLeft(args[i], "-")
++		if len(args[i]) == len(a) || len(args[i])-len(a) > 2 {
++			continue
++		}
++		switch {
++		case a == "config" && i+1 < len(args):
++			return args[i+1], true
++		case strings.HasPrefix(a, "config="):
++			return strings.TrimPrefix(a, "config="), true
++		}
++	}
++	return path, false
++}
++
++// loadCheckerConfig читает секцию checker из config.yaml. Если файла нет и он не
++// указан явно, чекер работает как раньше: без кэша, без DPI и троттлинга по умолчанию.
++func loadCheckerConfig(path string, explicit bool) (config.Checker, error) {
++	cfg, err := config.Load(path)
++	if err != nil {
++		if errors.Is(err, fs.ErrNotExist) && !explicit {
++			cc := config.Default().Checker
++			cc.DPI, cc.Throttle, cc.OSINTCache = false, false, ""
++			return cc, nil
++		}
++		return config.Checker{}, err
++	}
++	if err := cfg.ValidateChecker(); err != nil {
++		return config.Checker{}, fmt.Errorf("%s: %w", path, err)
++	}
++	return cfg.Checker, nil
++}
++
++func readTargets(path string) ([]string, error) {
++	f, err := os.Open(path)
++	if err != nil {
++		return nil, err
++	}
++	defer f.Close()
++	var targets []string
++	sc := bufio.NewScanner(f)
++	for sc.Scan() {
++		line := sc.Text()
++		if i := strings.IndexByte(line, '#'); i >= 0 {
++			line = line[:i]
++		}
++		if line = strings.TrimSpace(line); line != "" {
++			targets = append(targets, line)
++		}
++	}
++	return targets, sc.Err()
++}
++
++// dedupe убирает повторы, сохраняя порядок.
++func dedupe(in []string) []string {
++	seen := make(map[string]struct{}, len(in))
++	out := make([]string, 0, len(in))
++	for _, s := range in {
++		if _, ok := seen[s]; ok {
++			continue
++		}
++		seen[s] = struct{}{}
++		out = append(out, s)
++	}
++	return out
++}
++
++func parsePorts(s string) []int {
++	var ports []int
++	for _, p := range strings.Split(s, ",") {
++		n, err := strconv.Atoi(strings.TrimSpace(p))
++		if err == nil && n > 0 && n <= 65535 {
++			ports = append(ports, n)
++		}
++	}
++	return ports
++}
++
+ func main() {
++	cfgPath, cfgExplicit := findConfigArg(os.Args[1:])
++	cc, err := loadCheckerConfig(cfgPath, cfgExplicit)
++	if err != nil {
++		fmt.Fprintf(os.Stderr, "❌ Конфигурация: %v\n", err)
++		os.Exit(1)
++	}
++
+ 	filePath := flag.String("file", "", "Файл со списком IP")
+ 	ipsFlag := flag.String("ips", "", "IP через запятую")
+-	portsFlag := flag.String("ports", "443", "Порты через запятую")
+-	timeout := flag.Duration("timeout", 3*time.Second, "Таймаут")
+-	workers := flag.Int("workers", 20, "Пул горутин")
+-
+-	testThrottle := flag.Bool("throttle", false, "Анализ замедления (5 запросов)")
+-	testDPI := flag.Bool("dpi", false, "Анализ DPI через uTLS и SNI")
+-	targetDomain := flag.String("domain", "", "Целевой домен для DPI-теста")
+-
+-	doRDNS := flag.Bool("rdns", true, "Reverse DNS")
+-	doWhois := flag.Bool("whois", false, "Whois запрос")
++	flag.String("config", cfgPath, "Путь к config.yaml (секция checker задаёт значения по умолчанию)")
++	portsFlag := flag.String("ports", config.JoinPorts(cc.Ports), "Порты через запятую")
++	timeout := flag.Duration("timeout", cc.ProbeTimeout, "Таймаут")
++	workers := flag.Int("workers", cc.Workers, "Пул горутин")
++
++	testThrottle := flag.Bool("throttle", cc.Throttle, "Анализ замедления")
++	testDPI := flag.Bool("dpi", cc.DPI, "Анализ DPI через uTLS и SNI")
++	targetDomain := flag.String("domain", cc.Domain, "Целевой домен для DPI-теста")
++
++	doRDNS := flag.Bool("rdns", cc.RDNS, "Reverse DNS")
++	doGeo := flag.Bool("geo", cc.Geo, "Страна/ASN через ipwho.is")
++	doWhois := flag.Bool("whois", cc.Whois, "Whois запрос")
++	cachePath := flag.String("cache", cc.OSINTCache, "Файл кэша OSINT (пусто = без кэша)")
++	cacheTTL := flag.Duration("cache-ttl", cc.OSINTCacheTTL, "Срок жизни записей кэша OSINT")
+ 	outputFile := flag.String("o", "", "Путь к JSON-файлу для сохранения отчёта")
+ 	flag.Parse()
+ 
+ 	var targets []string
+ 	if *filePath != "" {
+-		f, err := os.Open(*filePath)
++		targets, err = readTargets(*filePath)
+ 		if err != nil {
+ 			fmt.Fprintf(os.Stderr, "Ошибка файла: %v\n", err)
+ 			os.Exit(1)
+ 		}
+-		defer f.Close()
+-		sc := bufio.NewScanner(f)
+-		for sc.Scan() {
+-			if ip := strings.TrimSpace(sc.Text()); ip != "" {
+-				targets = append(targets, ip)
++	} else if *ipsFlag != "" {
++		for _, t := range strings.Split(*ipsFlag, ",") {
++			if t = strings.TrimSpace(t); t != "" {
++				targets = append(targets, t)
+ 			}
+ 		}
+-	} else if *ipsFlag != "" {
+-		targets = strings.Split(*ipsFlag, ",")
+ 	} else {
+ 		fmt.Fprintln(os.Stderr, "Укажите -file или -ips")
+ 		os.Exit(1)
+ 	}
++	targets = dedupe(targets)
+ 
++	if len(targets) == 0 {
++		fmt.Fprintln(os.Stderr, "Список адресов пуст")
++		os.Exit(1)
++	}
+ 	if *testDPI && *targetDomain == "" {
+ 		fmt.Fprintln(os.Stderr, "Ошибка: для флага -dpi необходимо указать -domain")
+ 		os.Exit(1)
+ 	}
+-
+-	ports := []int{}
+-	for _, p := range strings.Split(*portsFlag, ",") {
+-		var port int
+-		fmt.Sscanf(strings.TrimSpace(p), "%d", &port)
+-		if port > 0 {
+-			ports = append(ports, port)
+-		}
++	ports := parsePorts(*portsFlag)
++	if len(ports) == 0 {
++		fmt.Fprintln(os.Stderr, "Ошибка: не задано ни одного корректного порта")
++		os.Exit(1)
++	}
++	if *workers < 1 {
++		fmt.Fprintln(os.Stderr, "Ошибка: -workers должно быть >= 1")
++		os.Exit(1)
+ 	}
+ 
+-	fmt.Fprintf(os.Stderr, "🔍 Анализ %d адресов × %d портов\n", len(targets), len(ports))
++	fmt.Fprintf(os.Stderr, "🔍 Анализ %d адресов × %d портов, воркеров: %d\n", len(targets), len(ports), *workers)
+ 	if *testDPI {
+ 		fmt.Fprintf(os.Stderr, "🛡  DPI-анализ: std lib vs uTLS (Chrome 120) для домена: %s\n", *targetDomain)
+ 	}
+ 	if *testThrottle {
+-		fmt.Fprintf(os.Stderr, "📉 Анализ троттлинга: 5 последовательных замеров\n")
++		fmt.Fprintf(os.Stderr, "📉 Анализ троттлинга: %d последовательных замеров\n", cc.ThrottleProbes)
++	}
++
++	cache := osint.Open(*cachePath, *cacheTTL)
++	if cache != nil {
++		fmt.Fprintf(os.Stderr, "🗂  Кэш OSINT: %s (записей: %d, ttl %s)\n", *cachePath, cache.Len(), *cacheTTL)
+ 	}
+ 
+ 	cfg := probeConfig{
+-		timeout:      *timeout,
+-		doRDNS:       *doRDNS,
+-		doWhois:      *doWhois,
+-		testThrottle: *testThrottle,
+-		testDPI:      *testDPI,
+-		targetDomain: *targetDomain,
++		timeout:          *timeout,
++		doRDNS:           *doRDNS,
++		doGeo:            *doGeo,
++		doWhois:          *doWhois,
++		testThrottle:     *testThrottle,
++		testDPI:          *testDPI,
++		targetDomain:     *targetDomain,
++		throttleProbes:   cc.ThrottleProbes,
++		throttleInterval: cc.ThrottleInterval,
++		rdnsTimeout:      cc.RDNSTimeout,
++		geoTimeout:       cc.GeoTimeout,
++		whoisTimeout:     cc.WhoisTimeout,
++		cache:            cache,
++		httpClient: &http.Client{Transport: &http.Transport{
++			Proxy:               http.ProxyFromEnvironment,
++			MaxIdleConns:        *workers,
++			MaxIdleConnsPerHost: *workers,
++			IdleConnTimeout:     30 * time.Second,
++		}},
+ 	}
+ 
+-	results := make(chan ProbeResult, len(targets)*len(ports))
+-	sem := make(chan struct{}, *workers)
+-	var wg sync.WaitGroup
+ 	startTime := time.Now()
++	allResults := runProbes(targets, ports, *workers, cfg)
++	duration := time.Since(startTime)
+ 
+-	for _, ip := range targets {
+-		for _, port := range ports {
+-			wg.Add(1)
+-			sem <- struct{}{}
+-			go func(ip string, port int) {
+-				defer wg.Done()
+-				defer func() { <-sem }()
+-				results <- probeIP(ip, port, cfg)
+-			}(ip, port)
+-		}
+-	}
+-	go func() {
+-		wg.Wait()
+-		close(results)
+-	}()
+-
+-	var allResults []ProbeResult
+-	for r := range results {
+-		allResults = append(allResults, r)
++	if err := cache.Save(); err != nil {
++		fmt.Fprintf(os.Stderr, "⚠️  Не удалось сохранить кэш OSINT: %v\n", err)
+ 	}
+ 
+-	duration := time.Since(startTime)
+-
+ 	// Вывод таблицы в stdout
+ 	printReport(allResults, *testDPI, *testThrottle)
+ 
+@@ -464,9 +686,9 @@
+ 				Ports:     ports,
+ 				Config: map[string]string{
+ 					"timeout":      timeout.String(),
+-					"workers":      fmt.Sprintf("%d", *workers),
+-					"throttle":     fmt.Sprintf("%v", *testThrottle),
+-					"dpi":          fmt.Sprintf("%v", *testDPI),
++					"workers":      strconv.Itoa(*workers),
++					"throttle":     strconv.FormatBool(*testThrottle),
++					"dpi":          strconv.FormatBool(*testDPI),
+ 					"targetDomain": *targetDomain,
+ 				},
+ 				DurationMs: duration.Milliseconds(),
+@@ -485,14 +707,7 @@
+ }
+ 
+ func countAnomalies(results []ProbeResult) int {
+-	count := 0
+-	for _, r := range results {
+-		if !r.IsAlive || r.DPI.Fingerprinted || r.DPI.BlockedByIP ||
+-			r.DPI.BlockedBySNI || r.Throttle.IsThrottled || r.IsRKNInfra {
+-				count++
+-			}
+-	}
+-	return count
++	return len(filterAnomalies(results))
+ }
+ 
+ func saveJSONToFile(report Report, path string) error {
+@@ -507,8 +722,7 @@
+ 
+ // visibleLength возвращает длину строки без учёта ANSI escape кодов
+ func visibleLength(s string) int {
+-	re := regexp.MustCompile(`\x1b\[[0-9;]*m`)
+-	clean := re.ReplaceAllString(s, "")
++	clean := reANSI.ReplaceAllString(s, "")
+ 	return len([]rune(clean))
+ }
+ 
+@@ -531,10 +745,10 @@
+ 
+ 	// Заголовки колонок (без ANSI, чтобы ширина была предсказуемой)
+ 	fmt.Printf(" %-15s │ %-4s │ %-5s │ %-8s │ %-28s │ %s\n",
+-		   "IP", "PORT", "STATE", "LATENCY", "DIAGNOSIS", "OSINT")
++		"IP", "PORT", "STATE", "LATENCY", "DIAGNOSIS", "OSINT")
+ 	fmt.Println(strings.Repeat("─", 15) + "─┼─" + strings.Repeat("─", 4) +
+-	"─┼─" + strings.Repeat("─", 5) + "─┼─" + strings.Repeat("─", 8) +
+-	"─┼─" + strings.Repeat("─", 28) + "─┼─" + strings.Repeat("─", 30))
++		"─┼─" + strings.Repeat("─", 5) + "─┼─" + strings.Repeat("─", 8) +
++		"─┼─" + strings.Repeat("─", 28) + "─┼─" + strings.Repeat("─", 30))
+ 
+ 	for _, r := range results {
+ 		// STATE
+@@ -555,12 +769,12 @@
+ 		osint := buildOSINT(r)
+ 
+ 		fmt.Printf(" %-15s │ %-4d │ %s │ %s │ %s │ %s\n",
+-			   r.IP,
+-	     r.Port,
+-	     padRight(state, 13),
+-			   padRight(latency, 8),
+-			   padRight(diag, 70),
+-			   padRight(osint, 60),
++			r.IP,
++			r.Port,
++			padRight(state, 13),
++			padRight(latency, 8),
++			padRight(diag, 70),
++			padRight(osint, 60),
+ 		)
+ 	}
+ 
+@@ -607,7 +821,7 @@
+ 
+ 	if showThrottle && r.Throttle.IsThrottled {
+ 		parts = append(parts, fmt.Sprintf("\033[35m[THRTL J=%.0f L=%.0f%%]\033[0m",
+-						  r.Throttle.JitterMs, r.Throttle.PacketLossPct))
++			r.Throttle.JitterMs, r.Throttle.PacketLossPct))
+ 	}
+ 
+ 	if r.IsRKNInfra {
+@@ -636,8 +850,8 @@
+ 	for _, r := range results {
+ 		if !r.IsAlive || r.DPI.Fingerprinted || r.DPI.BlockedByIP ||
+ 			r.DPI.BlockedBySNI || r.Throttle.IsThrottled || r.IsRKNInfra {
+-				out = append(out, r)
+-			}
++			out = append(out, r)
++		}
+ 	}
+ 	return out
+ }
+@@ -649,7 +863,7 @@
+ 	// Базовая информация
+ 	if r.Country != "" || r.ASN > 0 {
+ 		fmt.Printf("  \033[1;37m│\033[0m  \033[2mЛокация:\033[0m %s AS%d (%s)\n",
+-			   r.Country, r.ASN, r.ASNOrg)
++			r.Country, r.ASN, r.ASNOrg)
+ 	}
+ 	if r.ReverseDNS != "" {
+ 		fmt.Printf("  \033[1;37m│\033[0m  \033[2mPTR:\033[0m      %s\n", r.ReverseDNS)
+@@ -685,9 +899,9 @@
+ 		fmt.Printf("  \033[1;37m│\033[0m\n")
+ 		fmt.Printf("  \033[1;37m│\033[0m  \033[1;35mШейпинг:\033[0m\n")
+ 		fmt.Printf("  \033[1;37m│\033[0m    • Средняя задержка: %.1f ms (макс: %.1f ms)\n",
+-			   r.Throttle.AvgLatencyMs, r.Throttle.MaxLatencyMs)
++			r.Throttle.AvgLatencyMs, r.Throttle.MaxLatencyMs)
+ 		fmt.Printf("  \033[1;37m│\033[0m    • Jitter: %.1f ms | Потери: %.0f%%\n",
+-			   r.Throttle.JitterMs, r.Throttle.PacketLossPct)
++			r.Throttle.JitterMs, r.Throttle.PacketLossPct)
+ 		fmt.Printf("  \033[1;37m│\033[0m      → Обход: QUIC/HTTP3, VLESS Reality, обфускация\n")
+ 	}
+ 
+diff -ruN -x .git orig/ip_checker_test.go src/checkrkntools/ip_checker_test.go
+--- a/ip_checker_test.go	1969-12-31 19:00:00.000000000 -0500
++++ b/ip_checker_test.go	2026-12-09 02:18:03.250617504 -0500
+@@ -0,0 +1,254 @@
++package main
++
++import (
++	"net"
++	"net/http"
++	"net/http/httptest"
++	"os"
++	"path/filepath"
++	"reflect"
++	"testing"
++	"time"
++)
++
++// listen поднимает TCP-listener на свободном порту loopback, принимающий и закрывающий соединения.
++func listen(t *testing.T) (ip string, port int) {
++	t.Helper()
++	ln, err := net.Listen("tcp", "127.0.0.1:0")
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { ln.Close() })
++	go func() {
++		for {
++			c, err := ln.Accept()
++			if err != nil {
++				return
++			}
++			c.Close()
++		}
++	}()
++	addr := ln.Addr().(*net.TCPAddr)
++	return addr.IP.String(), addr.Port
++}
++
++func offlineCfg() probeConfig {
++	return probeConfig{
++		timeout:          time.Second,
++		throttleProbes:   5,
++		throttleInterval: 10 * time.Millisecond,
++	}
++}
++
++func TestProbeIPAliveWithThrottle(t *testing.T) {
++	ip, port := listen(t)
++	cfg := offlineCfg()
++	cfg.testThrottle = true
++
++	res := probeIP(ip, port, cfg)
++	if !res.IsAlive {
++		t.Fatalf("порт открыт, ожидалось IsAlive: %+v", res)
++	}
++	if res.Throttle.RequestCount != 5 || res.Throttle.PacketLossPct != 0 {
++		t.Errorf("анализ замедления: %+v", res.Throttle)
++	}
++	if res.TotalMs <= 0 {
++		t.Errorf("TotalMs не заполнен: %v", res.TotalMs)
++	}
++}
++
++func TestProbeIPClosedPort(t *testing.T) {
++	ln, err := net.Listen("tcp", "127.0.0.1:0")
++	if err != nil {
++		t.Fatal(err)
++	}
++	port := ln.Addr().(*net.TCPAddr).Port
++	ln.Close() // порт освобождён -> connection refused
++
++	cfg := offlineCfg()
++	cfg.testThrottle = true
++	res := probeIP("127.0.0.1", port, cfg)
++	if res.IsAlive || res.ErrorType != "CONN_REFUSED" {
++		t.Errorf("ожидался CONN_REFUSED, получено: alive=%v type=%q", res.IsAlive, res.ErrorType)
++	}
++	if res.Throttle.RequestCount != 0 {
++		t.Errorf("для недоступного хоста троттлинг не проверяется: %+v", res.Throttle)
++	}
++}
++
++func TestDetectThrottlingNoTrailingSleep(t *testing.T) {
++	ip, port := listen(t)
++	start := time.Now()
++	res := detectThrottling(ip, port, 5, 100*time.Millisecond, time.Second)
++	elapsed := time.Since(start)
++
++	// 4 паузы по 100 мс; раньше было 5 пауз (после последнего замера тоже).
++	if elapsed < 400*time.Millisecond || elapsed > 480*time.Millisecond {
++		t.Errorf("серия заняла %v, ожидалось ~400 мс (4 паузы)", elapsed)
++	}
++	if res.PacketLossPct != 0 || res.IsThrottled {
++		t.Errorf("локальный сервер не должен считаться замедленным: %+v", res)
++	}
++}
++
++func TestDetectThrottlingZeroCount(t *testing.T) {
++	res := detectThrottling("127.0.0.1", 1, 0, time.Millisecond, time.Millisecond)
++	if res.RequestCount != 0 {
++		t.Errorf("count=0 не должен падать/делить на ноль: %+v", res)
++	}
++}
++
++func TestRunProbesKeepsInputOrder(t *testing.T) {
++	ip1, p1 := listen(t)
++	ip2, p2 := listen(t)
++	_ = ip2
++	// Один и тот же ip, разные порты — порядок результатов должен совпасть с порядком портов.
++	res := runProbes([]string{ip1}, []int{p2, p1}, 8, offlineCfg())
++	if len(res) != 2 || res[0].Port != p2 || res[1].Port != p1 {
++		t.Fatalf("порядок результатов нарушен: %+v", []int{res[0].Port, res[1].Port})
++	}
++}
++
++func TestRunProbesManyTargetsMoreThanWorkers(t *testing.T) {
++	ip, port := listen(t)
++	targets := make([]string, 0, 30)
++	for i := 0; i < 30; i++ {
++		targets = append(targets, ip)
++	}
++	res := runProbes(targets, []int{port}, 4, offlineCfg())
++	if len(res) != 30 {
++		t.Fatalf("len=%d, want 30", len(res))
++	}
++	for i, r := range res {
++		if !r.IsAlive {
++			t.Fatalf("результат %d пустой/недоступный: %+v", i, r)
++		}
++	}
++}
++
++func TestRunProbesEmpty(t *testing.T) {
++	if res := runProbes(nil, []int{443}, 4, offlineCfg()); len(res) != 0 {
++		t.Errorf("пустой ввод -> пустой результат, получено %d", len(res))
++	}
++}
++
++func TestCheckStdTLS(t *testing.T) {
++	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
++	defer srv.Close()
++	addr := srv.Listener.Addr().(*net.TCPAddr)
++
++	if !checkStdTLS(addr.IP.String(), addr.Port, "example.test", 2*time.Second) {
++		t.Error("handshake с рабочим TLS-сервером должен проходить")
++	}
++	if !checkStdTLS(addr.IP.String(), addr.Port, "", 2*time.Second) {
++		t.Error("handshake без SNI тоже должен проходить")
++	}
++}
++
++// Сервер принимает соединение и молчит (как DPI, «подвешивающий» handshake).
++// Раньше такой handshake не имел дедлайна и блокировал воркер навсегда.
++func TestHandshakeIsBoundedByTimeout(t *testing.T) {
++	ln, err := net.Listen("tcp", "127.0.0.1:0")
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer ln.Close()
++	done := make(chan struct{})
++	defer close(done)
++	go func() {
++		for {
++			c, err := ln.Accept()
++			if err != nil {
++				return
++			}
++			go func() { <-done; c.Close() }()
++		}
++	}()
++	addr := ln.Addr().(*net.TCPAddr)
++
++	start := time.Now()
++	ok := checkStdTLS(addr.IP.String(), addr.Port, "x.test", 300*time.Millisecond)
++	elapsed := time.Since(start)
++	if ok {
++		t.Error("молчащий сервер не может пройти handshake")
++	}
++	if elapsed > 1500*time.Millisecond {
++		t.Errorf("handshake не ограничен таймаутом: %v", elapsed)
++	}
++}
++
++func TestAnalyzeDPISkipsNon443(t *testing.T) {
++	ip, port := listen(t)
++	if got := analyzeDPI(ip, port, "example.test", time.Second); got != (DPIAnalysis{}) {
++		t.Errorf("для порта != 443 анализ пропускается: %+v", got)
++	}
++}
++
++func TestFindConfigArg(t *testing.T) {
++	cases := []struct {
++		args     []string
++		wantPath string
++		wantExp  bool
++	}{
++		{nil, "config.yaml", false},
++		{[]string{"-file", "ips.txt"}, "config.yaml", false},
++		{[]string{"-config", "/etc/x.yaml"}, "/etc/x.yaml", true},
++		{[]string{"-file", "a", "--config", "b.yaml", "-o", "r.json"}, "b.yaml", true},
++		{[]string{"-config=c.yaml"}, "c.yaml", true},
++		{[]string{"config"}, "config.yaml", false}, // значение без дефиса — не флаг
++	}
++	for _, c := range cases {
++		p, exp := findConfigArg(c.args)
++		if p != c.wantPath || exp != c.wantExp {
++			t.Errorf("findConfigArg(%v) = (%q, %v), want (%q, %v)", c.args, p, exp, c.wantPath, c.wantExp)
++		}
++	}
++}
++
++func TestReadTargetsAndDedupe(t *testing.T) {
++	p := filepath.Join(t.TempDir(), "ips.txt")
++	body := "# комментарий\n1.1.1.1\n\n  8.8.8.8  # inline\n1.1.1.1\n"
++	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	got, err := readTargets(p)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if want := []string{"1.1.1.1", "8.8.8.8", "1.1.1.1"}; !reflect.DeepEqual(got, want) {
++		t.Fatalf("readTargets = %v, want %v", got, want)
++	}
++	if want := []string{"1.1.1.1", "8.8.8.8"}; !reflect.DeepEqual(dedupe(got), want) {
++		t.Errorf("dedupe = %v, want %v", dedupe(got), want)
++	}
++}
++
++func TestParsePorts(t *testing.T) {
++	got := parsePorts("443, 80,abc,0,70000, 8443")
++	if want := []int{443, 80, 8443}; !reflect.DeepEqual(got, want) {
++		t.Errorf("parsePorts = %v, want %v", got, want)
++	}
++}
++
++func TestClassifyRKNInfra(t *testing.T) {
++	cases := []struct {
++		net, org string
++		want     bool
++	}{
++		{"RKN-DPI-NET", "", true},
++		{"", "Roskomnadzor", true},
++		{"GOOGLE-RKN", "", false}, // исключение перебивает ключевое слово
++		{"EXAMPLE-NET", "Example Org", false},
++	}
++	for _, c := range cases {
++		if got := classifyRKNInfra(c.net, c.org); got != c.want {
++			t.Errorf("classifyRKNInfra(%q,%q) = %v, want %v", c.net, c.org, got, c.want)
++		}
++	}
++}
++
++func TestVisibleLengthIgnoresANSI(t *testing.T) {
++	if got := visibleLength("\033[31m" + "abc" + "\033[0m"); got != 3 {
++		t.Errorf("visibleLength = %d, want 3", got)
++	}
++}
+diff -ruN -x .git orig/pkg/config/config.go src/checkrkntools/pkg/config/config.go
+--- a/pkg/config/config.go	1969-12-31 19:00:00.000000000 -0500
++++ b/pkg/config/config.go	2026-12-09 02:20:45.285726547 -0500
+@@ -0,0 +1,233 @@
++// Package config — единая конфигурация CheckRKNTools (config.yaml).
++//
++// Заменяет .env: все компоненты (чекер, бот, сервер) читают один файл.
++// Неизвестные ключи считаются ошибкой, чтобы опечатки не проходили молча.
++package config
++
++import (
++	"bytes"
++	"errors"
++	"fmt"
++	"io"
++	"os"
++	"strconv"
++	"strings"
++	"time"
++
++	"gopkg.in/yaml.v3"
++)
++
++// Config — корень config.yaml.
++type Config struct {
++	Telegram  Telegram  `yaml:"telegram"`
++	Paths     Paths     `yaml:"paths"`
++	Checker   Checker   `yaml:"checker"`
++	Scheduler Scheduler `yaml:"scheduler"`
++	Limits    Limits    `yaml:"limits"`
++	Database  Database  `yaml:"database"`
++	Server    Server    `yaml:"server"`
++}
++
++type Telegram struct {
++	Token  string  `yaml:"token"`
++	Admins []int64 `yaml:"admins"`
++}
++
++type Paths struct {
++	IPsFile    string `yaml:"ips_file"`
++	CheckerBin string `yaml:"checker_bin"`
++	ReportDir  string `yaml:"report_dir"`
++}
++
++// Checker — параметры проверки. Их читает и бот (статус), и сам ip_checker.
++type Checker struct {
++	Ports        []int         `yaml:"ports"`
++	Domain       string        `yaml:"domain"`
++	ProbeTimeout time.Duration `yaml:"probe_timeout"`
++	RunTimeout   time.Duration `yaml:"run_timeout"`
++	Workers      int           `yaml:"workers"`
++
++	DPI              bool          `yaml:"dpi"`
++	Throttle         bool          `yaml:"throttle"`
++	ThrottleProbes   int           `yaml:"throttle_probes"`
++	ThrottleInterval time.Duration `yaml:"throttle_interval"`
++
++	RDNS  bool `yaml:"rdns"`
++	Geo   bool `yaml:"geo"`
++	Whois bool `yaml:"whois"`
++
++	RDNSTimeout  time.Duration `yaml:"rdns_timeout"`
++	GeoTimeout   time.Duration `yaml:"geo_timeout"`
++	WhoisTimeout time.Duration `yaml:"whois_timeout"`
++
++	// Кэш OSINT (geo/whois) между запусками. Пустой путь или ttl=0 — кэш выключен.
++	OSINTCache    string        `yaml:"osint_cache"`
++	OSINTCacheTTL time.Duration `yaml:"osint_cache_ttl"`
++}
++
++type Scheduler struct {
++	Interval time.Duration `yaml:"interval"` // 0 = встроенный планировщик выключен (cron/systemd timer)
++	Cooldown time.Duration `yaml:"cooldown"`
++}
++
++type Limits struct {
++	MaxIPs int `yaml:"max_ips"`
++}
++
++type Database struct {
++	URL string `yaml:"url"`
++}
++
++type Server struct {
++	Listen string `yaml:"listen"`
++}
++
++// Default возвращает конфигурацию со значениями по умолчанию.
++func Default() *Config {
++	return &Config{
++		Paths: Paths{
++			IPsFile:    "ips.txt",
++			CheckerBin: "./ip_checker",
++			ReportDir:  "reports",
++		},
++		Checker: Checker{
++			Ports:            []int{443},
++			Domain:           "youtube.com",
++			ProbeTimeout:     3 * time.Second,
++			RunTimeout:       15 * time.Minute,
++			Workers:          50,
++			DPI:              true,
++			Throttle:         true,
++			ThrottleProbes:   5,
++			ThrottleInterval: 150 * time.Millisecond,
++			RDNS:             true,
++			Geo:              true,
++			Whois:            false,
++			RDNSTimeout:      1 * time.Second,
++			GeoTimeout:       1500 * time.Millisecond,
++			WhoisTimeout:     3 * time.Second,
++			OSINTCache:       "reports/osint_cache.json",
++			OSINTCacheTTL:    7 * 24 * time.Hour,
++		},
++		Scheduler: Scheduler{
++			Interval: 12 * time.Hour,
++			Cooldown: 2 * time.Minute,
++		},
++		Limits: Limits{MaxIPs: 500},
++		Server: Server{Listen: ":8080"},
++	}
++}
++
++// Load читает YAML-файл поверх значений по умолчанию.
++// Ошибка чтения оборачивается через %w, поэтому errors.Is(err, fs.ErrNotExist) работает.
++func Load(path string) (*Config, error) {
++	data, err := os.ReadFile(path)
++	if err != nil {
++		return nil, fmt.Errorf("чтение конфигурации: %w", err)
++	}
++	cfg := Default()
++	dec := yaml.NewDecoder(bytes.NewReader(data))
++	dec.KnownFields(true)
++	if err := dec.Decode(cfg); err != nil && !errors.Is(err, io.EOF) {
++		hint := ""
++		if strings.Contains(err.Error(), "time.Duration") {
++			hint = "\n  длительности пишутся строкой с единицей измерения: 0s, 500ms, 3s, 12h"
++		}
++		return nil, fmt.Errorf("разбор %s: %w%s", path, err, hint)
++	}
++	return cfg, nil
++}
++
++// PermWarning возвращает предупреждение, если файл с секретами доступен группе/остальным.
++func PermWarning(path string) string {
++	st, err := os.Stat(path)
++	if err != nil {
++		return ""
++	}
++	if st.Mode().Perm()&0o077 != 0 {
++		return fmt.Sprintf("файл %s доступен другим пользователям (%#o) — выполните: chmod 600 %s",
++			path, st.Mode().Perm(), path)
++	}
++	return ""
++}
++
++// JoinPorts превращает список портов в строку для флага -ports.
++func JoinPorts(ports []int) string {
++	parts := make([]string, 0, len(ports))
++	for _, p := range ports {
++		parts = append(parts, strconv.Itoa(p))
++	}
++	return strings.Join(parts, ",")
++}
++
++// ValidateChecker проверяет секцию checker.
++func (c *Config) ValidateChecker() error {
++	ch := c.Checker
++	if len(ch.Ports) == 0 {
++		return errors.New("checker.ports: список портов пуст")
++	}
++	for _, p := range ch.Ports {
++		if p < 1 || p > 65535 {
++			return fmt.Errorf("checker.ports: некорректный порт %d", p)
++		}
++	}
++	if ch.Workers < 1 {
++		return errors.New("checker.workers: должно быть >= 1")
++	}
++	if ch.ProbeTimeout <= 0 {
++		return errors.New("checker.probe_timeout: должно быть > 0")
++	}
++	if ch.RunTimeout <= 0 {
++		return errors.New("checker.run_timeout: должно быть > 0")
++	}
++	if ch.Throttle && ch.ThrottleProbes < 2 {
++		return errors.New("checker.throttle_probes: для анализа замедления нужно >= 2")
++	}
++	if ch.ThrottleInterval < 0 {
++		return errors.New("checker.throttle_interval: не может быть отрицательным")
++	}
++	if ch.DPI && ch.Domain == "" {
++		return errors.New("checker.domain: обязателен при checker.dpi: true")
++	}
++	if ch.RDNSTimeout <= 0 || ch.GeoTimeout <= 0 || ch.WhoisTimeout <= 0 {
++		return errors.New("checker.rdns_timeout / geo_timeout / whois_timeout: должны быть > 0")
++	}
++	if ch.OSINTCacheTTL < 0 {
++		return errors.New("checker.osint_cache_ttl: не может быть отрицательным")
++	}
++	return nil
++}
++
++// ValidateBot проверяет всё, что нужно Telegram-боту.
++func (c *Config) ValidateBot() error {
++	if c.Telegram.Token == "" {
++		return errors.New("telegram.token: не задан")
++	}
++	if strings.Contains(c.Telegram.Token, "xxxx") {
++		return errors.New("telegram.token: остался значением из config.example.yaml")
++	}
++	if len(c.Telegram.Admins) == 0 {
++		return errors.New("telegram.admins: whitelist пуст (укажите свой user ID из @userinfobot)")
++	}
++	if c.Scheduler.Interval < 0 || c.Scheduler.Cooldown < 0 {
++		return errors.New("scheduler.interval / cooldown: не могут быть отрицательными")
++	}
++	if c.Limits.MaxIPs < 1 {
++		return errors.New("limits.max_ips: должно быть >= 1")
++	}
++	if c.Paths.IPsFile == "" || c.Paths.CheckerBin == "" || c.Paths.ReportDir == "" {
++		return errors.New("paths.ips_file / checker_bin / report_dir: не могут быть пустыми")
++	}
++	return c.ValidateChecker()
++}
++
++// ValidateServer проверяет всё, что нужно центральному серверу.
++func (c *Config) ValidateServer() error {
++	if c.Database.URL == "" {
++		return errors.New("database.url: обязателен для server")
++	}
++	if c.Server.Listen == "" {
++		return errors.New("server.listen: не может быть пустым")
++	}
++	return nil
++}
+diff -ruN -x .git orig/pkg/config/config_test.go src/checkrkntools/pkg/config/config_test.go
+--- a/pkg/config/config_test.go	1969-12-31 19:00:00.000000000 -0500
++++ b/pkg/config/config_test.go	2026-12-09 02:17:39.132634162 -0500
+@@ -0,0 +1,179 @@
++package config
++
++import (
++	"errors"
++	"io/fs"
++	"os"
++	"path/filepath"
++	"reflect"
++	"strings"
++	"testing"
++	"time"
++)
++
++func write(t *testing.T, body string) string {
++	t.Helper()
++	p := filepath.Join(t.TempDir(), "config.yaml")
++	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	return p
++}
++
++func TestExampleConfigLoads(t *testing.T) {
++	cfg, err := Load("../../config.example.yaml")
++	if err != nil {
++		t.Fatalf("config.example.yaml не читается: %v", err)
++	}
++	if err := cfg.ValidateChecker(); err != nil {
++		t.Fatalf("секция checker из примера невалидна: %v", err)
++	}
++	// Токен-заглушка из примера должен отклоняться, чтобы бот не стартовал с ним.
++	if err := cfg.ValidateBot(); err == nil || !strings.Contains(err.Error(), "telegram.token") {
++		t.Fatalf("ожидалась ошибка про токен-заглушку, получено: %v", err)
++	}
++	cfg.Telegram.Token = "7000000000:real-looking-token"
++	if err := cfg.ValidateBot(); err != nil {
++		t.Fatalf("после подстановки токена конфиг должен быть валиден: %v", err)
++	}
++}
++
++func TestDefaultsKeptForMissingKeys(t *testing.T) {
++	cfg, err := Load(write(t, "telegram:\n  token: abc\n  admins: [1]\n"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	def := Default()
++	if !reflect.DeepEqual(cfg.Checker, def.Checker) {
++		t.Errorf("секция checker должна остаться по умолчанию:\n got %+v\nwant %+v", cfg.Checker, def.Checker)
++	}
++	if cfg.Scheduler.Interval != 12*time.Hour {
++		t.Errorf("scheduler.interval = %v, want 12h", cfg.Scheduler.Interval)
++	}
++}
++
++func TestEmptyFileGivesDefaults(t *testing.T) {
++	cfg, err := Load(write(t, ""))
++	if err != nil {
++		t.Fatalf("пустой файл должен давать значения по умолчанию: %v", err)
++	}
++	if cfg.Checker.Workers != Default().Checker.Workers {
++		t.Errorf("workers = %d", cfg.Checker.Workers)
++	}
++}
++
++func TestOverridesAndDurations(t *testing.T) {
++	cfg, err := Load(write(t, `
++checker:
++  ports: [80, 443]
++  probe_timeout: 500ms
++  throttle_interval: 0s
++  osint_cache_ttl: 24h
++scheduler:
++  interval: 0s
++database:
++  url: "postgres://u:p@h/db"
++`))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if !reflect.DeepEqual(cfg.Checker.Ports, []int{80, 443}) {
++		t.Errorf("ports = %v, want [80 443] (список заменяется, а не дополняется)", cfg.Checker.Ports)
++	}
++	if cfg.Checker.ProbeTimeout != 500*time.Millisecond {
++		t.Errorf("probe_timeout = %v", cfg.Checker.ProbeTimeout)
++	}
++	if cfg.Checker.OSINTCacheTTL != 24*time.Hour {
++		t.Errorf("osint_cache_ttl = %v", cfg.Checker.OSINTCacheTTL)
++	}
++	if cfg.Scheduler.Interval != 0 {
++		t.Errorf("scheduler.interval = %v, want 0", cfg.Scheduler.Interval)
++	}
++	if cfg.Database.URL != "postgres://u:p@h/db" {
++		t.Errorf("database.url = %q", cfg.Database.URL)
++	}
++}
++
++func TestUnknownKeyRejected(t *testing.T) {
++	_, err := Load(write(t, "checker:\n  workres: 10\n"))
++	if err == nil || !strings.Contains(err.Error(), "workres") {
++		t.Fatalf("опечатка в ключе должна давать ошибку с именем ключа, получено: %v", err)
++	}
++}
++
++func TestMissingFileIsNotExist(t *testing.T) {
++	_, err := Load(filepath.Join(t.TempDir(), "nope.yaml"))
++	if !errors.Is(err, fs.ErrNotExist) {
++		t.Fatalf("errors.Is(err, fs.ErrNotExist) = false для %v", err)
++	}
++}
++
++func TestValidateBot(t *testing.T) {
++	good := func() *Config {
++		c := Default()
++		c.Telegram.Token = "7000000000:abc"
++		c.Telegram.Admins = []int64{42}
++		return c
++	}
++	if err := good().ValidateBot(); err != nil {
++		t.Fatalf("валидный конфиг отклонён: %v", err)
++	}
++
++	cases := map[string]func(*Config){
++		"telegram.token":  func(c *Config) { c.Telegram.Token = "" },
++		"telegram.admins": func(c *Config) { c.Telegram.Admins = nil },
++		"checker.ports":   func(c *Config) { c.Checker.Ports = []int{70000} },
++		"checker.workers": func(c *Config) { c.Checker.Workers = 0 },
++		"checker.domain":  func(c *Config) { c.Checker.Domain = "" },
++		"throttle_probes": func(c *Config) { c.Checker.ThrottleProbes = 1 },
++		"probe_timeout":   func(c *Config) { c.Checker.ProbeTimeout = 0 },
++		"max_ips":         func(c *Config) { c.Limits.MaxIPs = 0 },
++	}
++	for want, mutate := range cases {
++		c := good()
++		mutate(c)
++		err := c.ValidateBot()
++		if err == nil || !strings.Contains(err.Error(), want) {
++			t.Errorf("%s: ожидалась ошибка с %q, получено: %v", want, want, err)
++		}
++	}
++}
++
++func TestDPIWithoutDomainOnlyFailsWhenEnabled(t *testing.T) {
++	c := Default()
++	c.Checker.Domain = ""
++	c.Checker.DPI = false
++	if err := c.ValidateChecker(); err != nil {
++		t.Errorf("domain не нужен при dpi: false: %v", err)
++	}
++}
++
++func TestValidateServer(t *testing.T) {
++	c := Default()
++	if err := c.ValidateServer(); err == nil {
++		t.Error("пустой database.url должен быть ошибкой для server")
++	}
++	c.Database.URL = "postgres://x"
++	if err := c.ValidateServer(); err != nil {
++		t.Errorf("ошибка для валидного server-конфига: %v", err)
++	}
++}
++
++func TestPermWarning(t *testing.T) {
++	p := write(t, "")
++	if w := PermWarning(p); w != "" {
++		t.Errorf("для 0600 предупреждения быть не должно: %q", w)
++	}
++	if err := os.Chmod(p, 0o644); err != nil {
++		t.Fatal(err)
++	}
++	if w := PermWarning(p); !strings.Contains(w, "chmod 600") {
++		t.Errorf("для 0644 ожидалось предупреждение, получено: %q", w)
++	}
++}
++
++func TestJoinPorts(t *testing.T) {
++	if got := JoinPorts([]int{443, 80}); got != "443,80" {
++		t.Errorf("JoinPorts = %q", got)
++	}
++}
+diff -ruN -x .git orig/pkg/osint/cache.go src/checkrkntools/pkg/osint/cache.go
+--- a/pkg/osint/cache.go	1969-12-31 19:00:00.000000000 -0500
++++ b/pkg/osint/cache.go	2026-12-09 02:15:48.269722700 -0500
+@@ -0,0 +1,129 @@
++// Package osint — кэш медленных OSINT-запросов (geo/ASN, whois).
++//
++// ASN, организация и whois-данные адреса почти не меняются, а запрашивать их
++// на каждом прогоне (раз в 12 часов, по каждому IP) — основная трата времени.
++// Кэш хранится в JSON-файле и переживает перезапуск; все методы безопасны
++// для вызова из нескольких горутин и для nil-получателя (кэш выключен).
++package osint
++
++import (
++	"encoding/json"
++	"os"
++	"path/filepath"
++	"sync"
++	"time"
++)
++
++type entry struct {
++	At   time.Time       `json:"at"`
++	Data json.RawMessage `json:"data"`
++}
++
++type Cache struct {
++	mu    sync.Mutex
++	path  string
++	ttl   time.Duration
++	items map[string]entry
++	dirty bool
++	now   func() time.Time
++}
++
++// Open загружает кэш из файла. Пустой path или ttl <= 0 возвращают nil (кэш выключен).
++// Повреждённый или отсутствующий файл не ошибка: кэш просто начинается с нуля.
++func Open(path string, ttl time.Duration) *Cache {
++	if path == "" || ttl <= 0 {
++		return nil
++	}
++	c := &Cache{path: path, ttl: ttl, items: map[string]entry{}, now: time.Now}
++	if data, err := os.ReadFile(path); err == nil {
++		var m map[string]entry
++		if json.Unmarshal(data, &m) == nil && m != nil {
++			c.items = m
++		}
++	}
++	return c
++}
++
++// Get кладёт в out значение по ключу, если оно есть и не просрочено.
++func (c *Cache) Get(key string, out any) bool {
++	if c == nil {
++		return false
++	}
++	c.mu.Lock()
++	e, ok := c.items[key]
++	c.mu.Unlock()
++	if !ok || c.now().Sub(e.At) > c.ttl {
++		return false
++	}
++	return json.Unmarshal(e.Data, out) == nil
++}
++
++// Put сохраняет значение в памяти; на диск оно попадёт при Save.
++func (c *Cache) Put(key string, v any) {
++	if c == nil {
++		return
++	}
++	data, err := json.Marshal(v)
++	if err != nil {
++		return
++	}
++	c.mu.Lock()
++	c.items[key] = entry{At: c.now(), Data: data}
++	c.dirty = true
++	c.mu.Unlock()
++}
++
++// Save атомарно (temp-файл + rename) записывает кэш, отбросив просроченные записи.
++func (c *Cache) Save() error {
++	if c == nil {
++		return nil
++	}
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	if !c.dirty {
++		return nil
++	}
++	now := c.now()
++	for k, e := range c.items {
++		if now.Sub(e.At) > c.ttl {
++			delete(c.items, k)
++		}
++	}
++	data, err := json.Marshal(c.items)
++	if err != nil {
++		return err
++	}
++	if err := os.MkdirAll(filepath.Dir(c.path), 0o755); err != nil {
++		return err
++	}
++	tmp, err := os.CreateTemp(filepath.Dir(c.path), ".osint-cache-*.tmp")
++	if err != nil {
++		return err
++	}
++	tmpName := tmp.Name()
++	if _, err := tmp.Write(data); err != nil {
++		tmp.Close()
++		os.Remove(tmpName)
++		return err
++	}
++	if err := tmp.Close(); err != nil {
++		os.Remove(tmpName)
++		return err
++	}
++	if err := os.Rename(tmpName, c.path); err != nil {
++		os.Remove(tmpName)
++		return err
++	}
++	c.dirty = false
++	return nil
++}
++
++// Len — число записей (для логов и тестов).
++func (c *Cache) Len() int {
++	if c == nil {
++		return 0
++	}
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	return len(c.items)
++}
+diff -ruN -x .git orig/pkg/osint/cache_test.go src/checkrkntools/pkg/osint/cache_test.go
+--- a/pkg/osint/cache_test.go	1969-12-31 19:00:00.000000000 -0500
++++ b/pkg/osint/cache_test.go	2026-12-09 02:17:39.140634298 -0500
+@@ -0,0 +1,110 @@
++package osint
++
++import (
++	"os"
++	"path/filepath"
++	"sync"
++	"testing"
++	"time"
++)
++
++type sample struct {
++	Country string `json:"country"`
++	ASN     uint   `json:"asn"`
++}
++
++func TestCacheRoundTrip(t *testing.T) {
++	path := filepath.Join(t.TempDir(), "sub", "cache.json")
++	c := Open(path, time.Hour)
++	c.Put("geo:1.1.1.1", sample{Country: "AU", ASN: 13335})
++	if err := c.Save(); err != nil {
++		t.Fatal(err)
++	}
++
++	c2 := Open(path, time.Hour) // «новый запуск»
++	var got sample
++	if !c2.Get("geo:1.1.1.1", &got) || got.ASN != 13335 || got.Country != "AU" {
++		t.Fatalf("запись не пережила перезапуск: %+v", got)
++	}
++	if c2.Get("geo:8.8.8.8", &got) {
++		t.Error("несуществующий ключ не должен находиться")
++	}
++}
++
++func TestCacheExpiry(t *testing.T) {
++	c := Open(filepath.Join(t.TempDir(), "c.json"), time.Hour)
++	base := time.Now()
++	c.now = func() time.Time { return base }
++	c.Put("k", sample{ASN: 1})
++
++	var got sample
++	c.now = func() time.Time { return base.Add(59 * time.Minute) }
++	if !c.Get("k", &got) {
++		t.Error("запись внутри ttl должна находиться")
++	}
++	c.now = func() time.Time { return base.Add(61 * time.Minute) }
++	if c.Get("k", &got) {
++		t.Error("просроченная запись не должна находиться")
++	}
++
++	// Save выкидывает просроченные записи
++	if err := c.Save(); err != nil {
++		t.Fatal(err)
++	}
++	if c.Len() != 0 {
++		t.Errorf("после Save должно остаться 0 записей, осталось %d", c.Len())
++	}
++}
++
++func TestDisabledCacheIsNilSafe(t *testing.T) {
++	for _, c := range []*Cache{Open("", time.Hour), Open("x.json", 0)} {
++		if c != nil {
++			t.Fatal("выключенный кэш должен быть nil")
++		}
++		var got sample
++		c.Put("k", sample{})
++		if c.Get("k", &got) || c.Len() != 0 || c.Save() != nil {
++			t.Error("методы nil-кэша должны быть безопасными no-op")
++		}
++	}
++}
++
++func TestCorruptFileStartsEmpty(t *testing.T) {
++	path := filepath.Join(t.TempDir(), "c.json")
++	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	c := Open(path, time.Hour)
++	if c == nil || c.Len() != 0 {
++		t.Fatalf("повреждённый файл должен давать пустой рабочий кэш")
++	}
++}
++
++func TestSaveWithoutChangesDoesNotWrite(t *testing.T) {
++	path := filepath.Join(t.TempDir(), "c.json")
++	c := Open(path, time.Hour)
++	if err := c.Save(); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := os.Stat(path); !os.IsNotExist(err) {
++		t.Error("без изменений файл создаваться не должен")
++	}
++}
++
++func TestCacheConcurrent(t *testing.T) {
++	c := Open(filepath.Join(t.TempDir(), "c.json"), time.Hour)
++	var wg sync.WaitGroup
++	for i := 0; i < 50; i++ {
++		wg.Add(1)
++		go func(i int) {
++			defer wg.Done()
++			var s sample
++			c.Put("k", sample{ASN: uint(i)})
++			c.Get("k", &s)
++		}(i)
++	}
++	wg.Wait()
++	if err := c.Save(); err != nil {
++		t.Fatal(err)
++	}
++}
+diff -ruN -x .git orig/scripts/check_and_notify.sh src/checkrkntools/scripts/check_and_notify.sh
+--- a/scripts/check_and_notify.sh	2026-12-09 02:14:07.478130817 -0500
++++ b/scripts/check_and_notify.sh	2026-12-09 02:17:39.120681047 -0500
+@@ -4,12 +4,10 @@
+ PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ cd "$PROJECT_DIR"
+ 
+-# Загружаем .env
+-if [[ -f .env ]]; then
+-  set -a
+-  # shellcheck disable=SC1091
+-  source .env
+-  set +a
++CONFIG="${CHECKRKN_CONFIG:-$PROJECT_DIR/config.yaml}"
++if [[ ! -f "$CONFIG" ]]; then
++  echo "[$(date -Is)] ❌ Нет $CONFIG (cp config.example.yaml config.yaml)" >&2
++  exit 1
+ fi
+ 
+ mkdir -p reports logs
+@@ -24,15 +22,16 @@
+ echo "[$(date -Is)] === Старт проверки ==="
+ 
+ # Собираем, если бинарников нет или исходники новее
+-if [[ ! -x ./ip_checker || ip_checker.go -nt ./ip_checker ]]; then
++if [[ ! -x ./ip_checker || ip_checker.go -nt ./ip_checker || go.mod -nt ./ip_checker \
++      || -n "$(find pkg -name '*.go' -newer ./ip_checker 2>/dev/null)" ]]; then
+   go build -ldflags="-s -w" -o ip_checker ip_checker.go
+ fi
+-if [[ ! -x ./rkn_bot || -n "$(find bot -name '*.go' -newer ./rkn_bot 2>/dev/null)" ]]; then
++if [[ ! -x ./rkn_bot || go.mod -nt ./rkn_bot || -n "$(find bot pkg -name '*.go' -newer ./rkn_bot 2>/dev/null)" ]]; then
+   go build -ldflags="-s -w" -o rkn_bot ./bot
+ fi
+ 
+ # Проверка + рассылка (интервал планировщика тут не нужен — этим управляет cron)
+-./rkn_bot -notify -interval 0
++./rkn_bot -config "$CONFIG" -notify -interval 0
+ 
+ # Ротация: удаляем отчёты старше 30 дней
+ find reports -name 'report-*.json' -mtime +30 -delete 2>/dev/null || true
+diff -ruN -x .git orig/scripts/migrate_env.sh src/checkrkntools/scripts/migrate_env.sh
+--- a/scripts/migrate_env.sh	1969-12-31 19:00:00.000000000 -0500
++++ b/scripts/migrate_env.sh	2026-12-09 02:20:45.285482406 -0500
+@@ -0,0 +1,83 @@
++#!/usr/bin/env bash
++# Конвертирует старый .env в config.yaml.
++#
++#   scripts/migrate_env.sh [.env] [config.yaml]
++#
++# .env разбирается построчно и НЕ исполняется (без `source`), поэтому значения
++# с пробелами и спецсимволами не ломают разбор. Существующий config.yaml не перезаписывается.
++set -euo pipefail
++
++ENV_FILE="${1:-.env}"
++OUT_FILE="${2:-config.yaml}"
++
++[[ -f "$ENV_FILE" ]] || { echo "Нет файла $ENV_FILE" >&2; exit 1; }
++[[ ! -e "$OUT_FILE" ]] || { echo "$OUT_FILE уже существует — не перезаписываю" >&2; exit 1; }
++
++declare -A E=()
++while IFS= read -r line || [[ -n $line ]]; do
++  line="${line%$'\r'}"
++  [[ $line =~ ^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=(.*)$ ]] || continue
++  key="${BASH_REMATCH[2]}"
++  val="${BASH_REMATCH[3]}"
++  val="${val#"${val%%[![:space:]]*}"}" # ltrim
++  if [[ ${#val} -ge 2 && $val == \"*\" ]]; then
++    val="${val:1:${#val}-2}"
++  elif [[ ${#val} -ge 2 && $val == \'*\' ]]; then
++    val="${val:1:${#val}-2}"
++  else
++    val="${val%%[[:space:]]#*}"          # инлайн-комментарий
++    val="${val%"${val##*[![:space:]]}"}" # rtrim
++  fi
++  E[$key]="$val"
++done < "$ENV_FILE"
++
++# g KEY DEFAULT — значение из .env или значение по умолчанию
++g() { printf '%s' "${E[$1]:-$2}"; }
++# q STR — строка в двойных кавычках YAML (экранируем \ и ")
++q() { local s=${1//\\/\\\\}; s=${s//\"/\\\"}; printf '"%s"' "$s"; }
++# b VAL DEFAULT — булево true/false
++b() { case "$1" in 1|true|TRUE|True|yes|YES) echo true ;; 0|false|FALSE|False|no|NO) echo false ;; *) echo "$2" ;; esac; }
++# dur KEY DEFAULT — длительность Go (3s, 12h); голый 0 -> 0s, мусор -> значение по умолчанию
++dur() {
++  local v; v="$(g "$1" "$2")"
++  if [[ $v == 0 ]]; then echo 0s
++  elif [[ $v =~ ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$ ]]; then echo "$v"
++  else echo "⚠ $1=$v не похоже на длительность, взято $2" >&2; echo "$2"; fi
++}
++# ports "443, 80" -> [443, 80]
++ports() { local out="" p; local -a arr; IFS=',' read -ra arr <<< "$1"; for p in "${arr[@]}"; do p=${p// /}; [[ -n $p ]] && out+="${out:+, }$p"; done; echo "[$out]"; }
++
++umask 077
++{
++  echo "# Создано scripts/migrate_env.sh из $ENV_FILE"
++  echo "telegram:"
++  echo "  token: $(q "$(g TG_BOT_TOKEN '')")"
++  echo "  admins:"
++  IFS=',' read -ra adm <<< "$(g TG_ADMINS '')"
++  for a in "${adm[@]}"; do a=${a// /}; [[ -n $a ]] && echo "    - $a"; done
++  echo
++  echo "paths:"
++  echo "  ips_file: $(q "$(g IPS_FILE ips.txt)")"
++  echo "  checker_bin: $(q "$(g CHECKER_BIN ./ip_checker)")"
++  echo "  report_dir: $(q "$(g REPORT_DIR reports)")"
++  echo
++  echo "checker:"
++  echo "  ports: $(ports "$(g PORTS 443)")"
++  echo "  domain: $(q "$(g TARGET_DOMAIN youtube.com)")"
++  echo "  probe_timeout: $(dur PROBE_TIMEOUT 3s)"
++  echo "  run_timeout: $(dur RUN_TIMEOUT 15m)"
++  echo "  dpi: $(b "$(g DPI '')" true)"
++  echo "  throttle: $(b "$(g THROTTLE '')" true)"
++  echo "  whois: $(b "$(g WHOIS '')" false)"
++  echo
++  echo "scheduler:"
++  echo "  interval: $(dur CHECK_INTERVAL 12h)"
++  echo "  cooldown: $(dur CHECK_COOLDOWN 2m)"
++  echo
++  echo "database:"
++  echo "  url: $(q "$(g DB_URL '')")"
++} > "$OUT_FILE"
++
++chmod 600 "$OUT_FILE"
++echo "✅ Создан $OUT_FILE (права 600). Остальные параметры (workers, кэш OSINT и т.д.) — по умолчанию,"
++echo "   см. config.example.yaml. Проверьте файл и удалите $ENV_FILE."
+diff -ruN -x .git orig/server/main.go src/checkrkntools/server/main.go
+--- a/server/main.go	2026-12-09 02:14:07.478155612 -0500
++++ b/server/main.go	2026-12-09 02:16:14.677192687 -0500
+@@ -2,10 +2,11 @@
+ 
+ import (
+ 	"encoding/json"
++	"flag"
+ 	"log"
+ 	"net/http"
+-	"os"
+ 
++	"ip_checker/pkg/config"
+ 	"ip_checker/pkg/db"
+ 	"ip_checker/pkg/models"
+ )
+@@ -17,13 +18,21 @@
+ }
+ 
+ func main() {
+-	dbURL := os.Getenv("DB_URL")
+-	if dbURL == "" {
+-		log.Fatal("DB_URL is required")
++	cfgPath := flag.String("config", "config.yaml", "Путь к config.yaml")
++	flag.Parse()
++
++	cfg, err := config.Load(*cfgPath)
++	if err != nil {
++		log.Fatalf("config: %v", err)
++	}
++	if err := cfg.ValidateServer(); err != nil {
++		log.Fatalf("config %s: %v", *cfgPath, err)
++	}
++	if w := config.PermWarning(*cfgPath); w != "" {
++		log.Println("⚠️ " + w)
+ 	}
+ 
+-	var err error
+-	dbStore, err = db.NewTSDBStore(dbURL)
++	dbStore, err = db.NewTSDBStore(cfg.Database.URL)
+ 	if err != nil {
+ 		log.Fatalf("DB init error: %v", err)
+ 	}
+@@ -34,8 +43,8 @@
+ 		w.Write([]byte("OK"))
+ 	})
+ 
+-	log.Println("🖥️  Server started on :8080")
+-	log.Fatal(http.ListenAndServe(":8080", nil))
++	log.Printf("🖥️  Server started on %s", cfg.Server.Listen)
++	log.Fatal(http.ListenAndServe(cfg.Server.Listen, nil))
+ }
+ 
+ func handleReport(w http.ResponseWriter, r *http.Request) {

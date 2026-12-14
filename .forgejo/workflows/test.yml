@@ -1,0 +1,28 @@
+name: Deploy Network Diagnostics
+
+on:
+  workflow_dispatch:
+
+jobs:
+  diagnose:
+    runs-on: cpp-builder
+    steps:
+      - name: Check media SSH connectivity
+        shell: bash
+        run: |
+          echo "===== ROUTING ====="
+          cat /proc/net/route
+
+          echo "===== TCP 22 ====="
+          if timeout 5 bash -c '</dev/tcp/192.168.88.166/22'; then
+            echo "TCP 22 reachable"
+          else
+            echo "TCP 22 unreachable"
+          fi
+
+          echo "===== SSH BANNER ====="
+          if command -v ssh-keyscan >/dev/null 2>&1; then
+            timeout 5 ssh-keyscan -T 5 192.168.88.166 || true
+          else
+            echo "ssh-keyscan not installed"
+          fi

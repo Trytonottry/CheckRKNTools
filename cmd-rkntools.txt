@@ -1,0 +1,9 @@
+./checkrkn-server jobs create   --config config.yaml   --agent-id 865dd37d-0576-44e3-ad33-d443c293f38d   --file target-test.txt   --ports 443   --profile quick   --workers 1   --timeout 3s   --run-timeout 5m
+
+./checkrkn-server agents list --config config.yaml
+
+psql     -h 192.168.88.119     -U checkrkn     -d checkrkntools     -W
+
+./checkrkn-server jobs list --config config.yaml
+
+sudo journalctl -u checkrkn-agent -f

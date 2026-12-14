@@ -1,0 +1,617 @@
+diff --git a/ip_checker.go b/ip_checker.go
+index 61c76dd..3ab5efd 100644
+--- a/ip_checker.go
++++ b/ip_checker.go
+@@ -13,6 +13,7 @@ import (
+ 	"net/http"
+ 	"os"
+ 	"regexp"
++	"strconv"
+ 	"strings"
+ 	"sync"
+ 	"syscall"
+@@ -48,11 +49,17 @@ type ThrottleAnalysis struct {
+ }
+ 
+ type DPIAnalysis struct {
++	// Deprecated compatibility fields. A TLS handshake comparison alone
++	// cannot prove an IP block, SNI block, or JA3/JA4 fingerprint filtering.
+ 	BlockedByIP   bool `json:"blocked_by_ip"`
+ 	BlockedBySNI  bool `json:"blocked_by_sni"`
+ 	Fingerprinted bool `json:"fingerprinted"`
+-	UTLSSuccess   bool `json:"utls_success"`
+-	StdTLSSuccess bool `json:"std_tls_success"`
++
++	UTLSSuccess           bool `json:"utls_success"`
++	StdTLSSuccess         bool `json:"std_tls_success"`
++	StdTLSNoSNISuccess    bool `json:"std_tls_no_sni_success"`
++	TLSClientBehaviorDiff bool `json:"tls_client_behavior_diff"`
++	SNIBehaviorDiff       bool `json:"sni_behavior_diff"`
+ }
+ 
+ type ProbeResult struct {
+@@ -112,10 +119,33 @@ func ClassifyError(err error) (errType, detail string) {
+ 
+ // ============== ПРОДВИНУТЫЙ АНАЛИЗ ==============
+ 
+-// checkUTLS выполняет TLS handshake с отпечатком Chrome 120
+-func checkUTLS(ip string, port int, sni string, timeout time.Duration) bool {
++// dialTLSConn устанавливает TCP-соединение и ограничивает общим deadline
++// время TCP connect + TLS handshake. net.Dialer.Timeout сам по себе не
++// ограничивает последующий TLS handshake.
++func dialTLSConn(ip string, port int, timeout time.Duration) (net.Conn, error) {
++	if timeout <= 0 {
++		return nil, fmt.Errorf("TLS probe timeout must be greater than zero")
++	}
++
++	started := time.Now()
+ 	dialer := &net.Dialer{Timeout: timeout}
+-	conn, err := dialer.Dial("tcp", net.JoinHostPort(ip, fmt.Sprintf("%d", port)))
++	conn, err := dialer.Dial("tcp", net.JoinHostPort(ip, strconv.Itoa(port)))
++	if err != nil {
++		return nil, err
++	}
++
++	deadline := started.Add(timeout)
++	if err := conn.SetDeadline(deadline); err != nil {
++		_ = conn.Close()
++		return nil, err
++	}
++	return conn, nil
++}
++
++// checkUTLS выполняет TLS handshake с отпечатком Chrome 120.
++// Таймаут распространяется и на handshake, а не только на TCP connect.
++func checkUTLS(ip string, port int, sni string, timeout time.Duration) bool {
++	conn, err := dialTLSConn(ip, port, timeout)
+ 	if err != nil {
+ 		return false
+ 	}
+@@ -126,14 +156,13 @@ func checkUTLS(ip string, port int, sni string, timeout time.Duration) bool {
+ 		InsecureSkipVerify: true,
+ 	}
+ 	uconn := utls.UClient(conn, config, utls.HelloChrome_120)
+-	err = uconn.Handshake()
+-	return err == nil
++	return uconn.Handshake() == nil
+ }
+ 
+-// checkStdTLS выполняет TLS handshake через стандартную библиотеку Go
++// checkStdTLS выполняет TLS handshake через стандартную библиотеку Go.
++// Таймаут распространяется и на handshake, а не только на TCP connect.
+ func checkStdTLS(ip string, port int, sni string, timeout time.Duration) bool {
+-	dialer := &net.Dialer{Timeout: timeout}
+-	conn, err := dialer.Dial("tcp", net.JoinHostPort(ip, fmt.Sprintf("%d", port)))
++	conn, err := dialTLSConn(ip, port, timeout)
+ 	if err != nil {
+ 		return false
+ 	}
+@@ -143,32 +172,34 @@ func checkStdTLS(ip string, port int, sni string, timeout time.Duration) bool {
+ 		ServerName:         sni,
+ 		InsecureSkipVerify: true,
+ 	})
+-	err = tlsConn.Handshake()
+-	return err == nil
++	return tlsConn.Handshake() == nil
+ }
+ 
+-// analyzeDPI сравнивает поведение std lib TLS и uTLS с разными SNI
++// classifyDPIResults records observable differences only. A single set of
++// TLS handshakes cannot establish the cause of a failure, so legacy
++// BlockedByIP/BlockedBySNI/Fingerprinted fields deliberately remain false.
++func classifyDPIResults(utlsWithSNI, stdWithSNI, stdWithoutSNI bool) DPIAnalysis {
++	return DPIAnalysis{
++		UTLSSuccess:           utlsWithSNI,
++		StdTLSSuccess:         stdWithSNI,
++		StdTLSNoSNISuccess:    stdWithoutSNI,
++		TLSClientBehaviorDiff: utlsWithSNI != stdWithSNI,
++		SNIBehaviorDiff:       stdWithSNI != stdWithoutSNI,
++	}
++}
++
++// analyzeDPI compares TLS client behavior and SNI/no-SNI behavior.
++// Differences are observations, not proof of filtering or blocking.
+ func analyzeDPI(ip string, port int, targetDomain string, timeout time.Duration) DPIAnalysis {
+-	res := DPIAnalysis{}
+ 	if port != 443 || targetDomain == "" {
+-		return res
++		return DPIAnalysis{}
+ 	}
+ 
+-	// 1. uTLS с целевым SNI (имитация Chrome)
+-	res.UTLSSuccess = checkUTLS(ip, port, targetDomain, timeout)
+-
+-	// 2. std lib TLS с целевым SNI (стандартный Go-клиент)
+-	res.StdTLSSuccess = checkStdTLS(ip, port, targetDomain, timeout)
++	utlsWithSNI := checkUTLS(ip, port, targetDomain, timeout)
++	stdWithSNI := checkStdTLS(ip, port, targetDomain, timeout)
++	stdWithoutSNI := checkStdTLS(ip, port, "", timeout)
+ 
+-	// 3. std lib TLS БЕЗ SNI (проверка блокировки по чистому IP)
+-	ipBlocked := !checkStdTLS(ip, port, "", timeout)
+-
+-	res.BlockedByIP = ipBlocked
+-	res.BlockedBySNI = !res.StdTLSSuccess && !ipBlocked
+-	// Если std lib блокируется, а uTLS проходит — значит DPI ловит на JA3/JA4 фингерпринте
+-	res.Fingerprinted = !res.StdTLSSuccess && res.UTLSSuccess
+-
+-	return res
++	return classifyDPIResults(utlsWithSNI, stdWithSNI, stdWithoutSNI)
+ }
+ 
+ // detectThrottling выполняет серию запросов для выявления искусственного замедления
+@@ -332,7 +363,7 @@ func probeIP(ip string, port int, cfg probeConfig) ProbeResult {
+ 	}
+ 
+ 	// 2. Продвинутый анализ
+-	if port == 443 && cfg.testDPI && cfg.targetDomain != "" {
++	if res.IsAlive && port == 443 && cfg.testDPI && cfg.targetDomain != "" {
+ 		res.DPI = analyzeDPI(ip, port, cfg.targetDomain, cfg.timeout)
+ 	}
+ 
+@@ -367,6 +398,161 @@ func probeIP(ip string, port int, cfg probeConfig) ProbeResult {
+ 	return res
+ }
+ 
++// ProbeTarget describes one IP and an optional per-target port.
++// Port == 0 means that global -ports values should be used.
++type ProbeTarget struct {
++	IP   string
++	Port int
++}
++
++type probeJob struct {
++	ip   string
++	port int
++}
++
++func parsePort(raw string) (int, error) {
++	port, err := strconv.Atoi(strings.TrimSpace(raw))
++	if err != nil || port < 1 || port > 65535 {
++		return 0, fmt.Errorf("invalid TCP port %q: expected 1..65535", raw)
++	}
++	return port, nil
++}
++
++func parseProbeTarget(line string) (ProbeTarget, error) {
++	line = strings.TrimSpace(line)
++	if comment := strings.IndexByte(line, '#'); comment >= 0 {
++		line = strings.TrimSpace(line[:comment])
++	}
++	if line == "" {
++		return ProbeTarget{}, nil
++	}
++
++	fields := strings.Fields(line)
++	var ip string
++	var port int
++
++	switch len(fields) {
++	case 1:
++		candidate := fields[0]
++		if net.ParseIP(candidate) != nil {
++			// Bare IPv6 is treated as an address. To specify its port, use
++			// the unambiguous [IPv6]:PORT notation.
++			ip = candidate // IPv4 or bare IPv6, no per-target port.
++		} else {
++			host, portText, err := net.SplitHostPort(candidate)
++			if err != nil {
++				return ProbeTarget{}, fmt.Errorf("invalid target %q: expected IP, IP PORT, or IP:PORT", line)
++			}
++			ip = host
++			port, err = parsePort(portText)
++			if err != nil {
++				return ProbeTarget{}, err
++			}
++		}
++	case 2:
++		ip = fields[0]
++		var err error
++		port, err = parsePort(fields[1])
++		if err != nil {
++			return ProbeTarget{}, err
++		}
++	default:
++		return ProbeTarget{}, fmt.Errorf("invalid target %q: too many fields", line)
++	}
++
++	parsedIP := net.ParseIP(ip)
++	if parsedIP == nil {
++		return ProbeTarget{}, fmt.Errorf("invalid IP address %q", ip)
++	}
++	return ProbeTarget{IP: parsedIP.String(), Port: port}, nil
++}
++
++func parsePortList(raw string) ([]int, error) {
++	if strings.TrimSpace(raw) == "" {
++		return nil, fmt.Errorf("port list is empty")
++	}
++
++	ports := make([]int, 0)
++	seen := make(map[int]struct{})
++	for _, item := range strings.Split(raw, ",") {
++		port, err := parsePort(item)
++		if err != nil {
++			return nil, err
++		}
++		if _, ok := seen[port]; ok {
++			continue
++		}
++		seen[port] = struct{}{}
++		ports = append(ports, port)
++	}
++	return ports, nil
++}
++
++func loadProbeTargets(filePath, ipsFlag string) ([]ProbeTarget, error) {
++	var targets []ProbeTarget
++	addLine := func(line string, lineNo int) error {
++		target, err := parseProbeTarget(line)
++		if err != nil {
++			return fmt.Errorf("line %d: %w", lineNo, err)
++		}
++		if target.IP != "" {
++			targets = append(targets, target)
++		}
++		return nil
++	}
++
++	if filePath != "" {
++		file, err := os.Open(filePath)
++		if err != nil {
++			return nil, fmt.Errorf("open target file: %w", err)
++		}
++		defer file.Close()
++
++		scanner := bufio.NewScanner(file)
++		scanner.Buffer(make([]byte, 64*1024), 1024*1024)
++		lineNo := 0
++		for scanner.Scan() {
++			lineNo++
++			if err := addLine(scanner.Text(), lineNo); err != nil {
++				return nil, err
++			}
++		}
++		if err := scanner.Err(); err != nil {
++			return nil, fmt.Errorf("read target file: %w", err)
++		}
++	} else if strings.TrimSpace(ipsFlag) != "" {
++		for i, item := range strings.Split(ipsFlag, ",") {
++			if err := addLine(item, i+1); err != nil {
++				return nil, err
++			}
++		}
++	} else {
++		return nil, fmt.Errorf("specify -file or -ips")
++	}
++
++	if len(targets) == 0 {
++		return nil, fmt.Errorf("target list is empty")
++	}
++	return targets, nil
++}
++
++func expandProbeJobs(targets []ProbeTarget, defaultPorts []int) ([]probeJob, error) {
++	jobs := make([]probeJob, 0, len(targets)*len(defaultPorts))
++	for _, target := range targets {
++		if target.Port != 0 {
++			jobs = append(jobs, probeJob{ip: target.IP, port: target.Port})
++			continue
++		}
++		if len(defaultPorts) == 0 {
++			return nil, fmt.Errorf("no port specified for target %s and global port list is empty", target.IP)
++		}
++		for _, port := range defaultPorts {
++			jobs = append(jobs, probeJob{ip: target.IP, port: port})
++		}
++	}
++	return jobs, nil
++}
++
+ // ============== CLI ==============
+ 
+ type ReportMetadata struct {
+@@ -401,42 +587,48 @@ func main() {
+ 	outputFile := flag.String("o", "", "Путь к JSON-файлу для сохранения отчёта")
+ 	flag.Parse()
+ 
+-	var targets []string
+-	if *filePath != "" {
+-		f, err := os.Open(*filePath)
+-		if err != nil {
+-			fmt.Fprintf(os.Stderr, "Ошибка файла: %v\n", err)
+-			os.Exit(1)
+-		}
+-		defer f.Close()
+-		sc := bufio.NewScanner(f)
+-		for sc.Scan() {
+-			if ip := strings.TrimSpace(sc.Text()); ip != "" {
+-				targets = append(targets, ip)
+-			}
+-		}
+-	} else if *ipsFlag != "" {
+-		targets = strings.Split(*ipsFlag, ",")
+-	} else {
+-		fmt.Fprintln(os.Stderr, "Укажите -file или -ips")
++	targets, err := loadProbeTargets(*filePath, *ipsFlag)
++	if err != nil {
++		fmt.Fprintf(os.Stderr, "Ошибка списка целей: %v\n", err)
+ 		os.Exit(1)
+ 	}
+ 
+-	if *testDPI && *targetDomain == "" {
++	if *testDPI && strings.TrimSpace(*targetDomain) == "" {
+ 		fmt.Fprintln(os.Stderr, "Ошибка: для флага -dpi необходимо указать -domain")
+ 		os.Exit(1)
+ 	}
++	if *timeout <= 0 {
++		fmt.Fprintln(os.Stderr, "Ошибка: -timeout должен быть больше нуля")
++		os.Exit(1)
++	}
++	if *workers < 1 {
++		fmt.Fprintln(os.Stderr, "Ошибка: -workers должен быть больше нуля")
++		os.Exit(1)
++	}
++	if *testThrottle && *throttleSamples < 1 {
++		fmt.Fprintln(os.Stderr, "Ошибка: -throttle-samples должен быть больше нуля")
++		os.Exit(1)
++	}
++	if *throttleInterval < 0 {
++		fmt.Fprintln(os.Stderr, "Ошибка: -throttle-interval не может быть отрицательным")
++		os.Exit(1)
++	}
+ 
+-	ports := []int{}
+-	for _, p := range strings.Split(*portsFlag, ",") {
+-		var port int
+-		fmt.Sscanf(strings.TrimSpace(p), "%d", &port)
+-		if port > 0 {
+-			ports = append(ports, port)
++	var ports []int
++	if strings.TrimSpace(*portsFlag) != "" {
++		ports, err = parsePortList(*portsFlag)
++		if err != nil {
++			fmt.Fprintf(os.Stderr, "Ошибка списка портов: %v\n", err)
++			os.Exit(1)
+ 		}
+ 	}
++	jobsList, err := expandProbeJobs(targets, ports)
++	if err != nil {
++		fmt.Fprintf(os.Stderr, "Ошибка формирования проверок: %v\n", err)
++		os.Exit(1)
++	}
+ 
+-	fmt.Fprintf(os.Stderr, "🔍 Анализ %d адресов × %d портов\n", len(targets), len(ports))
++	fmt.Fprintf(os.Stderr, "🔍 Анализ %d целей, %d сетевых проверок\n", len(targets), len(jobsList))
+ 	if *testDPI {
+ 		fmt.Fprintf(os.Stderr, "🛡  DPI-анализ: std lib vs uTLS (Chrome 120) для домена: %s\n", *targetDomain)
+ 	}
+@@ -455,15 +647,6 @@ func main() {
+ 		throttleInterval: *throttleInterval,
+ 	}
+ 
+-	if *workers < 1 {
+-		fmt.Fprintln(os.Stderr, "Ошибка: -workers должен быть больше нуля")
+-		os.Exit(1)
+-	}
+-
+-	type probeJob struct {
+-		ip   string
+-		port int
+-	}
+ 	jobs := make(chan probeJob, *workers)
+ 	results := make(chan ProbeResult, *workers)
+ 	var wg sync.WaitGroup
+@@ -480,10 +663,8 @@ func main() {
+ 		}()
+ 	}
+ 	go func() {
+-		for _, ip := range targets {
+-			for _, port := range ports {
+-				jobs <- probeJob{ip: ip, port: port}
+-			}
++		for _, job := range jobsList {
++			jobs <- job
+ 		}
+ 		close(jobs)
+ 		wg.Wait()
+@@ -532,8 +713,8 @@ func main() {
+ func countAnomalies(results []ProbeResult) int {
+ 	count := 0
+ 	for _, r := range results {
+-		if !r.IsAlive || r.DPI.Fingerprinted || r.DPI.BlockedByIP ||
+-			r.DPI.BlockedBySNI || r.Throttle.IsThrottled || r.IsRKNInfra {
++		if !r.IsAlive || r.DPI.TLSClientBehaviorDiff || r.DPI.SNIBehaviorDiff ||
++			r.Throttle.IsThrottled || r.IsRKNInfra {
+ 			count++
+ 		}
+ 	}
+@@ -569,13 +750,13 @@ func printReport(results []ProbeResult, showDPI, showThrottle bool) {
+ 	// ===== СВОДНАЯ ТАБЛИЦА =====
+ 	fmt.Println()
+ 	fmt.Println("\033[1;36m═══════════════════════════════════════════════════════════════════════════════════\033[0m")
+-	fmt.Println("\033[1;36m  СВОДНЫЙ ОТЧЁТ ПО ДОСТУПНОСТИ И МЕХАНИЗМАМ БЛОКИРОВОК\033[0m")
++	fmt.Println("\033[1;36m  СВОДНЫЙ ОТЧЁТ ПО ДОСТУПНОСТИ И СЕТЕВЫМ НАБЛЮДЕНИЯМ\033[0m")
+ 	fmt.Println("\033[1;36m═══════════════════════════════════════════════════════════════════════════════════\033[0m")
+ 	fmt.Println()
+ 
+ 	// Заголовки колонок (без ANSI, чтобы ширина была предсказуемой)
+ 	fmt.Printf(" %-15s │ %-4s │ %-5s │ %-8s │ %-28s │ %s\n",
+-		"IP", "PORT", "STATE", "LATENCY", "DIAGNOSIS", "OSINT")
++		"IP", "PORT", "STATE", "TCP LAT", "DIAGNOSIS", "OSINT")
+ 	fmt.Println(strings.Repeat("─", 15) + "─┼─" + strings.Repeat("─", 4) +
+ 		"─┼─" + strings.Repeat("─", 5) + "─┼─" + strings.Repeat("─", 8) +
+ 		"─┼─" + strings.Repeat("─", 28) + "─┼─" + strings.Repeat("─", 30))
+@@ -590,7 +771,7 @@ func printReport(results []ProbeResult, showDPI, showThrottle bool) {
+ 		}
+ 
+ 		// LATENCY
+-		latency := fmt.Sprintf("%.0f ms", r.TotalMs)
++		latency := fmt.Sprintf("%.1f ms", r.TCPHandshakeMs)
+ 
+ 		// DIAGNOSIS
+ 		diag := buildDiagnosis(r, showDPI, showThrottle)
+@@ -613,7 +794,7 @@ func printReport(results []ProbeResult, showDPI, showThrottle bool) {
+ 	if len(anomalies) > 0 {
+ 		fmt.Println()
+ 		fmt.Println("\033[1;33m═══════════════════════════════════════════════════════════════════════════════════\033[0m")
+-		fmt.Printf("\033[1;33m  ⚠  ОБНАРУЖЕНО АНОМАЛИЙ: %d\033[0m\n", len(anomalies))
++		fmt.Printf("\033[1;33m  ⚠  РЕЗУЛЬТАТОВ ДЛЯ ДОПОЛНИТЕЛЬНОЙ ПРОВЕРКИ: %d\033[0m\n", len(anomalies))
+ 		fmt.Println("\033[1;33m═══════════════════════════════════════════════════════════════════════════════════\033[0m")
+ 
+ 		for _, r := range anomalies {
+@@ -635,17 +816,11 @@ func buildDiagnosis(r ProbeResult, showDPI, showThrottle bool) string {
+ 	}
+ 
+ 	if showDPI {
+-		if r.DPI.Fingerprinted {
+-			parts = append(parts, "\033[33m[JA3-FP]\033[0m")
++		if r.DPI.TLSClientBehaviorDiff {
++			parts = append(parts, "\033[33m[TLS-CLIENT-DIFF]\033[0m")
+ 		}
+-		if r.DPI.UTLSSuccess && !r.DPI.StdTLSSuccess {
+-			parts = append(parts, "\033[36m[uTLS-OK]\033[0m")
+-		}
+-		if r.DPI.BlockedBySNI {
+-			parts = append(parts, "\033[31m[SNI-BLK]\033[0m")
+-		}
+-		if r.DPI.BlockedByIP {
+-			parts = append(parts, "\033[31m[IP-BLK]\033[0m")
++		if r.DPI.SNIBehaviorDiff {
++			parts = append(parts, "\033[36m[SNI-BEHAVIOR-DIFF]\033[0m")
+ 		}
+ 	}
+ 
+@@ -678,8 +853,8 @@ func buildOSINT(r ProbeResult) string {
+ func filterAnomalies(results []ProbeResult) []ProbeResult {
+ 	var out []ProbeResult
+ 	for _, r := range results {
+-		if !r.IsAlive || r.DPI.Fingerprinted || r.DPI.BlockedByIP ||
+-			r.DPI.BlockedBySNI || r.Throttle.IsThrottled || r.IsRKNInfra {
++		if !r.IsAlive || r.DPI.TLSClientBehaviorDiff || r.DPI.SNIBehaviorDiff ||
++			r.Throttle.IsThrottled || r.IsRKNInfra {
+ 			out = append(out, r)
+ 		}
+ 	}
+@@ -706,21 +881,15 @@ func printAnomalyCard(r ProbeResult, showDPI, showThrottle bool) {
+ 	fmt.Printf("  \033[1;37m│\033[0m\n")
+ 	fmt.Printf("  \033[1;37m│\033[0m  \033[1;33mДиагноз:\033[0m %s\n", buildDiagnosis(r, showDPI, showThrottle))
+ 
+-	// Детали DPI
+-	if showDPI && (r.DPI.Fingerprinted || r.DPI.BlockedBySNI || r.DPI.BlockedByIP) {
++	// DPI observations: a difference is not proof of traffic filtering.
++	if showDPI && (r.DPI.TLSClientBehaviorDiff || r.DPI.SNIBehaviorDiff) {
+ 		fmt.Printf("  \033[1;37m│\033[0m\n")
+-		fmt.Printf("  \033[1;37m│\033[0m  \033[1;33mМеханизм блокировки:\033[0m\n")
+-		if r.DPI.BlockedByIP {
+-			fmt.Printf("  \033[1;37m│\033[0m    • \033[31mL3/L4 IP-block\033[0m — пакеты дропаются по IP (ТСПУ/фаервол)\n")
+-			fmt.Printf("  \033[1;37m│\033[0m      → Обход: смена IP, туннелирование (WireGuard/Shadowsocks)\n")
+-		}
+-		if r.DPI.BlockedBySNI {
+-			fmt.Printf("  \033[1;37m│\033[0m    • \033[31mL7 SNI-block\033[0m — DPI анализирует Server Name Indication\n")
+-			fmt.Printf("  \033[1;37m│\033[0m      → Обход: ECH (Encrypted Client Hello), DoH-проксирование\n")
++		fmt.Printf("  \033[1;37m│\033[0m  \033[1;33mНаблюдения DPI (не доказательство блокировки):\033[0m\n")
++		if r.DPI.TLSClientBehaviorDiff {
++			fmt.Printf("  \033[1;37m│\033[0m    • Результаты TLS handshake различаются для stdlib и uTLS.\n")
+ 		}
+-		if r.DPI.Fingerprinted {
+-			fmt.Printf("  \033[1;37m│\033[0m    • \033[33mJA3/JA4 fingerprint\033[0m — ИИ ловит отпечаток Go TLS\n")
+-			fmt.Printf("  \033[1;37m│\033[0m      → Обход: uTLS (HelloChrome_120), рандомизация ClientHello\n")
++		if r.DPI.SNIBehaviorDiff {
++			fmt.Printf("  \033[1;37m│\033[0m    • Результаты TLS handshake различаются при наличии и отсутствии SNI.\n")
+ 		}
+ 	}
+ 
+@@ -737,35 +906,28 @@ func printAnomalyCard(r ProbeResult, showDPI, showThrottle bool) {
+ 
+ 	// Рекомендация по обходу
+ 	fmt.Printf("  \033[1;37m│\033[0m\n")
+-	fmt.Printf("  \033[1;37m└─\033[0m  \033[1;32mРекомендация:\033[0m %s\n", recommendBypass(r))
++	fmt.Printf("  \033[1;37m└─\033[0m  \033[1;32mРекомендация:\033[0m %s\n", recommendNextStep(r))
+ }
+ 
+-func recommendBypass(r ProbeResult) string {
+-	if r.DPI.BlockedByIP {
+-		return "Использовать туннель с обфускацией (VLESS Reality, WireGuard + obfs)"
+-	}
+-	if r.DPI.BlockedBySNI {
+-		return "Включить ECH или проксировать через DoH/HTTPS-прокси"
++func recommendNextStep(r ProbeResult) string {
++	if !r.IsAlive {
++		return fmt.Sprintf("Хост недоступен (%s). Проверить маршрут, ACL и состояние удалённого порта", r.ErrorType)
+ 	}
+-	if r.DPI.Fingerprinted {
+-		return "Заменить std crypto/tls на uTLS с HelloChrome_120"
++	if r.DPI.TLSClientBehaviorDiff || r.DPI.SNIBehaviorDiff {
++		return "Повторить тест с нескольких сетей и проверить TLS-сертификат/виртуальный хост; различие само по себе не доказывает блокировку"
+ 	}
+ 	if r.Throttle.IsThrottled {
+-		return "Перейти на QUIC/HTTP3 или использовать обфусцированный транспорт"
+-	}
+-	if !r.IsAlive {
+-		return fmt.Sprintf("Хост недоступен (%s). Проверить маршрутизацию", r.ErrorType)
++		return "Повторить серию измерений в другое время и сравнить с контрольным адресом"
+ 	}
+-	return "Блокировок не обнаружено"
++	return "Явных проблем в выполненных проверках не обнаружено"
+ }
+ 
+ func printStats(results []ProbeResult) {
+ 	total := len(results)
+ 	up := 0
+ 	down := 0
+-	fingerprinted := 0
+-	sniBlocked := 0
+-	ipBlocked := 0
++	tlsClientDiff := 0
++	sniBehaviorDiff := 0
+ 	throttled := 0
+ 
+ 	for _, r := range results {
+@@ -774,31 +936,33 @@ func printStats(results []ProbeResult) {
+ 		} else {
+ 			down++
+ 		}
+-		if r.DPI.Fingerprinted {
+-			fingerprinted++
++		if r.DPI.TLSClientBehaviorDiff {
++			tlsClientDiff++
+ 		}
+-		if r.DPI.BlockedBySNI {
+-			sniBlocked++
+-		}
+-		if r.DPI.BlockedByIP {
+-			ipBlocked++
++		if r.DPI.SNIBehaviorDiff {
++			sniBehaviorDiff++
+ 		}
+ 		if r.Throttle.IsThrottled {
+ 			throttled++
+ 		}
+ 	}
+ 
++	var upPct, downPct float64
++	if total > 0 {
++		upPct = float64(up) / float64(total) * 100
++		downPct = float64(down) / float64(total) * 100
++	}
++
+ 	fmt.Println()
+ 	fmt.Println("\033[1;36m═══════════════════════════════════════════════════════════════════════════════════\033[0m")
+ 	fmt.Println("\033[1;36m  СТАТИСТИКА\033[0m")
+ 	fmt.Println("\033[1;36m═══════════════════════════════════════════════════════════════════════════════════\033[0m")
+ 	fmt.Printf("  Всего проверок:  %d\n", total)
+-	fmt.Printf("  \033[32mДоступно (UP):\033[0m   %d  (%.0f%%)\n", up, float64(up)/float64(total)*100)
+-	fmt.Printf("  \033[31mНедоступно:\033[0m      %d  (%.0f%%)\n", down, float64(down)/float64(total)*100)
++	fmt.Printf("  \033[32mДоступно (UP):\033[0m   %d  (%.0f%%)\n", up, upPct)
++	fmt.Printf("  \033[31mНедоступно:\033[0m      %d  (%.0f%%)\n", down, downPct)
+ 	fmt.Println()
+-	fmt.Printf("  \033[33mJA3/JA4 fingerprint:\033[0m %d\n", fingerprinted)
+-	fmt.Printf("  \033[31mSNI-block:\033[0m           %d\n", sniBlocked)
+-	fmt.Printf("  \033[31mIP-block:\033[0m             %d\n", ipBlocked)
+-	fmt.Printf("  \033[35mThrottled:\033[0m            %d\n", throttled)
++	fmt.Printf("  \033[33mTLS client behavior diff:\033[0m %d\n", tlsClientDiff)
++	fmt.Printf("  \033[36mSNI behavior diff:\033[0m        %d\n", sniBehaviorDiff)
++	fmt.Printf("  \033[35mThrottled:\033[0m                %d\n", throttled)
+ 	fmt.Println()
+ }
