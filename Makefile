@@ -55,7 +55,7 @@ server: build-server
 	@./$(SERVER_NAME) -config config.yaml
 
 agent: build-agent
-	@./$(AGENT_NAME) -config deploy/agent.yaml
+	@./$(AGENT_NAME) -config deploy/agent-config.yaml
 
 notify: build-all
 	@./scripts/check_and_notify.sh

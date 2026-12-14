@@ -290,6 +290,12 @@ func (a *agentRuntime) deliverJobResult(ctx context.Context, spoolPath string, p
 			_ = os.Remove(spoolPath)
 			return fmt.Errorf("server rejected stale job result with HTTP %d: %s", statusErr.StatusCode, statusErr.Body)
 		}
+		if errors.As(err, &statusErr) && (statusErr.StatusCode == http.StatusUnprocessableEntity || statusErr.StatusCode == http.StatusRequestEntityTooLarge) {
+			// Retrying cannot help; keep the file for inspection outside the replay set.
+			if renameErr := os.Rename(spoolPath, spoolPath+".rejected"); renameErr != nil {
+				return fmt.Errorf("quarantine rejected result: %w", renameErr)
+			}
+		}
 		return err
 	}
 	if err := os.Remove(spoolPath); err != nil && !errors.Is(err, os.ErrNotExist) {

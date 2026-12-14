@@ -142,13 +142,19 @@ func (b *Bot) pollLoop(ctx context.Context) {
 }
 
 func (b *Bot) handleMessage(ctx context.Context, m *Message) {
-	if m.From == nil || !b.cfg.IsAdmin(m.From.ID) {
+	if m.From == nil {
+		return
+	}
+	if !b.cfg.IsAdmin(m.From.ID) {
 		log.Printf("⛔ Отклонён доступ от user_id=%d", m.From.ID)
 		_ = b.tg.SendMessage(ctx, m.Chat.ID, "⛔ Доступ запрещён. Ваш ID: <code>"+strconv.FormatInt(m.From.ID, 10)+"</code>")
 		return
 	}
 
 	fields := strings.Fields(m.Text)
+	if len(fields) == 0 {
+		return
+	}
 	cmd := strings.TrimPrefix(fields[0], "/")
 	if at := strings.Index(cmd, "@"); at > 0 {
 		cmd = cmd[:at]
@@ -166,7 +172,8 @@ func (b *Bot) handleMessage(ctx context.Context, m *Message) {
 	case "del", "rm", "delete":
 		b.cmdDel(ctx, m, args, actor)
 	case "check":
-		b.cmdCheck(ctx, m)
+		// Scans take minutes; keep polling other commands meanwhile.
+		go b.cmdCheck(ctx, m)
 	case "last":
 		b.cmdLast(ctx, m)
 	case "stats":
@@ -273,7 +280,27 @@ func (b *Bot) cmdCheck(ctx context.Context, m *Message) {
 		b.reply(ctx, m, "❌ Ошибка проверки: "+esc(err.Error()))
 		return
 	}
+	b.saveReport(ctx, cur, nil)
 	b.sendReport(ctx, m.Chat.ID, cur, prev)
+}
+
+// saveReport stores a finished scan when a database is configured.
+// A nil source is discovered here.
+func (b *Bot) saveReport(ctx context.Context, report *models.Report, source *models.SourceInfo) {
+	if b.db == nil {
+		return
+	}
+	if source == nil {
+		var err error
+		if source, err = db.GetSourceInfo(ctx); err != nil {
+			log.Printf("⚠️ Не удалось определить источник проверки: %v", err)
+		}
+	}
+	if err := b.db.SaveReport(report, source); err != nil {
+		log.Printf("❌ Ошибка сохранения в БД: %v", err)
+	} else {
+		log.Println("✅ Отчёт успешно сохранён в TimescaleDB")
+	}
 }
 
 func (b *Bot) cmdLast(ctx context.Context, m *Message) {
@@ -350,13 +377,7 @@ func (b *Bot) runAndBroadcast(ctx context.Context, header string) error {
 	}
 
 	// 3. Сохраняем в БД
-	if b.db != nil {
-		if err := b.db.SaveReport(cur, source); err != nil {
-			log.Printf("❌ Ошибка сохранения в БД: %v", err)
-		} else {
-			log.Println("✅ Отчёт успешно сохранён в TimescaleDB")
-		}
-	}
+	b.saveReport(ctx, cur, source)
 
 	// 4. Обновляем датасет для ML
 	datasetPath := filepath.Join(b.cfg.ReportDir, "ml_dataset.csv")

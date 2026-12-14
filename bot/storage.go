@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"ip_checker/pkg/models"
 )
 
 type IPStore struct {
@@ -81,6 +83,10 @@ func (s *IPStore) Add(inputs []string, actor string) (added, skipped []string, e
 		}
 		if net.ParseIP(ip) == nil {
 			errs = append(errs, fmt.Sprintf("%s — некорректный IP", ip))
+			continue
+		}
+		if _, perr := models.ParseScanTarget(ip); perr != nil {
+			errs = append(errs, fmt.Sprintf("%s — нужен публичный IP", ip))
 			continue
 		}
 		if set[ip] {

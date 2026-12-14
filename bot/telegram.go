@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -62,6 +63,15 @@ type apiResponse struct {
 	} `json:"parameters"`
 }
 
+// redact removes the request URL, which contains the bot token, from transport errors.
+func (t *Telegram) redact(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return fmt.Errorf("telegram request failed: %w", urlErr.Err)
+	}
+	return err
+}
+
 func (t *Telegram) call(ctx context.Context, method string, params url.Values) (json.RawMessage, error) {
 	endpoint := fmt.Sprintf("%s/bot%s/%s", t.base, t.token, method)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(params.Encode()))
@@ -72,7 +82,7 @@ func (t *Telegram) call(ctx context.Context, method string, params url.Values) (
 
 	resp, err := t.http.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, t.redact(err)
 	}
 	defer resp.Body.Close()
 
@@ -149,7 +159,7 @@ func (t *Telegram) SendDocument(ctx context.Context, chatID int64, filename stri
 
 	resp, err := t.http.Do(req)
 	if err != nil {
-		return err
+		return t.redact(err)
 	}
 	defer resp.Body.Close()
 
