@@ -201,6 +201,17 @@ jobs:
               esac
             done
 
+            case "$archive" in
+              *_server_*)
+                test -s "$tmp"/*/config.example.yaml
+                test -s "$tmp"/*/checkrkn-server.service
+                ;;
+              *_agent_*)
+                test -s "$tmp"/*/agent-config.example.yaml
+                test -s "$tmp"/*/checkrkn-agent.service
+                ;;
+            esac
+
             rm -rf "$tmp"
             trap - EXIT
           done
