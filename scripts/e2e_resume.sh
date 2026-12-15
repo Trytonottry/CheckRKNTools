@@ -81,7 +81,22 @@ for _ in $(seq 60); do
   cat "$WORK"/spool-A/*.partial.jsonl 2>/dev/null | grep -q . && break
   sleep 1
 done
-kill -9 "$PID_A"; pkill -9 -f "$WORK/ip_checker.*spool-A" || true
+SCANNER_PID="$(ps -o pid= --ppid "$PID_A" | awk 'NR == 1 {print $1}')"
+[[ -n "$SCANNER_PID" ]] || { echo "scanner child process not found" >&2; exit 1; }
+kill -9 "$PID_A"
+
+# The scanner must not outlive its agent, even when the agent receives SIGKILL.
+for _ in $(seq 50); do
+  state="$(awk '{print $3}' "/proc/$SCANNER_PID/stat" 2>/dev/null || true)"
+  [[ -z "$state" || "$state" == "Z" ]] && break
+  sleep 0.1
+done
+state="$(awk '{print $3}' "/proc/$SCANNER_PID/stat" 2>/dev/null || true)"
+if [[ -n "$state" && "$state" != "Z" ]]; then
+  echo "scanner process $SCANNER_PID survived agent SIGKILL" >&2
+  exit 1
+fi
+
 before=$(cat "$WORK"/spool-A/*.partial.jsonl | wc -l)
 echo "agent A killed after $before journaled results"
 
