@@ -16,6 +16,9 @@ var scanJobsMigration string
 //go:embed migrations/003_verdicts.sql
 var verdictsMigration string
 
+//go:embed migrations/004_observations.sql
+var observationsMigration string
+
 const schemaMigrationLockKey int64 = 0x43484B524E
 
 type schemaMigration struct {
@@ -37,6 +40,7 @@ func (s *TSDBStore) applyMigrations(ctx context.Context) error {
 		{version: "001_agent_registry", sql: agentRegistryMigration},
 		{version: "002_scan_jobs", sql: scanJobsMigration},
 		{version: "003_verdicts", sql: verdictsMigration},
+		{version: "004_observations", sql: observationsMigration},
 	}
 	for _, migration := range migrations {
 		if err := s.applyMigration(ctx, migration); err != nil {

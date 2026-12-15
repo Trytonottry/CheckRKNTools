@@ -17,7 +17,7 @@ import (
 const (
 	schedulerInterval       = 15 * time.Second
 	schedulerCatchUpWindow  = 10 * time.Minute
-	schedulerAgentOnlineTTL = 15 * time.Minute
+	schedulerAgentOnlineTTL = 24 * time.Hour
 )
 
 // runScheduler creates immutable batches for every active agent and schedule slot.

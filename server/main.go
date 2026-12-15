@@ -371,6 +371,7 @@ func runJobsAdminCommand(store *db.TSDBStore, args []string, configPath string) 
 		speedURL := fs.String("speed-url", "", "Download URL to test for throttling")
 		speedControlURL := fs.String("speed-control-url", "", "Control download URL")
 		runTimeout := fs.String("run-timeout", "30m", "Maximum job runtime")
+		anyAgent := fs.Bool("any", false, "Without --agent-id, give the job to one agent instead of each")
 		_ = fs.String("config", configPath, "Path to config.yaml")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
@@ -385,18 +386,35 @@ func runJobsAdminCommand(store *db.TSDBStore, args []string, configPath string) 
 		}
 		spec := profileSpec(*profile, targets, ports, *domain, *timeout, *workers, *runTimeout)
 		spec.ControlDomain, spec.SpeedURL, spec.SpeedControlURL = *controlDomain, *speedURL, *speedControlURL
-		jobID, created, err := store.CreateScanJob(context.Background(), spec, *agentID, "", "local-admin")
-		if err != nil {
-			return err
+		agentIDs := []string{*agentID}
+		if *agentID == "" && !*anyAgent {
+			agents, err := store.ListAgents(context.Background())
+			if err != nil {
+				return err
+			}
+			agentIDs = nil
+			for _, agent := range agents {
+				if agentEligibleForScheduling(agent, time.Now().UTC()) {
+					agentIDs = append(agentIDs, agent.ID)
+				}
+			}
+			if len(agentIDs) == 0 {
+				return errors.New("no active agents seen in the last 24h")
+			}
 		}
-		if !created {
-			return errors.New("job was not created")
-		}
-		fmt.Printf("Scan job created: %s\nTargets: %d\nPorts: %v\nProfile: %s\n", jobID, len(targets), ports, spec.Profile)
-		if *agentID == "" {
-			fmt.Println("Target: next eligible active agent")
-		} else {
-			fmt.Printf("Target agent: %s\n", *agentID)
+		for _, id := range agentIDs {
+			jobID, created, err := store.CreateScanJob(context.Background(), spec, id, "", "local-admin")
+			if err != nil {
+				return err
+			}
+			if !created {
+				return errors.New("job was not created")
+			}
+			target := id
+			if target == "" {
+				target = "next eligible active agent"
+			}
+			fmt.Printf("Scan job created: %s\nTargets: %d\nPorts: %v\nProfile: %s\nTarget agent: %s\n", jobID, len(targets), ports, spec.Profile, target)
 		}
 		return nil
 	case "list":
@@ -566,7 +584,7 @@ func (a *api) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var heartbeat models.AgentHeartbeat
-	if err := decodeJSON(w, r, &heartbeat); err != nil {
+	if err := decodeReport(w, r, &heartbeat); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
@@ -646,7 +664,7 @@ func (a *api) handleJobComplete(w http.ResponseWriter, r *http.Request) {
 	}
 	jobID := r.PathValue("jobID")
 	var payload models.ReportPayload
-	if err := decodeJSON(w, r, &payload); err != nil {
+	if err := decodeReport(w, r, &payload); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
@@ -743,7 +761,7 @@ func (a *api) handleReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var payload models.ReportPayload
-	if err := decodeJSON(w, r, &payload); err != nil {
+	if err := decodeReport(w, r, &payload); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
@@ -789,9 +807,20 @@ func (a *api) authenticate(w http.ResponseWriter, r *http.Request) (*db.AgentRec
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, destination any) error {
+	return decodeBody(w, r, destination, true)
+}
+
+// decodeReport ignores unknown fields so a newer agent can still deliver.
+func decodeReport(w http.ResponseWriter, r *http.Request, destination any) error {
+	return decodeBody(w, r, destination, false)
+}
+
+func decodeBody(w http.ResponseWriter, r *http.Request, destination any, strict bool) error {
 	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
 	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
+	if strict {
+		decoder.DisallowUnknownFields()
+	}
 	if err := decoder.Decode(destination); err != nil {
 		return err
 	}

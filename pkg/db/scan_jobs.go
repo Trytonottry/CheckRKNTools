@@ -115,22 +115,38 @@ func (s *TSDBStore) ClaimNextScanJob(ctx context.Context, agentID string) (*mode
 		return nil, ErrAgentNotFound
 	}
 
-	var hasActiveJob bool
-	if err := tx.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM scan_jobs
-			WHERE assigned_agent_id = $1
-			  AND status IN ('leased', 'running')
-			  AND lease_expires_at > NOW()
-		)
-	`, agentID).Scan(&hasActiveJob); err != nil {
+	// An agent runs one job at a time, so one that polls while holding a lease
+	// has restarted: hand the same attempt back so it can resume.
+	var active models.ScanJob
+	var activeSpec []byte
+	err = tx.QueryRow(ctx, `
+		SELECT id::text, spec, attempt_count, lease_expires_at FROM scan_jobs
+		WHERE assigned_agent_id = $1
+		  AND status IN ('leased', 'running')
+		  AND lease_expires_at > NOW()
+		LIMIT 1
+	`, agentID).Scan(&active.ID, &activeSpec, &active.Attempt, &active.LeaseExpiresAt)
+	switch {
+	case err == nil:
+		if err := json.Unmarshal(activeSpec, &active.Spec); err != nil {
+			return nil, fmt.Errorf("decode scan job %s: %w", active.ID, err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return nil, fmt.Errorf("commit re-issued job: %w", err)
+		}
+		return &active, nil
+	case !errors.Is(err, pgx.ErrNoRows):
 		return nil, fmt.Errorf("check existing agent lease: %w", err)
 	}
-	if hasActiveJob {
-		if err := tx.Commit(ctx); err != nil {
-			return nil, fmt.Errorf("commit existing agent lease check: %w", err)
-		}
-		return nil, nil
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE scan_jobs
+		SET status = 'cancelled', completed_at = NOW(),
+		    failure_reason = 'expired before an agent picked it up'
+		WHERE status = 'queued' AND schedule_key IS NOT NULL
+		  AND scheduled_for <= NOW() - INTERVAL '12 hours'
+	`); err != nil {
+		return nil, fmt.Errorf("expire stale scheduled jobs: %w", err)
 	}
 
 	if _, err := tx.Exec(ctx, `

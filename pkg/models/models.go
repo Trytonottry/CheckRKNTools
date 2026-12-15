@@ -47,16 +47,18 @@ type ProbeResult struct {
 	DPI      DPIAnalysis      `json:"dpi_analysis,omitempty"`
 	Throttle ThrottleAnalysis `json:"throttle_analysis,omitempty"`
 
-	ReverseDNS    string `json:"reverse_dns,omitempty"`
-	Country       string `json:"country,omitempty"`
-	ASN           uint   `json:"asn,omitempty"`
-	ASNOrg        string `json:"asn_org,omitempty"`
-	WhoisNetName  string `json:"whois_net_name,omitempty"`
-	WhoisOrg      string `json:"whois_org,omitempty"`
-	IsRKNInfra    bool   `json:"is_rkn_infra,omitempty"`
-	HTTPStatus    int    `json:"http_status,omitempty"`
-	HTTPBlockPage bool   `json:"http_block_page,omitempty"`
-	Verdict       string `json:"verdict,omitempty"`
+	ReverseDNS         string     `json:"reverse_dns,omitempty"`
+	Country            string     `json:"country,omitempty"`
+	ASN                uint       `json:"asn,omitempty"`
+	ASNOrg             string     `json:"asn_org,omitempty"`
+	WhoisNetName       string     `json:"whois_net_name,omitempty"`
+	WhoisOrg           string     `json:"whois_org,omitempty"`
+	IsRKNInfra         bool       `json:"is_rkn_infra,omitempty"`
+	ObservedAt         *time.Time `json:"observed_at,omitempty"`
+	MethodologyVersion string     `json:"methodology_version,omitempty"`
+	HTTPStatus         int        `json:"http_status,omitempty"`
+	HTTPBlockPage      bool       `json:"http_block_page,omitempty"`
+	Verdict            string     `json:"verdict,omitempty"`
 }
 
 // ============== Отчёты ==============

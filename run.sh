@@ -65,7 +65,7 @@ create_scan_job() {
     local target_file agent_id profile ports domain timeout workers run_timeout
     read -r -p "Target file [ips.txt]: " target_file
     target_file="${target_file:-ips.txt}"
-    read -r -p "Target agent UUID (blank = any active agent): " agent_id
+    read -r -p "Target agent UUID (blank = every active agent): " agent_id
     read -r -p "Profile [quick/standard/full] (quick): " profile
     profile="${profile:-quick}"
     read -r -p "Ports [443]: " ports
