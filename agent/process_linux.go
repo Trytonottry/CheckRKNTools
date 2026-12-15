@@ -13,7 +13,7 @@ import (
 // CommandContext's default cancellation only kills the direct child; killing
 // the group also prevents helper processes from surviving an interrupted job.
 func configureCommandCancellation(command *exec.Cmd) {
-	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	command.Cancel = func() error {
 		if command.Process == nil || command.ProcessState != nil {
 			return os.ErrProcessDone
