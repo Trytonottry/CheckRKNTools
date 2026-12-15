@@ -35,6 +35,14 @@ This document lists gaps that remain in the current implementation. It does not 
 
 The current JSONB model is useful for selected raw fields but should not be described as a complete universal observation store.
 
+### Notes on external list sources (checked 2026-12-15)
+
+For the dataset registry, keep the source revision and snapshot date with every import; these facts come from the repositories themselves:
+
+- `hxehex/russia-mobile-internet-whitelist` (MIT, last commit 2026-07-24, `fad3653`): 910 domains, 141,664 IPs, 30,228 CIDRs. Over five months old, so treat it as a dated snapshot, not a live list.
+- `kort0881/russia-whitelist` (MIT for its own material): `data/upstream/` is a daily mirror of the repository above (identical entries, source commit recorded in each header). The two are **one source, not two independent confirmations**. Its own `whitelist.txt` holds 25 hand-maintained entries.
+- `bol-van/zapret2` is a DPI-circumvention tool; it ships no whitelist data, and its `blockcheck2` lists are strategy parameters, not measurement targets. It is only useful as a catalogue of upstream block-list sources (antifilter, Re-filter, antizapret); each has its own licence terms, which are not inherited from `zapret2`'s MIT licence.
+
 ## 3. Target model and experiment policy
 
 Distributed job targets are currently IP-oriented, optionally with a port. Domain targets, CIDR ranges as first-class inputs, dataset-backed target sets, and a managed allowlist are not implemented as a unified model.
