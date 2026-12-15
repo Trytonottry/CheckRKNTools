@@ -113,7 +113,7 @@ jobs:
               file "$OUT/$BIN"
             done
 
-            tar -C dist -czf "dist/${DIR}.tar.gz" "$DIR"
+            tar -C dist -czf "${DIR}.tar.gz" "$DIR"
           done
 
           cd dist
