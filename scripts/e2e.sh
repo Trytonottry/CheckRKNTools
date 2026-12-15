@@ -74,6 +74,8 @@ for _ in $(seq 48); do
     query() { psql "$TEST_DB_URL" -tAc "$1"; }
     [[ "$(query "SELECT COUNT(*) FROM results WHERE ip IN ('1.1.1.1','8.8.8.8','9.9.9.9') AND verdict <> ''")" -ge 3 ]]
     [[ "$(query 'SELECT COUNT(*) FROM scans WHERE speed_control_kbps IS NOT NULL')" -ge 1 ]]
+    # Target and control are the same URL, so this must not look throttled.
+    [[ "$(query 'SELECT COUNT(*) FROM scans WHERE speed_throttled')" -eq 0 ]]
     query "SELECT ip, verdict FROM results ORDER BY time DESC LIMIT 3"
     query 'SELECT speed_target_kbps, speed_control_kbps, speed_throttled FROM scans WHERE speed_control_kbps IS NOT NULL'
     "$WORK/server" analyze vantage --config "$WORK/server.yaml"

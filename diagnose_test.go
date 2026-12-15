@@ -50,6 +50,15 @@ func TestProbeHTTPDetectsBlockPage(t *testing.T) {
 	}
 }
 
+func TestIsThrottled(t *testing.T) {
+	if isThrottled(170000, 1100000) {
+		t.Fatal("noise on a fast link reported as throttling")
+	}
+	if !isThrottled(500, 50000) || isThrottled(4000, 8000) {
+		t.Fatal("unexpected result for slow links")
+	}
+}
+
 func TestRunSpeedTestDetectsSlowTarget(t *testing.T) {
 	payload := bytes.Repeat([]byte("x"), 256<<10)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -68,6 +77,9 @@ func TestRunSpeedTestDetectsSlowTarget(t *testing.T) {
 	got := runSpeedTest(client, server.URL+"/slow", server.URL+"/fast", 1<<20, 10*time.Second)
 	if !got.Throttled {
 		t.Fatalf("slow target not detected: %+v", got)
+	}
+	if missing := runSpeedTest(client, "http://127.0.0.1:1/", server.URL+"/fast", 1<<20, time.Second); missing.Throttled || missing.Error == "" {
+		t.Fatalf("unreachable target must be an error, not throttling: %+v", missing)
 	}
 	if _, _, err := downloadSpeed(publicOnlyClient(), server.URL+"/fast", 1<<20, time.Second); err == nil {
 		t.Fatal("loopback address must be rejected")

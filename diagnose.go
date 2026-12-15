@@ -179,6 +179,10 @@ func overallVerdict(r ProbeResult) string {
 const (
 	speedMinBytes      = 64 << 10
 	speedThrottleRatio = 0.25
+	// Small files on fast links vary severalfold between runs, so a target
+	// this fast is never reported as throttled.
+	speedFastKbps = 10000
+	speedSamples  = 3
 )
 
 type SpeedTest struct {
@@ -237,36 +241,48 @@ func downloadSpeed(client *http.Client, rawURL string, limit int64, timeout time
 	return float64(n) * 8 / 1000 / seconds, n, err
 }
 
+func isThrottled(targetKbps, controlKbps float64) bool {
+	return targetKbps < speedFastKbps && targetKbps < controlKbps*speedThrottleRatio
+}
+
+// bestSpeed keeps the fastest of several downloads to smooth out noise.
+func bestSpeed(client *http.Client, rawURL string, limit int64, timeout time.Duration) (kbps float64, n int64, err error) {
+	for i := 0; i < speedSamples; i++ {
+		sampleKbps, sampleBytes, sampleErr := downloadSpeed(client, rawURL, limit, timeout)
+		if i == 0 || (sampleBytes >= speedMinBytes && sampleKbps > kbps) || sampleBytes > n && n < speedMinBytes {
+			kbps, n, err = sampleKbps, sampleBytes, sampleErr
+		}
+		// A stalled or refused download would only repeat the full timeout.
+		if sampleErr != nil {
+			break
+		}
+	}
+	return kbps, n, err
+}
+
 // runSpeedTest compares the target download with a control download from the
 // same network.
 func runSpeedTest(client *http.Client, target, control string, limit int64, timeout time.Duration) *SpeedTest {
 	result := &SpeedTest{URL: target, ControlURL: control}
-	controlKbps, controlBytes, controlErr := downloadSpeed(client, control, limit, timeout)
+	controlKbps, controlBytes, controlErr := bestSpeed(client, control, limit, timeout)
 	result.ControlKbps = controlKbps
 	if controlBytes < speedMinBytes {
 		result.Error = fmt.Sprintf("control download unusable (%d bytes, %v)", controlBytes, controlErr)
 		return result
 	}
-	targetKbps, targetBytes, targetErr := downloadSpeed(client, target, limit, timeout)
+	targetKbps, targetBytes, targetErr := bestSpeed(client, target, limit, timeout)
 	result.TargetKbps = targetKbps
 	if targetErr != nil {
 		result.Error = targetErr.Error()
 	}
-	// A short but complete response cannot be compared.
-	if targetBytes < speedMinBytes && targetErr == nil {
-		result.Error = fmt.Sprintf("target file is smaller than %d bytes", speedMinBytes)
+	// Nothing received: a refusal or an HTTP error, not a slow transfer.
+	// A short but complete response cannot be compared either.
+	if targetBytes == 0 || (targetBytes < speedMinBytes && targetErr == nil) {
+		if result.Error == "" {
+			result.Error = fmt.Sprintf("target file is smaller than %d bytes", speedMinBytes)
+		}
 		return result
 	}
-	result.Throttled = targetKbps < controlKbps*speedThrottleRatio
+	result.Throttled = isThrottled(targetKbps, controlKbps)
 	return result
-}
-
-// checkUTLS and checkStdTLS report a single handshake with a Chrome or a Go
-// ClientHello. The timeout covers both connect and handshake.
-func checkUTLS(ip string, port int, sni string, timeout time.Duration) bool {
-	return handshakeOnce(ip, port, sni, true, timeout) == outcomeOK
-}
-
-func checkStdTLS(ip string, port int, sni string, timeout time.Duration) bool {
-	return handshakeOnce(ip, port, sni, false, timeout) == outcomeOK
 }
