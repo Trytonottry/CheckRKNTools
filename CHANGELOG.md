@@ -7,6 +7,13 @@ The changelog is curated from the Git commit history. Release sections describe 
 ## [Unreleased]
 
 ### Documentation
+- Updated the agent deployment guide, architecture audit, module gap analysis, and implementation plan to reflect the current server/agent implementation.
+- Reworked the Russian README to match the English guide and use read-only Go build/test commands instead of Makefile targets that run `go mod tidy`.
+
+### Build and release
+- Added the server and agent systemd units and role-specific configuration templates to their respective release archives.
+- Extended release validation to require the deployment files in the extracted archives.
+
 - Added an English project README and preserved the Russian documentation as `README.ru.md`.
 - Added contributor guidelines in `CONTRIBUTING.md`.
 - Corrected the documented `gofmt` command to target changed files.
