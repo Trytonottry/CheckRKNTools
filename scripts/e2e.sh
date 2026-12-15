@@ -28,6 +28,7 @@ database:
   url: "$TEST_DB_URL"
 server:
   listen_addr: "127.0.0.1:18080"
+  metrics_listen_addr: "127.0.0.1:19091"
 job_scheduler:
   enabled: true
   target_file: "scheduled.txt"
@@ -61,13 +62,22 @@ EOF
 PIDS+=($!)
 
 "$WORK/server" jobs create --config "$WORK/server.yaml" --ips 1.1.1.1,8.8.8.8 \
-  --profile standard --domain one.one.one.one
+  --profile standard --domain one.one.one.one \
+  --speed-url 'https://speed.cloudflare.com/__down?bytes=1000000' \
+  --speed-control-url 'https://speed.cloudflare.com/__down?bytes=1000000'
 
 # One manual job and one scheduled job must both complete.
 for _ in $(seq 48); do
   jobs="$("$WORK/server" jobs list --config "$WORK/server.yaml")"
   if [[ "$(awk '$3 == "completed"' <<<"$jobs" | wc -l)" -ge 2 ]]; then
     echo "$jobs"
+    query() { psql "$TEST_DB_URL" -tAc "$1"; }
+    [[ "$(query "SELECT COUNT(*) FROM results WHERE ip IN ('1.1.1.1','8.8.8.8','9.9.9.9') AND verdict <> ''")" -ge 3 ]]
+    [[ "$(query 'SELECT COUNT(*) FROM scans WHERE speed_control_kbps IS NOT NULL')" -ge 1 ]]
+    query "SELECT ip, verdict FROM results ORDER BY time DESC LIMIT 3"
+    query 'SELECT speed_target_kbps, speed_control_kbps, speed_throttled FROM scans WHERE speed_control_kbps IS NOT NULL'
+    "$WORK/server" analyze vantage --config "$WORK/server.yaml"
+    curl -fs http://127.0.0.1:19091/metrics | tee /dev/stderr | grep -q '^checkrkn_jobs{status="completed"}'
     exit 0
   fi
   sleep 5

@@ -1,0 +1,179 @@
+{
+  "uid": "checkrkn-main",
+  "title": "CheckRKNTools",
+  "schemaVersion": 39,
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "TCP latency, ms",
+      "type": "timeseries",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "checkrkn"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "checkrkn"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT time, ip || ':' || port AS metric, tcp_handshake_ms AS value FROM results WHERE $__timeFilter(time) AND is_alive ORDER BY time"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Verdicts",
+      "type": "timeseries",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "checkrkn"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "checkrkn"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT date_trunc('hour', time) AS time, verdict AS metric, COUNT(*)::float8 AS value FROM results WHERE $__timeFilter(time) AND verdict <> '' GROUP BY 1, 2 ORDER BY 1"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Blocking by provider network",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "checkrkn"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "checkrkn"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT s.source_asn, s.source_asn_org, r.verdict, COUNT(*) AS checks FROM results r JOIN scans s ON s.id = r.scan_id WHERE $__timeFilter(r.time) AND r.verdict <> 'OK' AND r.verdict <> '' GROUP BY 1, 2, 3 ORDER BY 4 DESC"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Target ASN",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "checkrkn"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 9,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "checkrkn"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT asn, asn_org, COUNT(*) FILTER (WHERE verdict <> 'OK') AS anomalies, COUNT(*) AS checks FROM results WHERE $__timeFilter(time) AND verdict <> '' GROUP BY 1, 2 ORDER BY 3 DESC"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Differences between agents (24h)",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "checkrkn"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "checkrkn"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT ip, port, ok_vantages, vantages, detail FROM vantage_comparison ORDER BY ip, port"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Download speed, kbit/s",
+      "type": "timeseries",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "checkrkn"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 18,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "checkrkn"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT time, 'target' AS metric, speed_target_kbps AS value FROM scans WHERE $__timeFilter(time) AND speed_target_kbps IS NOT NULL UNION ALL SELECT time, 'control', speed_control_kbps FROM scans WHERE $__timeFilter(time) AND speed_control_kbps IS NOT NULL ORDER BY 1"
+        }
+      ]
+    }
+  ]
+}

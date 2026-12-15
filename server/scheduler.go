@@ -144,6 +144,10 @@ func scheduledBatchSpec(cfg serverConfig, targets []string) models.ScanJobSpec {
 		cfg.Scheduler.RunTimeout,
 	)
 
+	spec.ControlDomain = cfg.Scheduler.ControlDomain
+	spec.SpeedURL = cfg.Scheduler.SpeedURL
+	spec.SpeedControlURL = cfg.Scheduler.SpeedControlURL
+
 	if cfg.Scheduler.Profile == "full" {
 		spec.ThrottleSamples = cfg.Scheduler.ThrottleSamples
 		spec.ThrottleInterval = cfg.Scheduler.ThrottleInterval

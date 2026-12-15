@@ -3,7 +3,7 @@ BINARY_NAME=ip_checker
 BOT_NAME=rkn_bot
 SERVER_NAME=checkrkn-server
 AGENT_NAME=checkrkn-agent
-GO_FILES=ip_checker.go
+GO_FILES=.
 
 .PHONY: all build deps build-bot build-server build-agent build-all run-full run-quick bot server agent notify install-cron install-systemd clean help
 

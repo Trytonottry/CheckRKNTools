@@ -55,12 +55,17 @@ type DPIAnalysis struct {
 	BlockedBySNI  bool `json:"blocked_by_sni"`
 	Fingerprinted bool `json:"fingerprinted"`
 
-	UTLSSuccess           bool `json:"utls_success"`
-	StdTLSSuccess         bool `json:"std_tls_success"`
-	StdTLSNoSNISuccess    bool `json:"std_tls_no_sni_success"`
-	TLSClientBehaviorDiff bool `json:"tls_client_behavior_diff"`
-	SNIBehaviorDiff       bool `json:"sni_behavior_diff"`
-	AllHandshakesFailed   bool `json:"all_handshakes_failed"`
+	UTLSSuccess           bool   `json:"utls_success"`
+	StdTLSSuccess         bool   `json:"std_tls_success"`
+	StdTLSNoSNISuccess    bool   `json:"std_tls_no_sni_success"`
+	TLSClientBehaviorDiff bool   `json:"tls_client_behavior_diff"`
+	SNIBehaviorDiff       bool   `json:"sni_behavior_diff"`
+	AllHandshakesFailed   bool   `json:"all_handshakes_failed"`
+	ControlSNIOutcome     string `json:"control_sni_outcome,omitempty"`
+	ChromeOutcome         string `json:"chrome_outcome,omitempty"`
+	StdOutcome            string `json:"std_outcome,omitempty"`
+	NoSNIOutcome          string `json:"no_sni_outcome,omitempty"`
+	Verdict               string `json:"verdict,omitempty"`
 }
 
 type ProbeResult struct {
@@ -75,13 +80,16 @@ type ProbeResult struct {
 	Throttle ThrottleAnalysis `json:"throttle_analysis,omitempty"`
 	DPI      DPIAnalysis      `json:"dpi_analysis,omitempty"`
 
-	ReverseDNS   string `json:"reverse_dns,omitempty"`
-	Country      string `json:"country,omitempty"`
-	ASN          uint   `json:"asn,omitempty"`
-	ASNOrg       string `json:"asn_org,omitempty"`
-	WhoisNetName string `json:"whois_net_name,omitempty"`
-	WhoisOrg     string `json:"whois_org,omitempty"`
-	IsRKNInfra   bool   `json:"is_rkn_infra,omitempty"`
+	ReverseDNS    string `json:"reverse_dns,omitempty"`
+	Country       string `json:"country,omitempty"`
+	ASN           uint   `json:"asn,omitempty"`
+	ASNOrg        string `json:"asn_org,omitempty"`
+	WhoisNetName  string `json:"whois_net_name,omitempty"`
+	WhoisOrg      string `json:"whois_org,omitempty"`
+	IsRKNInfra    bool   `json:"is_rkn_infra,omitempty"`
+	HTTPStatus    int    `json:"http_status,omitempty"`
+	HTTPBlockPage bool   `json:"http_block_page,omitempty"`
+	Verdict       string `json:"verdict,omitempty"`
 }
 
 // ============== ДИАГНОСТИКА ОШИБОК ==============
@@ -143,39 +151,6 @@ func dialTLSConn(ip string, port int, timeout time.Duration) (net.Conn, error) {
 	return conn, nil
 }
 
-// checkUTLS выполняет TLS handshake с отпечатком Chrome 120.
-// Таймаут распространяется и на handshake, а не только на TCP connect.
-func checkUTLS(ip string, port int, sni string, timeout time.Duration) bool {
-	conn, err := dialTLSConn(ip, port, timeout)
-	if err != nil {
-		return false
-	}
-	defer conn.Close()
-
-	config := &utls.Config{
-		ServerName:         sni,
-		InsecureSkipVerify: true,
-	}
-	uconn := utls.UClient(conn, config, utls.HelloChrome_120)
-	return uconn.Handshake() == nil
-}
-
-// checkStdTLS выполняет TLS handshake через стандартную библиотеку Go.
-// Таймаут распространяется и на handshake, а не только на TCP connect.
-func checkStdTLS(ip string, port int, sni string, timeout time.Duration) bool {
-	conn, err := dialTLSConn(ip, port, timeout)
-	if err != nil {
-		return false
-	}
-	defer conn.Close()
-
-	tlsConn := tls.Client(conn, &tls.Config{
-		ServerName:         sni,
-		InsecureSkipVerify: true,
-	})
-	return tlsConn.Handshake() == nil
-}
-
 // classifyDPIResults records observable differences only. A single set of
 // TLS handshakes cannot establish the cause of a failure, so legacy
 // BlockedByIP/BlockedBySNI/Fingerprinted fields deliberately remain false.
@@ -192,16 +167,21 @@ func classifyDPIResults(utlsWithSNI, stdWithSNI, stdWithoutSNI bool) DPIAnalysis
 
 // analyzeDPI compares TLS client behavior and SNI/no-SNI behavior.
 // Differences are observations, not proof of filtering or blocking.
-func analyzeDPI(ip string, port int, targetDomain string, timeout time.Duration) DPIAnalysis {
+func analyzeDPI(ip string, port int, targetDomain, controlDomain string, timeout time.Duration) DPIAnalysis {
 	if port != 443 || targetDomain == "" {
 		return DPIAnalysis{}
 	}
 
-	utlsWithSNI := checkUTLS(ip, port, targetDomain, timeout)
-	stdWithSNI := checkStdTLS(ip, port, targetDomain, timeout)
-	stdWithoutSNI := checkStdTLS(ip, port, "", timeout)
+	chrome := handshake(ip, port, targetDomain, true, timeout)
+	std := handshake(ip, port, targetDomain, false, timeout)
+	noSNI := handshake(ip, port, "", false, timeout)
+	control := handshake(ip, port, controlDomain, false, timeout)
 
-	return classifyDPIResults(utlsWithSNI, stdWithSNI, stdWithoutSNI)
+	result := classifyDPIResults(chrome == outcomeOK, std == outcomeOK, noSNI == outcomeOK)
+	result.ChromeOutcome, result.StdOutcome = chrome, std
+	result.NoSNIOutcome, result.ControlSNIOutcome = noSNI, control
+	result.Verdict = dpiVerdict(chrome, std, noSNI, control)
+	return result
 }
 
 // detectThrottling выполняет серию запросов для выявления искусственного замедления
@@ -342,6 +322,7 @@ type probeConfig struct {
 	testThrottle     bool
 	testDPI          bool
 	targetDomain     string
+	controlDomain    string
 	throttleSamples  int
 	throttleInterval time.Duration
 }
@@ -366,11 +347,15 @@ func probeIP(ip string, port int, cfg probeConfig) ProbeResult {
 
 	// 2. Продвинутый анализ
 	if res.IsAlive && port == 443 && cfg.testDPI && cfg.targetDomain != "" {
-		res.DPI = analyzeDPI(ip, port, cfg.targetDomain, cfg.timeout)
+		res.DPI = analyzeDPI(ip, port, cfg.targetDomain, cfg.controlDomain, cfg.timeout)
 	}
 
 	if res.IsAlive && cfg.testThrottle {
 		res.Throttle = detectThrottling(ip, port, cfg.throttleSamples, cfg.timeout, cfg.throttleInterval)
+	}
+
+	if res.IsAlive && (port == 80 || port == 443) && cfg.testDPI && cfg.targetDomain != "" {
+		res.HTTPStatus, res.HTTPBlockPage = probeHTTP(httpAddress(ip), cfg.targetDomain, cfg.timeout)
 	}
 
 	// 3. OSINT (параллельно)
@@ -396,6 +381,7 @@ func probeIP(ip string, port int, cfg probeConfig) ProbeResult {
 	}
 	wg.Wait()
 
+	res.Verdict = overallVerdict(res)
 	res.TotalMs = float64(time.Since(totalStart).Microseconds()) / 1000.0
 	return res
 }
@@ -567,8 +553,9 @@ type ReportMetadata struct {
 }
 
 type Report struct {
-	Metadata ReportMetadata `json:"metadata"`
-	Results  []ProbeResult  `json:"results"`
+	Metadata  ReportMetadata `json:"metadata"`
+	Results   []ProbeResult  `json:"results"`
+	SpeedTest *SpeedTest     `json:"speed_test,omitempty"`
 }
 
 func main() {
@@ -584,6 +571,11 @@ func main() {
 	testDPI := flag.Bool("dpi", false, "Анализ DPI через uTLS и SNI")
 	targetDomain := flag.String("domain", "", "Целевой домен для DPI-теста")
 
+	controlDomain := flag.String("control-domain", "example.com", "Контрольный SNI для сравнения")
+	speedURL := flag.String("speed-url", "", "URL для замера скорости (проверяемый)")
+	speedControlURL := flag.String("speed-control-url", "", "URL для замера скорости (контрольный)")
+	speedBytes := flag.Int64("speed-bytes", 2<<20, "Сколько байт скачивать при замере скорости")
+	speedTimeout := flag.Duration("speed-timeout", 15*time.Second, "Таймаут одного замера скорости")
 	doRDNS := flag.Bool("rdns", true, "Reverse DNS")
 	doWhois := flag.Bool("whois", false, "Whois запрос")
 	outputFile := flag.String("o", "", "Путь к JSON-файлу для сохранения отчёта")
@@ -645,6 +637,7 @@ func main() {
 		testThrottle:     *testThrottle,
 		testDPI:          *testDPI,
 		targetDomain:     *targetDomain,
+		controlDomain:    *controlDomain,
 		throttleSamples:  *throttleSamples,
 		throttleInterval: *throttleInterval,
 	}
@@ -678,10 +671,19 @@ func main() {
 		allResults = append(allResults, result)
 	}
 
+	var speed *SpeedTest
+	if *speedURL != "" && *speedControlURL != "" {
+		speed = runSpeedTest(publicOnlyClient(), *speedURL, *speedControlURL, *speedBytes, *speedTimeout)
+	}
+
 	duration := time.Since(startTime)
 
 	// Вывод таблицы в stdout
 	printReport(allResults, *testDPI, *testThrottle)
+	if speed != nil {
+		fmt.Printf("  Скорость: цель %.0f кбит/с, контроль %.0f кбит/с, замедление: %t %s\n",
+			speed.TargetKbps, speed.ControlKbps, speed.Throttled, speed.Error)
+	}
 
 	// Сохранение в JSON-файл, если указан путь
 	if *outputFile != "" {
@@ -700,7 +702,8 @@ func main() {
 				DurationMs: duration.Milliseconds(),
 				Anomalies:  countAnomalies(allResults),
 			},
-			Results: allResults,
+			Results:   allResults,
+			SpeedTest: speed,
 		}
 		if err := saveJSONToFile(report, *outputFile); err != nil {
 			fmt.Fprintf(os.Stderr, "❌ Ошибка сохранения JSON: %v\n", err)
@@ -715,7 +718,7 @@ func main() {
 func countAnomalies(results []ProbeResult) int {
 	count := 0
 	for _, r := range results {
-		if !r.IsAlive || r.DPI.TLSClientBehaviorDiff || r.DPI.SNIBehaviorDiff ||
+		if (r.Verdict != "" && r.Verdict != VerdictOK) || !r.IsAlive || r.DPI.TLSClientBehaviorDiff || r.DPI.SNIBehaviorDiff ||
 			r.DPI.AllHandshakesFailed || r.Throttle.IsThrottled || r.IsRKNInfra {
 			count++
 		}
@@ -833,6 +836,10 @@ func buildDiagnosis(r ProbeResult, showDPI, showThrottle bool) string {
 			r.Throttle.JitterMs, r.Throttle.PacketLossPct))
 	}
 
+	if r.Verdict != "" && r.Verdict != VerdictOK && r.IsAlive {
+		parts = append(parts, r.Verdict)
+	}
+
 	if r.IsRKNInfra {
 		parts = append(parts, "\033[41;37m[RKN-INFRA]\033[0m")
 	}
@@ -857,7 +864,7 @@ func buildOSINT(r ProbeResult) string {
 func filterAnomalies(results []ProbeResult) []ProbeResult {
 	var out []ProbeResult
 	for _, r := range results {
-		if !r.IsAlive || r.DPI.TLSClientBehaviorDiff || r.DPI.SNIBehaviorDiff ||
+		if (r.Verdict != "" && r.Verdict != VerdictOK) || !r.IsAlive || r.DPI.TLSClientBehaviorDiff || r.DPI.SNIBehaviorDiff ||
 			r.DPI.AllHandshakesFailed || r.Throttle.IsThrottled || r.IsRKNInfra {
 			out = append(out, r)
 		}

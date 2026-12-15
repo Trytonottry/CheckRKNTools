@@ -21,8 +21,8 @@ fi
 
 echo "[$(date -Is)] === Старт проверки ==="
 # Собираем, если бинарников нет или исходники новее
-if [[ ! -x ./ip_checker || ip_checker.go -nt ./ip_checker ]]; then
-  go build -ldflags="-s -w" -o ip_checker ip_checker.go
+if [[ ! -x ./ip_checker || ip_checker.go -nt ./ip_checker || diagnose.go -nt ./ip_checker ]]; then
+  go build -ldflags="-s -w" -o ip_checker .
 fi
 if [[ ! -x ./rkn_bot || -n "$(find bot -name '*.go' -newer ./rkn_bot 2>/dev/null)" ]]; then
   go build -ldflags="-s -w" -o rkn_bot ./bot

@@ -20,6 +20,9 @@ type Config struct {
 	ReportDir        string
 	Ports            string
 	Domain           string
+	ControlDomain    string
+	SpeedURL         string
+	SpeedControlURL  string
 	ProbeTimeout     time.Duration
 	RunTimeout       time.Duration
 	Workers          int
@@ -53,6 +56,9 @@ type filesFileConfig struct {
 type checkerFileConfig struct {
 	Ports            string `yaml:"ports"`
 	TargetDomain     string `yaml:"target_domain"`
+	ControlDomain    string `yaml:"control_domain"`
+	SpeedURL         string `yaml:"speed_url"`
+	SpeedControlURL  string `yaml:"speed_control_url"`
 	ProbeTimeout     string `yaml:"probe_timeout"`
 	RunTimeout       string `yaml:"run_timeout"`
 	Workers          int    `yaml:"workers"`
@@ -75,8 +81,9 @@ type databaseFileConfig struct {
 }
 
 type serverFileConfig struct {
-	ListenAddr string `yaml:"listen_addr"`
-	PublicURL  string `yaml:"public_url"`
+	ListenAddr  string `yaml:"listen_addr"`
+	PublicURL   string `yaml:"public_url"`
+	MetricsAddr string `yaml:"metrics_listen_addr"`
 }
 
 // jobSchedulerFileConfig is parsed by the control-plane server. The bot keeps
@@ -88,6 +95,9 @@ type jobSchedulerFileConfig struct {
 	Profile          string   `yaml:"profile"`
 	Ports            []int    `yaml:"ports"`
 	Domain           string   `yaml:"domain"`
+	ControlDomain    string   `yaml:"control_domain"`
+	SpeedURL         string   `yaml:"speed_url"`
+	SpeedControlURL  string   `yaml:"speed_control_url"`
 	Timeout          string   `yaml:"timeout"`
 	Workers          int      `yaml:"workers"`
 	ThrottleSamples  int      `yaml:"throttle_samples"`
@@ -170,6 +180,9 @@ func LoadConfig() (*Config, error) {
 		ReportDir:       fileCfg.Files.ReportDir,
 		Ports:           fileCfg.Checker.Ports,
 		Domain:          fileCfg.Checker.TargetDomain,
+		ControlDomain:   fileCfg.Checker.ControlDomain,
+		SpeedURL:        fileCfg.Checker.SpeedURL,
+		SpeedControlURL: fileCfg.Checker.SpeedControlURL,
 		Workers:         fileCfg.Checker.Workers,
 		Throttle:        fileCfg.Checker.Throttle,
 		DPI:             fileCfg.Checker.DPI,

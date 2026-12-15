@@ -1,0 +1,13 @@
+apiVersion: 1
+datasources:
+  - name: CheckRKN
+    uid: checkrkn
+    type: grafana-postgresql-datasource
+    url: postgres:5432
+    user: soc_user
+    secureJsonData:
+      password: $POSTGRES_PASSWORD
+    jsonData:
+      database: checkrkn_db
+      sslmode: disable
+      timescaledb: true

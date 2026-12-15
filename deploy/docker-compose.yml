@@ -1,4 +1,5 @@
-# Database and dashboards only; the Go services run under systemd.
+# Database, dashboards and metrics. The server and agents run under systemd.
+# The bot is optional: docker compose --profile bot up -d --build
 # Copy env.example to .env, set both passwords, then: docker compose up -d
 services:
   postgres:
@@ -20,11 +21,39 @@ services:
       - "127.0.0.1:3000:3000"
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?set GRAFANA_PASSWORD in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - postgres
+
+  # Host network: the server exposes metrics on the host loopback only.
+  prometheus:
+    image: prom/prometheus:latest
+    restart: unless-stopped
+    network_mode: host
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --web.listen-address=127.0.0.1:9090
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+
+  # In config.yaml use host "postgres" in database.url and keep ips_file
+  # and report_dir under reports/.
+  bot:
+    profiles: ["bot"]
+    build: ..
+    restart: unless-stopped
+    command: ["-config", "/app/config.yaml"]
+    volumes:
+      - ../config.yaml:/app/config.yaml:ro
+      - bot_reports:/app/reports
     depends_on:
       - postgres
 
 volumes:
+  bot_reports:
   ts_data:
   grafana_data:

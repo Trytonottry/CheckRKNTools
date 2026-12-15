@@ -33,8 +33,9 @@ type serverConfig struct {
 		URL string `yaml:"url"`
 	} `yaml:"database"`
 	Server struct {
-		ListenAddr string `yaml:"listen_addr"`
-		PublicURL  string `yaml:"public_url"`
+		ListenAddr  string `yaml:"listen_addr"`
+		PublicURL   string `yaml:"public_url"`
+		MetricsAddr string `yaml:"metrics_listen_addr"`
 	} `yaml:"server"`
 	Scheduler struct {
 		Enabled          bool     `yaml:"enabled"`
@@ -43,6 +44,9 @@ type serverConfig struct {
 		Profile          string   `yaml:"profile"`
 		Ports            []int    `yaml:"ports"`
 		Domain           string   `yaml:"domain"`
+		ControlDomain    string   `yaml:"control_domain"`
+		SpeedURL         string   `yaml:"speed_url"`
+		SpeedControlURL  string   `yaml:"speed_control_url"`
 		Timeout          string   `yaml:"timeout"`
 		Workers          int      `yaml:"workers"`
 		ThrottleSamples  int      `yaml:"throttle_samples"`
@@ -70,7 +74,7 @@ type api struct {
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
-		case "enroll", "agents", "jobs":
+		case "enroll", "agents", "jobs", "analyze":
 			if err := runAdminCommand(os.Args[1:]); err != nil {
 				log.Fatal(err)
 			}
@@ -195,6 +199,10 @@ func runServer(args []string) error {
 
 	if cfg.Scheduler.Enabled {
 		go runScheduler(ctx, store, cfg)
+	}
+
+	if cfg.Server.MetricsAddr != "" {
+		go serveMetrics(ctx, cfg.Server.MetricsAddr, store)
 	}
 
 	serverErr := make(chan error, 1)
@@ -324,6 +332,19 @@ func runAdminCommand(args []string) error {
 		default:
 			return errors.New("usage: checkrkn-server agents list|revoke")
 		}
+	case "analyze":
+		rows, err := store.CompareVantages(context.Background(), 200)
+		if err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			fmt.Println("No differences between vantage points in the last 24h")
+			return nil
+		}
+		for _, row := range rows {
+			fmt.Printf("%s:%d ok=%d/%d %s\n", row.IP, row.Port, row.OKVantages, row.Vantages, row.Detail)
+		}
+		return nil
 	case "jobs":
 		return runJobsAdminCommand(store, args[1:], configPath)
 	default:
@@ -346,6 +367,9 @@ func runJobsAdminCommand(store *db.TSDBStore, args []string, configPath string) 
 		domain := fs.String("domain", "youtube.com", "SNI domain for DPI profiles")
 		timeout := fs.String("timeout", "3s", "TCP/TLS timeout")
 		workers := fs.Int("workers", 20, "Concurrent workers")
+		controlDomain := fs.String("control-domain", "", "Control SNI (default example.com)")
+		speedURL := fs.String("speed-url", "", "Download URL to test for throttling")
+		speedControlURL := fs.String("speed-control-url", "", "Control download URL")
 		runTimeout := fs.String("run-timeout", "30m", "Maximum job runtime")
 		_ = fs.String("config", configPath, "Path to config.yaml")
 		if err := fs.Parse(args[1:]); err != nil {
@@ -360,6 +384,7 @@ func runJobsAdminCommand(store *db.TSDBStore, args []string, configPath string) 
 			return err
 		}
 		spec := profileSpec(*profile, targets, ports, *domain, *timeout, *workers, *runTimeout)
+		spec.ControlDomain, spec.SpeedURL, spec.SpeedControlURL = *controlDomain, *speedURL, *speedControlURL
 		jobID, created, err := store.CreateScanJob(context.Background(), spec, *agentID, "", "local-admin")
 		if err != nil {
 			return err
@@ -824,7 +849,7 @@ func convertToReport(p models.ReportPayload) *models.Report {
 	}
 	anomalies := 0
 	for _, result := range results {
-		if !result.IsAlive || result.DPI.Fingerprinted || result.DPI.BlockedByIP ||
+		if (result.Verdict != "" && result.Verdict != "OK") || !result.IsAlive || result.DPI.Fingerprinted || result.DPI.BlockedByIP ||
 			result.DPI.BlockedBySNI || result.DPI.TLSClientBehaviorDiff ||
 			result.DPI.SNIBehaviorDiff || result.DPI.AllHandshakesFailed || result.Throttle.IsThrottled || result.IsRKNInfra {
 			anomalies++
@@ -837,6 +862,7 @@ func convertToReport(p models.ReportPayload) *models.Report {
 			DurationMs: p.DurationMs,
 			Anomalies:  anomalies,
 		},
-		Results: results,
+		Results:   results,
+		SpeedTest: p.SpeedTest,
 	}
 }

@@ -197,6 +197,13 @@ func insertReportTx(ctx context.Context, tx pgx.Tx, report *models.Report, sourc
 		return 0, fmt.Errorf("insert scan metadata: %w", err)
 	}
 
+	if speed := report.SpeedTest; speed != nil {
+		if _, err := tx.Exec(ctx, `UPDATE scans SET speed_target_kbps = $2, speed_control_kbps = $3, speed_throttled = $4 WHERE id = $1`,
+			scanID, speed.TargetKbps, speed.ControlKbps, speed.Throttled); err != nil {
+			return 0, fmt.Errorf("store speed test: %w", err)
+		}
+	}
+
 	if len(report.Results) > 0 {
 		rows := buildResultCopyRows(scanID, scanTime, report.Results)
 		_, err = tx.CopyFrom(ctx,
@@ -207,7 +214,7 @@ func insertReportTx(ctx context.Context, tx pgx.Tx, report *models.Report, sourc
 				"dpi_fingerprinted", "dpi_blocked_by_sni", "dpi_blocked_by_ip", "dpi_utls_success",
 				"dpi_std_tls_no_sni_success", "dpi_tls_client_behavior_diff", "dpi_sni_behavior_diff",
 				"throttle_is_throttled", "throttle_jitter_ms", "throttle_loss_pct",
-				"reverse_dns", "whois_net_name", "whois_org", "is_rkn_infra", "label_block_type",
+				"reverse_dns", "whois_net_name", "whois_org", "is_rkn_infra", "label_block_type", "verdict",
 			},
 			pgx.CopyFromRows(rows),
 		)
@@ -231,13 +238,16 @@ func buildResultCopyRows(scanID int64, scanTime time.Time, results []models.Prob
 			r.DPI.Fingerprinted, r.DPI.BlockedBySNI, r.DPI.BlockedByIP, r.DPI.UTLSSuccess,
 			r.DPI.StdTLSNoSNISuccess, r.DPI.TLSClientBehaviorDiff, r.DPI.SNIBehaviorDiff,
 			r.Throttle.IsThrottled, r.Throttle.JitterMs, r.Throttle.PacketLossPct,
-			r.ReverseDNS, r.WhoisNetName, r.WhoisOrg, r.IsRKNInfra, DetermineLabel(r),
+			r.ReverseDNS, r.WhoisNetName, r.WhoisOrg, r.IsRKNInfra, DetermineLabel(r), r.Verdict,
 		})
 	}
 	return rows
 }
 
 func DetermineLabel(r models.ProbeResult) string {
+	if r.Verdict != "" && r.Verdict != "OK" {
+		return r.Verdict
+	}
 	if r.DPI.BlockedByIP {
 		return "IP_BLOCK"
 	}

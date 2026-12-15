@@ -27,6 +27,7 @@
 
 ```text
 ├── ip_checker.go              # Ядро: многопоточный чекер с uTLS и OSINT
+├── diagnose.go                # Вердикты, проверка HTTP-заглушек, замер скорости
 ├── pkg/
 │   ├── models/                # Общие структуры данных (Report, ProbeResult)
 │   └── db/                    # Работа с TimescaleDB и определение Source IP
@@ -82,6 +83,40 @@ Whitelist: Бот отвечает только на команды из спи�
 Безопасный exec: Запуск чекера осуществляется через exec.Command с массивом аргументов, что исключает Shell Injection.
 Атомарная запись: Файл ips.txt обновляется атомарно (через временный файл и rename), что предотвращает повреждение данных при параллельных записях.
 Конфиденциальность: реальный config.yaml добавлен в .gitignore; ограничьте доступ к нему правами 0600. В репозитории хранится только config.example.yaml без секретов.
+
+## Вердикты
+| Вердикт | Что наблюдалось |
+|---|---|
+| `OK` | аномалий нет |
+| `UNREACHABLE` / `PORT_CLOSED` | TCP не устанавливается / порт отвечает отказом |
+| `SNI_BLOCK_SUSPECTED` | с целевым SNI соединение обрывается, без него или с контрольным проходит |
+| `TLS_FINGERPRINT_SUSPECTED` | обрывается только один из двух ClientHello (Go или Chrome 120) |
+| `TLS_BLOCK_SUSPECTED` | TCP открыт, все варианты TLS обрываются |
+| `TLS_UNAVAILABLE` | сервер отвечает, но TLS не устанавливается |
+| `HTTP_BLOCKPAGE` | HTTP 451 или известная страница блокировки |
+| `UNSTABLE` | потери или большой jitter TCP-соединения |
+
+`*_SUSPECTED` — эвристика по одной сети. Подтверждайте сравнением агентов: команда бота `/compare`,
+`checkrkn-server analyze vantage` или панель Grafana. SNI-проверки выполняются только на порту 443,
+проверка HTTP-заглушки на портах 80 и 443.
+
+## Замедление по скорости
+Задайте `speed_url` (файл через проверяемый домен) и `speed_control_url` (контроль). Замедлением считается
+скорость меньше 25% от контрольной. Замер один на запуск, не на каждый IP.
+
+## Grafana, Prometheus, бот в Docker
+```bash
+cd deploy && cp env.example .env   # задайте пароли
+docker compose up -d               # TimescaleDB, Grafana, Prometheus
+docker compose --profile bot up -d --build
+```
+Grafana: http://127.0.0.1:3000, дашборд CheckRKNTools. Метрики сервера включаются `server.metrics_listen_addr`.
+
+## Обучение модели
+```bash
+pip install -r requirements-ml.txt && python train_model.py reports/ml_dataset.csv
+```
+Метки — это вердикты самого чекера, независимым доказательством блокировки модель не является.
 
 ## 📄 Лицензия
 MIT License. См. файл LICENSE.

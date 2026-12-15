@@ -30,7 +30,7 @@ func LoadReport(path string) (*models.Report, error) {
 }
 
 func isAnomaly(p models.ProbeResult) bool {
-	return !p.IsAlive || p.DPI.Fingerprinted || p.DPI.BlockedByIP ||
+	return (p.Verdict != "" && p.Verdict != "OK") || !p.IsAlive || p.DPI.Fingerprinted || p.DPI.BlockedByIP ||
 		p.DPI.BlockedBySNI || p.DPI.TLSClientBehaviorDiff || p.DPI.SNIBehaviorDiff ||
 		p.DPI.AllHandshakesFailed || p.Throttle.IsThrottled || p.IsRKNInfra
 }
@@ -95,6 +95,17 @@ func ReportSummary(r *models.Report, prev *models.Report, changes []string) stri
 		}
 	}
 
+	if s := r.SpeedTest; s != nil {
+		state := "норма"
+		if s.Throttled {
+			state = "<b>замедление</b>"
+		}
+		if s.Error != "" {
+			state += " (" + esc(s.Error) + ")"
+		}
+		b.WriteString(fmt.Sprintf("\n🚦 Скорость: %.0f / контроль %.0f кбит/с — %s\n", s.TargetKbps, s.ControlKbps, state))
+	}
+
 	if len(changes) > 0 {
 		b.WriteString("\n🔄 <b>Изменения с прошлой проверки:</b>\n")
 		for i, c := range changes {
@@ -129,6 +140,9 @@ func ReportSummary(r *models.Report, prev *models.Report, changes []string) stri
 			continue
 		}
 		var tags []string
+		if p.Verdict != "" && p.Verdict != "OK" {
+			tags = append(tags, p.Verdict)
+		}
 		if p.DPI.Fingerprinted {
 			tags = append(tags, "JA3-FP")
 		}
@@ -186,6 +200,9 @@ func DiffReports(prev, cur *models.Report) []string {
 		if !ok {
 			changes = append(changes, fmt.Sprintf("%s — новый адрес в списке", key(p)))
 			continue
+		}
+		if o.Verdict != "" && o.Verdict != p.Verdict {
+			changes = append(changes, fmt.Sprintf("%s — %s → %s", key(p), o.Verdict, p.Verdict))
 		}
 		if o.IsAlive != p.IsAlive {
 			if p.IsAlive {

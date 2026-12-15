@@ -96,6 +96,12 @@ func (r *Runner) Run(ctx context.Context) (*models.Report, *models.Report, error
 	if r.cfg.DPI && r.cfg.Domain != "" {
 		args = append(args, "-dpi", "-domain", r.cfg.Domain)
 	}
+	if r.cfg.ControlDomain != "" {
+		args = append(args, "-control-domain", r.cfg.ControlDomain)
+	}
+	if r.cfg.SpeedURL != "" && r.cfg.SpeedControlURL != "" {
+		args = append(args, "-speed-url", r.cfg.SpeedURL, "-speed-control-url", r.cfg.SpeedControlURL)
+	}
 	if r.cfg.Throttle {
 		args = append(args, "-throttle")
 	}

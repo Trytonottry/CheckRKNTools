@@ -173,7 +173,7 @@ func (a *agentRuntime) executeScanJob(parent context.Context, job models.ScanJob
 		JobID: job.ID, JobAttempt: job.Attempt, TaskID: job.ID, AgentID: a.state.AgentID,
 		Timestamp: checkedAt.UTC(), DurationMs: report.Metadata.DurationMs,
 		TargetsCount: report.Metadata.Targets, Ports: report.Metadata.Ports,
-		Results: report.Results,
+		Results: report.Results, SpeedTest: report.SpeedTest,
 	}
 	if network != nil {
 		if network.PublicIPv4 != "" {
@@ -210,6 +210,12 @@ func buildCheckerArgs(spec models.ScanJobSpec, targetFile, reportFile string) []
 	}
 	if spec.DoDPI {
 		args = append(args, "-dpi", "-domain", spec.Domain)
+	}
+	if spec.ControlDomain != "" {
+		args = append(args, "-control-domain", spec.ControlDomain)
+	}
+	if spec.SpeedURL != "" {
+		args = append(args, "-speed-url", spec.SpeedURL, "-speed-control-url", spec.SpeedControlURL)
 	}
 	if spec.DoThrottle {
 		args = append(args,

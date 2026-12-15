@@ -26,6 +26,7 @@ const helpText = `🛡 <b>CheckRKNTools Bot</b>
 /last — прислать последний отчёт
 /stats — краткая статистика
 /status — состояние бота и планировщика
+/compare — различия между агентами за 24 часа
 /help — эта справка
 
 Полный JSON-отчёт приходит файлом вместе со сводкой.`
@@ -178,6 +179,8 @@ func (b *Bot) handleMessage(ctx context.Context, m *Message) {
 		b.cmdLast(ctx, m)
 	case "stats":
 		b.cmdStats(ctx, m)
+	case "compare":
+		b.cmdCompare(ctx, m)
 	case "status":
 		b.cmdStatus(ctx, m)
 	default:
@@ -355,6 +358,29 @@ func (b *Bot) cmdStatus(ctx context.Context, m *Message) {
 		time.Since(b.start).Round(time.Second), state, len(ips), lastStr, nextStr,
 		b.cfg.Ports, b.cfg.DPI, b.cfg.Throttle, b.cfg.Whois)
 	b.reply(ctx, m, text)
+}
+
+func (b *Bot) cmdCompare(ctx context.Context, m *Message) {
+	if b.db == nil {
+		b.reply(ctx, m, "Для сравнения нужна база данных (database.url)")
+		return
+	}
+	rows, err := b.db.CompareVantages(ctx, 30)
+	if err != nil {
+		log.Printf("compare: %v", err)
+		b.reply(ctx, m, "❌ Не удалось сравнить результаты")
+		return
+	}
+	if len(rows) == 0 {
+		b.reply(ctx, m, "Различий между агентами за 24 часа нет")
+		return
+	}
+	var sb strings.Builder
+	sb.WriteString("🌍 <b>Доступно не из всех сетей:</b>\n")
+	for _, r := range rows {
+		sb.WriteString(fmt.Sprintf("• <code>%s:%d</code> %d/%d — %s\n", esc(r.IP), r.Port, r.OKVantages, r.Vantages, esc(r.Detail)))
+	}
+	b.reply(ctx, m, sb.String())
 }
 
 // --- Ключевая логика отправки и сохранения ---

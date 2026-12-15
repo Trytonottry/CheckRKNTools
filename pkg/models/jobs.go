@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +23,9 @@ type ScanJobSpec struct {
 	Targets          []string `json:"targets"`
 	Ports            []int    `json:"ports"`
 	Domain           string   `json:"domain,omitempty"`
+	ControlDomain    string   `json:"control_domain,omitempty"`
+	SpeedURL         string   `json:"speed_url,omitempty"`
+	SpeedControlURL  string   `json:"speed_control_url,omitempty"`
 	Timeout          string   `json:"timeout"`
 	Workers          int      `json:"workers"`
 	DoDPI            bool     `json:"do_dpi"`
@@ -182,6 +186,21 @@ func (s ScanJobSpec) Validate() error {
 		domain := strings.TrimSpace(s.Domain)
 		if domain == "" || strings.ContainsAny(domain, "/\\\r\n\t ") {
 			return fmt.Errorf("domain is required for DPI and must be a hostname")
+		}
+	}
+	if s.ControlDomain != "" && strings.ContainsAny(s.ControlDomain, "/\\\r\n\t ") {
+		return fmt.Errorf("control_domain must be a hostname")
+	}
+	if (s.SpeedURL == "") != (s.SpeedControlURL == "") {
+		return fmt.Errorf("speed_url and speed_control_url must be set together")
+	}
+	for _, raw := range []string{s.SpeedURL, s.SpeedControlURL} {
+		if raw == "" {
+			continue
+		}
+		parsed, err := url.Parse(raw)
+		if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+			return fmt.Errorf("speed URLs must be absolute http or https URLs")
 		}
 	}
 	if s.DoThrottle {

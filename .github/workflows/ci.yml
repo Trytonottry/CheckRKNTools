@@ -36,5 +36,17 @@ jobs:
       - run: go build ./...
       - name: Validate compose file
         run: POSTGRES_PASSWORD=x GRAFANA_PASSWORD=x docker compose -f deploy/docker-compose.yml config -q
+      - name: Build bot image
+        run: docker build -t checkrkn-bot .
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Train model on sample data
+        run: |
+          pip install -q -r requirements-ml.txt
+          { echo total_ms,jitter_ms,loss_pct,asn,label_block_type
+            for i in $(seq 20); do echo "$i,1,0,13335,OK"; echo "$((i + 900)),40,30,15169,UNSTABLE"; done
+          } > /tmp/dataset.csv
+          python train_model.py /tmp/dataset.csv
       - name: End-to-end
         run: ./scripts/e2e.sh
