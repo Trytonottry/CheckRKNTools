@@ -115,14 +115,17 @@ jobs:
               -o "$AGENT_OUT/ip_checker" \
               .
 
-            # Common documentation and configuration
+            # Common documentation
             for OUT in "$SERVER_OUT" "$AGENT_OUT"; do
               install -m 0644 README.md LICENSE "$OUT/"
-
-              if [[ -f config.example.yaml ]]; then
-                install -m 0644 config.example.yaml "$OUT/"
-              fi
             done
+
+            # Role-specific configuration and systemd units
+            install -m 0644 config.example.yaml "$SERVER_OUT/"
+            install -m 0644 deploy/checkrkn-server.service "$SERVER_OUT/"
+
+            install -m 0644 deploy/agent-config.example.yaml "$AGENT_OUT/agent-config.example.yaml"
+            install -m 0644 deploy/checkrkn-agent.service "$AGENT_OUT/"
 
             # Validate binaries before packaging
             for BIN in "$SERVER_OUT/checkrkn-server" \
