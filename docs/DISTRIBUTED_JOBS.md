@@ -28,7 +28,7 @@ job_scheduler:
 ```
 
 The scheduler is disabled unless `enabled: true`. It creates jobs only for agents whose status is
-active and whose heartbeat was received within the previous 15 minutes. A scheduled slot is
+active and whose heartbeat was received within the previous 24 hours. A queued scheduled job that no agent picks up within 12 hours is cancelled instead of piling up. A scheduled slot is
 eligible for a 10-minute catch-up window after its UTC time. A unique database key prevents a
 repeated scheduler tick or server restart from creating duplicate jobs for the same agent/slot.
 
@@ -37,9 +37,11 @@ repeated scheduler tick or server restart from creating duplicate jobs for the s
 From the control-plane host:
 
 ```bash
-# Any eligible active agent can claim the job.
+# One job per active agent (each agent checks every target, so networks can be compared).
 ./checkrkn-server jobs create --config config.yaml \
   --file ips.txt --profile quick --ports 443 --timeout 3s --workers 20
+
+# Give the job to any single agent instead of each: add --any.
 
 # Pin the job to one registered agent.
 ./checkrkn-server jobs create --config config.yaml \
@@ -69,7 +71,7 @@ The agent must have the `ip_checker` binary installed and configured using an ab
 1. `GET /api/v1/agents/jobs` atomically leases one job to one authenticated agent.
 2. The agent acknowledges start and executes the job with `exec.CommandContext`; it never invokes a
    shell or accepts arbitrary command strings from the server.
-3. The report is written atomically to a local spool directory with mode `0600` before upload.
+3. While the checker runs it appends each finished probe to `<spool>/<job>.partial.jsonl`. When the run ends, the report is written atomically to the spool directory with mode `0600` before upload and the journal is removed. Journals of abandoned jobs are deleted after 48 hours.
 4. The server verifies that every reported IP/port pair belongs to the immutable job and rejects
    missing, extra, duplicate or malformed measurements.
 5. The server stores `scans` and `results` and marks the job complete in one database transaction.
@@ -77,7 +79,8 @@ The agent must have the `ip_checker` binary installed and configured using an ab
    in `scans.client_timestamp`. The source-network snapshot time is stored in
    `scans.source_network_observed_at`, allowing analysts to distinguish fresh and cached
    provider/IP observations.
-6. The agent removes the attempt-specific spool file only after an acknowledgement. On a network
+6. If the agent restarts mid-job, its next poll returns the same leased/running job and attempt; the checker skips probes already in the journal (a line truncated by a crash is dropped). If the final report is already spooled, the agent only delivers it. Caveat: after `kill -9` the orphaned checker may keep appending until it ends.
+7. The agent removes the attempt-specific spool file only after an acknowledgement. On a network
    error, it retries delivery after restart/next poll.
 
 Each lease has an attempt number used as a fencing token. Start, failure, and completion operations

@@ -50,6 +50,8 @@ jobs:
           python train_model.py /tmp/dataset.csv
       - name: End-to-end
         run: ./scripts/e2e.sh
+      - name: Failure scenarios (two agents, server restart, agent crash)
+        run: ./scripts/e2e_resume.sh
       - name: Start the compose stack
         env:
           POSTGRES_PASSWORD: ci-only
