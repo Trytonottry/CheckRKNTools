@@ -19,7 +19,7 @@ func TestBuildResultCopyRowsMatchesDatabaseColumnCount(t *testing.T) {
 	if len(rows) != 1 {
 		t.Fatalf("got %d rows, want 1", len(rows))
 	}
-	if got, want := len(rows[0]), 27; got != want {
+	if got, want := len(rows[0]), 28; got != want {
 		t.Fatalf("row has %d values, want %d database columns", got, want)
 	}
 	if rows[0][0] != checkedAt || rows[0][1] != int64(42) || rows[0][8] != 21.5 {
