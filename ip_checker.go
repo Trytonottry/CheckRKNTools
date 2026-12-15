@@ -20,7 +20,6 @@ import (
 
 	"github.com/likexian/whois"
 	"github.com/likexian/whois-parser"
-	utls "github.com/refraction-networking/utls"
 )
 
 var (
