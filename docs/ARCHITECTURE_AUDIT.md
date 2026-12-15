@@ -1,43 +1,73 @@
-# CheckRKNTools: аудит архитектуры (PHASE 0)
+# CheckRKNTools: architecture status
 
-Основа: `master`, коммит 0107157. Код не менялся.
+**Reviewed revision:** `master` at `374b90ff3c7d8e6c0e0bed9c315fc3674585f0c1` (2026-12-15).
 
-## Компоненты
+This document describes the implementation at the reviewed revision. The earlier PHASE 0 audit based on commit `0107157` is historical and must not be used as a description of current behavior.
 
-| Компонент | Где | Что делает |
+## Components
+
+| Component | Location | Current responsibility |
 |---|---|---|
-| Control Plane | `server/` | HTTP API, регистрация агентов, очередь заданий, расписание, метрики, CLI |
-| Agent | `agent/` | enrollment, heartbeat, получение задания, запуск `ip_checker`, spool |
-| Scanner | `ip_checker.go`, `diagnose.go` | TCP, TLS, HTTP-заглушка, скорость, rDNS, GeoIP, whois |
-| Бот | `bot/` | локальный список IP, запуск `ip_checker`, отчёты, `/compare` |
-| Хранилище | `pkg/db/` | PostgreSQL + TimescaleDB |
-| Модели и API | `pkg/models/` | JSON-структуры, проверка заданий и результатов |
+| Control Plane | `server/` | HTTP API, agent registry, job queue, scheduler, administrative CLI, metrics |
+| Agent | `agent/` | Enrollment, heartbeat, job polling/execution, scanner invocation, local journal/spool, result delivery |
+| Scanner | `ip_checker.go`, `diagnose.go`, `journal.go` | TCP/TLS/HTTP measurements, throughput checks, verdicts, network context, journal |
+| Telegram bot | `bot/` | Local scanner execution, reports, and vantage comparison; it is not a distributed queue worker |
+| Persistence | `pkg/db/` | PostgreSQL + TimescaleDB schema, migrations, jobs, reports, and observations |
+| Models | `pkg/models/` | API structures, job specifications, target parsing, validation |
+| Deployment | `deploy/` | Compose stack, monitoring configuration, systemd units |
+| Tests | `scripts/` and Go tests | Unit, database integration, end-to-end, and recovery coverage |
 
-## Поток задания
+## Distributed job flow
 
-`scan_jobs(queued)` → агент `GET /api/v1/agents/jobs` (leased) → `/start` (running) →
-`ip_checker` → файл в spool → `/complete` → одна транзакция: `scans` + `results` → `completed`.
-Повтор и защита от устаревшей попытки: `attempt_count`, lease 2 мин до старта и 60 мин после.
+1. The server creates manual or scheduled jobs.
+2. Each eligible agent independently receives its own job for the full target set; the scheduler splits large target lists into bounded batches.
+3. An agent claims a job under a lease and attempt number, then reports that the attempt has started.
+4. The scanner records progress and completed results in a local JSONL journal/spool.
+5. The agent submits the report. The server stores scan/results and marks the job complete in one database transaction.
+6. Lease expiry and attempt fencing prevent an older attempt from completing a newer claim. Persisted agent-side work can be retried after restart.
 
-## Протокол
+Manual jobs can target one agent with `--agent-id`, or one eligible agent with `--any`; without either option, a separate job is created for each eligible active agent. The scheduler is configurable and disabled by default in the example configuration.
 
-Enrollment по одноразовому токену, дальше Bearer-токен агента. Пути: `enroll`, `heartbeat`, `jobs`,
-`jobs/{id}/start|complete|fail`, плюс `POST /api/v1/report`, которым штатный агент не пользуется.
-Сервер отклоняет неизвестные поля JSON, поэтому новый агент несовместим со старым сервером.
+## Storage and observations
 
-## База данных
+The source of truth is PostgreSQL with TimescaleDB. Base `scans` and `results` tables are initialized by code; numbered migrations add registry, job, network-observation, and measurement fields.
 
-- Базовые `scans` и `results` создаются кодом (`initSchema`), остальное миграциями 001–003.
-- Гипертаблицы: `results`, `agent_network_observations`. Retention и сжатия нет.
-- Связь результата: `scan_jobs.scan_id` → `scans.agent_id` → `results.scan_id`.
-- `results.time` — время приёма сервером, одно на весь отчёт.
-- Разбор миграций делит SQL по `;`, процедурные блоки не поддерживаются.
+The current result model includes the agent-side observation timestamp, a methodology version, and JSONB observation details for selected probe outcomes (including TLS attempts, HTTP status, and throughput metadata). This is not yet a universal protocol-neutral observation schema for future DNS, UDP, or QUIC probes.
 
-## Тесты и CI
+The database also stores agent network observations and supports cross-vantage comparison. A verdict remains a derived classification; a timeout alone is not proof of intentional filtering.
 
-GitHub Actions: `gofmt`, `vet`, `test -race` с TimescaleDB, сборка, образ бота, обучение модели,
-сквозной сценарий (ручное и плановое задания, один агент), запуск compose.
-Workflows Forgejo остаются; `deploy.yml` не доставляет `ip_checker`.
+## Security and deployment
 
-Не проверено: несколько агентов одновременно, обрыв связи и повторная отправка из spool
-в сквозном сценарии, настоящий Telegram, настоящие блокировки.
+- Agents initiate outbound HTTPS connections; no inbound listener is required on an agent.
+- Enrollment tokens are short-lived and one-time; permanent agent credentials are stored server-side as hashes.
+- Agent configuration parsing rejects unknown YAML fields. Server configuration currently uses ordinary YAML unmarshalling and does not provide the same strict-field guarantee.
+- The API defaults to localhost and is intended to be placed behind a TLS reverse proxy.
+- The agent systemd unit runs as a dedicated unprivileged user with a writable state directory.
+- Target parsing currently models IP addresses with an optional port; domain and CIDR target management are not implemented as first-class distributed job targets.
+
+## Verification coverage
+
+The GitHub Actions CI workflow currently performs:
+
+- Go module download and integrity verification;
+- gofmt check, `go vet`, race-enabled Go tests, and package builds;
+- Compose configuration validation and bot image build;
+- model-training smoke test using generated sample data;
+- `scripts/e2e.sh` and `scripts/e2e_resume.sh`;
+- Compose stack startup and readiness checks for Grafana and Prometheus.
+
+The recovery E2E scenario uses two agents and exercises server restart and agent termination/recovery. It does not prove correctness under every real-world network failure or validate that a forcibly killed agent's child scanner process is also terminated.
+
+CI currently uses TimescaleDB based on PostgreSQL 15. Compatibility with other PostgreSQL/TimescaleDB versions must be validated separately; the CI database version alone is not a compatibility guarantee.
+
+## Known limitations and next engineering work
+
+1. **Release installation completeness:** release packages must carry the service unit and matching configuration template used by the documented installation procedure. Archive validation should assert these files, not only binaries.
+2. **Process supervision:** agent termination can leave a child scanner running briefly; process-group cancellation and cleanup need explicit handling and tests.
+3. **Observation model:** JSONB preserves selected raw details, but a common typed envelope and probe-specific schemas are still needed before adding more protocols.
+4. **Target model and policy:** current distributed target parsing is IP-oriented. Domain/CIDR datasets, allowlists, provenance, and authorization policy need a deliberate design.
+5. **Dataset lifecycle:** export/training exists experimentally; source provenance, immutable/versioned snapshots, ingestion history, and reproducible dataset lifecycle are incomplete.
+6. **Protocol coverage:** DNS, UDP, QUIC/HTTP3 and deeper TLS/HTTP metadata are not implemented as a coherent probe set.
+7. **Operations:** retention/compression policy, backup/restore drills, and production alerting/operational SLOs need deployment-specific decisions.
+
+The Telegram bot currently runs the scanner locally rather than dispatching through remote agents. This is a separate execution path, not evidence that the distributed agent pipeline is missing.
