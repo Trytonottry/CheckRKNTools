@@ -1,6 +1,23 @@
 # Implementation plan
 
-**Baseline:** `master` at `374b90ff3c7d8e6c0e0bed9c315fc3674585f0c1` (2026-12-15).
+**Reviewed baseline:** `master` at `51e294e70f281c82f8c147fdcb3e19fc431f8ee9` (2026-12-15).
+
+## Current roadmap position
+
+The project has completed its initial distributed-platform implementation and is now in the **functional acceptance and release-readiness** stage.
+
+| Workstream | Status | Evidence / remaining acceptance |
+|---|---|---|
+| Distributed platform foundation | Implemented | Registry, enrollment, queue, replicated jobs, leases/fencing, JSONL journal, retry, atomic result persistence |
+| Documentation alignment | Complete | README and architecture/implementation documents synchronized with current code |
+| Linux agent process lifecycle | Implemented; CI-verified | Scanner runs in its own process group; cancellation kills the group; Linux parent-death signal prevents the scanner from surviving a hard agent termination; E2E checks this |
+| CI functional baseline | Passing | Unit/race tests, vet, builds, DB-backed E2E, recovery scenario, Compose/Grafana/Prometheus readiness |
+| Release archive contents | Implemented; workflow validation added | Role-specific configs and systemd units are included and checked after extraction |
+| Clean-host installation | Not yet verified | Install both packages on clean Linux hosts, validate permissions/systemd units, start services and complete one real scan |
+| Upgrade compatibility | Not yet verified | Apply migrations to a database created by the previous released schema and verify existing data remains readable |
+| Production-like multi-vantage operation | Not yet verified | Test agents behind real networks and TLS reverse proxy, observe queue/retry/metrics over time |
+
+The latest fully successful CI run for this baseline is [49604688224](https://github.com/Trytonottry/CheckRKNTools/actions/runs/49604688224). This proves the scenarios implemented in CI pass; it is not a substitute for clean-host installation or a live multi-network deployment.
 
 ## Completed foundation
 
@@ -13,7 +30,8 @@ The initial distributed platform is implemented; it is not a future phase:
 - atomic persistence of report data and job completion;
 - selected raw observations, observation timestamps, methodology versioning;
 - vantage comparison, Prometheus metrics, Grafana dashboards, and Telegram reporting;
-- CI, database-backed integration coverage, and end-to-end recovery scenarios.
+- CI, database-backed integration coverage, and end-to-end recovery scenarios;
+- Linux scanner process-group cancellation and parent-death cleanup, covered by unit and E2E tests.
 
 See [Architecture status](ARCHITECTURE_AUDIT.md) and [Module gap analysis](MODULE_GAP_ANALYSIS.md).
 
@@ -21,8 +39,11 @@ See [Architecture status](ARCHITECTURE_AUDIT.md) and [Module gap analysis](MODUL
 
 | Priority | Work item | Deliverable / acceptance criteria |
 |---|---|---|
-| P0 | Reproducible release installation | Server and Agent archives contain all required binaries, matching config examples and systemd units; CI extracts archives, validates expected files and binary architectures, and verifies checksums |
-| P1 | Agent process lifecycle | Agent cancellation terminates scanner process groups; tests cover shutdown, timeout, restart, and journal consistency |
+| P0 | Clean release installation | Extract Server and Agent archives on clean Linux hosts; install files with documented ownership/modes; validate systemd units; start services; enroll an agent and complete a scan |
+| P0 | Database upgrade compatibility | Run migrations against a representative database from the previous release; verify existing scans/results, agent records, and dashboards remain usable |
+| P1 | Job reliability edge cases | DB-backed tests for duplicate completion, stale attempt fencing, lease expiry/reassignment, exhausted attempts, revoked agents, and retry after transient DB/API errors |
+| P1 | Production-like network validation | Exercise enrollment, polling, result delivery, and vantage comparison through TLS reverse proxy from at least two independent networks |
+| P1 | Operational observability | Verify real Prometheus scrape health and useful alerts for stale agents, queue age, lease expiry, spool growth, and failed deliveries |
 | P1 | Observation envelope | Versioned common metadata plus probe-specific payloads; migrations preserve existing JSONB observations and old reports |
 | P2 | Dataset provenance and snapshots | Source metadata, immutable snapshot identity, checksums, import history, deterministic export manifest |
 | P2 | DNS probes | Forward DNS measurements across configured resolvers; structured RCODE, answers, TTL, latency, and errors |
@@ -30,7 +51,7 @@ See [Architecture status](ARCHITECTURE_AUDIT.md) and [Module gap analysis](MODUL
 | P3 | UDP and QUIC | Separate bounded probes with explicit configuration, capability detection, timeouts, and tests |
 | P3 | Vantage analytics | Sample counts, median/percentiles, freshness, missing-vantage indicators, observation drill-down |
 | P3 | Target policy and allowlists | Canonical IP/domain/CIDR model, authorization provenance, DNS pinning, immutable target snapshots and per-job limits |
-| P3 | Operations | Retention/compression, backup/restore drills, queue/spool/agent alerting, production SLOs |
+| P3 | Operations | Retention/compression, backup/restore drills, production SLOs |
 
 ## Implementation constraints
 
@@ -44,12 +65,13 @@ See [Architecture status](ARCHITECTURE_AUDIT.md) and [Module gap analysis](MODUL
 
 ## Suggested sequence
 
-1. Finish P0 release installation and verify it on a clean Linux host.
-2. Fix process-group supervision before expanding scanner workload.
-3. Design and test the observation envelope.
-4. Implement dataset provenance and reproducible snapshots.
-5. Add DNS probes and structured TLS/HTTP metadata.
-6. Evaluate UDP and QUIC as independent features.
-7. Improve analytics, target policy, and operational lifecycle based on actual usage.
+1. Complete clean-host installation and verify the actual release packages.
+2. Validate database upgrade compatibility from the previous released schema.
+3. Add DB-backed edge-case tests for leases, fencing, retries, and revocation.
+4. Run production-like multi-vantage tests through the TLS reverse proxy.
+5. Verify operational metrics and alert conditions under a sustained run.
+6. Design and test the observation envelope.
+7. Implement dataset provenance, then add DNS and richer TLS/HTTP measurements.
+8. Evaluate UDP, QUIC, analytics, target policy, and retention as separate increments.
 
 This plan intentionally excludes unrestricted nmap/third-party network discovery. Traceroute can be considered later as a separately scoped diagnostic feature.

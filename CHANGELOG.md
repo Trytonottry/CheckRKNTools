@@ -10,6 +10,9 @@ The changelog is curated from the Git commit history. Release sections describe 
 - Updated the agent deployment guide, architecture audit, module gap analysis, and implementation plan to reflect the current server/agent implementation.
 - Reworked the Russian README to match the English guide and use read-only Go build/test commands instead of Makefile targets that run `go mod tidy`.
 
+### Reliability
+- Added Linux scanner process-group cancellation and a parent-death signal so the scanner cannot outlive an abruptly terminated agent; expanded the recovery E2E scenario to verify this behavior.
+
 ### Build and release
 - Added the server and agent systemd units and role-specific configuration templates to their respective release archives.
 - Extended release validation to require the deployment files in the extracted archives.
