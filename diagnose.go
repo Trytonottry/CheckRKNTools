@@ -286,3 +286,13 @@ func runSpeedTest(client *http.Client, target, control string, limit int64, time
 	result.Throttled = isThrottled(targetKbps, controlKbps)
 	return result
 }
+
+// checkUTLS and checkStdTLS report a single handshake with a Chrome or a Go
+// ClientHello. The timeout covers both connect and handshake.
+func checkUTLS(ip string, port int, sni string, timeout time.Duration) bool {
+	return handshakeOnce(ip, port, sni, true, timeout) == outcomeOK
+}
+
+func checkStdTLS(ip string, port int, sni string, timeout time.Duration) bool {
+	return handshakeOnce(ip, port, sni, false, timeout) == outcomeOK
+}
