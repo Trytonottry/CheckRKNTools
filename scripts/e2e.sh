@@ -61,6 +61,12 @@ EOF
 "$WORK/agent" -config "$WORK/agent.yaml" > "$WORK/agent.log" 2>&1 &
 PIDS+=($!)
 
+# Manual jobs go to every agent that has reported in, so wait for the first heartbeat.
+for _ in $(seq 30); do
+  [[ "$(psql "$TEST_DB_URL" -tAc "SELECT COUNT(*) FROM agents WHERE last_seen_at IS NOT NULL")" -ge 1 ]] && break
+  sleep 1
+done
+
 "$WORK/server" jobs create --config "$WORK/server.yaml" --ips 1.1.1.1,8.8.8.8 \
   --profile standard --domain one.one.one.one \
   --speed-url 'https://speed.cloudflare.com/__down?bytes=1000000' \
