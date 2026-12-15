@@ -3,13 +3,17 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
 
 jobs:
   test:
+    name: Test, integration and deployment-stack validation
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+
     services:
       postgres:
         image: timescale/timescaledb:latest-pg15
@@ -20,53 +24,118 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd "pg_isready -U postgres -d checkrkn"
-          --health-interval 5s --health-retries 20
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
     env:
       TEST_DB_URL: postgres://postgres:ci-only@127.0.0.1:5432/checkrkn?sslmode=disable
+
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      - run: go mod verify
+          cache: true
+
+      - name: Verify dependencies
+        run: |
+          go mod download
+          go mod verify
+
       - name: Check formatting
-        run: test -z "$(gofmt -l .)"
-      - run: go vet ./...
-      - run: go test -race ./...
-      - run: go build ./...
-      - name: Validate compose file
-        run: POSTGRES_PASSWORD=x GRAFANA_PASSWORD=x docker compose -f deploy/docker-compose.yml config -q
+        run: |
+          test -z "$(gofmt -l .)"
+
+      - name: Vet
+        run: go vet -mod=readonly ./...
+
+      - name: Unit and race tests
+        run: go test -mod=readonly -race ./...
+
+      - name: Build all packages
+        run: go build -mod=readonly ./...
+
+      - name: Validate Compose configuration
+        run: |
+          POSTGRES_PASSWORD=x GRAFANA_PASSWORD=x \
+            docker compose -f deploy/docker-compose.yml config -q
+
       - name: Build bot image
-        run: docker build -t checkrkn-bot .
-      - uses: actions/setup-python@v6
+        run: docker build -t checkrkn-bot:ci .
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-ml.txt
+
       - name: Train model on sample data
         run: |
-          pip install -q -r requirements-ml.txt
-          { echo total_ms,jitter_ms,loss_pct,asn,label_block_type
-            for i in $(seq 20); do echo "$i,1,0,13335,OK"; echo "$((i + 900)),40,30,15169,UNSTABLE"; done
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          pip install -r requirements-ml.txt
+
+          {
+            echo total_ms,jitter_ms,loss_pct,asn,label_block_type
+            for i in $(seq 20); do
+              echo "$i,1,0,13335,OK"
+              echo "$((i + 900)),40,30,15169,UNSTABLE"
+            done
           } > /tmp/dataset.csv
+
           python train_model.py /tmp/dataset.csv
+
       - name: End-to-end
         run: ./scripts/e2e.sh
-      - name: Failure scenarios (two agents, server restart, agent crash)
+
+      - name: Failure scenarios
         run: ./scripts/e2e_resume.sh
-      - name: Start the compose stack
+
+      - name: Start and validate Compose stack
         env:
           POSTGRES_PASSWORD: ci-only
           GRAFANA_PASSWORD: ci-only
           POSTGRES_PORT: "55432"
+        shell: bash
         run: |
-          compose="docker compose -f deploy/docker-compose.yml"
-          trap '$compose logs --tail 40' ERR
-          $compose up -d
-          api() { curl -fsS -u admin:ci-only "http://127.0.0.1:3000/api/$1"; }
+          set -Eeuo pipefail
+
+          compose=(docker compose -f deploy/docker-compose.yml)
+
+          cleanup() {
+            status=$?
+            if (( status != 0 )); then
+              "${compose[@]}" logs --no-color --tail 100 || true
+            fi
+            "${compose[@]}" down -v --remove-orphans || true
+            exit "$status"
+          }
+          trap cleanup EXIT
+
+          "${compose[@]}" up -d
+
+          api() {
+            curl --fail --silent --show-error \
+              -u admin:ci-only "http://127.0.0.1:3000/api/$1"
+          }
+
+          ready=0
           for _ in $(seq 60); do
-            api datasources/uid/checkrkn/health && curl -fsS http://127.0.0.1:9090/-/ready && break
+            if api datasources/uid/checkrkn/health >/dev/null \
+              && curl --fail --silent --show-error \
+                http://127.0.0.1:9090/-/ready >/dev/null; then
+              ready=1
+              break
+            fi
             sleep 3
           done
+
+          test "$ready" -eq 1
           api datasources/uid/checkrkn/health
           api dashboards/uid/checkrkn-main >/dev/null
-          curl -fsS http://127.0.0.1:9090/-/ready
-          $compose down -v
+          curl --fail --silent --show-error http://127.0.0.1:9090/-/ready
