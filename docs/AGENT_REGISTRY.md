@@ -1,74 +1,63 @@
-# Agent Registry and Enrollment
+# Agent Registry, Enrollment, and Deployment
 
-This increment replaces the demonstration agent token map with a database-backed registry.
-It implements agent creation, one-time enrollment, credential authentication, revocation,
-heartbeats, and network observations. Job scheduling and remote scan execution are a later increment;
-`GET /api/v1/agents/jobs` currently returns an empty list intentionally.
+This document describes the current server/agent implementation. The registry is database-backed and supports one-time enrollment, permanent agent credentials, revocation, heartbeats, job polling, execution, result delivery, and recovery through the agent's local journal.
 
 ## Security model
 
-- An administrator creates an agent record by issuing a short-lived enrollment token locally.
-- The server stores only SHA-256 hashes of enrollment and permanent agent tokens.
-- The agent generates its own permanent token and a UUID idempotency key, then writes both to
-  its state file (mode `0600`) before sending the enrollment request.
-- The server returns the agent UUID and name, but never returns the permanent token.
-- If the enrollment HTTP response is lost, the agent retries with the same request ID and
-  permanent token. The server recognizes that exact installation and returns the same identity.
-  A different installation cannot redeem an already-used token.
-- Revocation changes the agent status to `revoked`; every subsequent authenticated API call fails.
-- Agents connect outbound. The server does not initiate connections to clients.
+- An administrator creates a short-lived, one-time enrollment token locally.
+- The server stores hashes of enrollment and permanent agent tokens, not the plaintext credentials.
+- The agent generates its permanent token and enrollment request ID, then persists its provisional state before sending the enrollment request.
+- Enrollment retries reuse the same request ID and permanent token, making a lost response recoverable without creating a second identity.
+- Revocation changes the agent status; subsequent authenticated API requests are rejected.
+- Agents initiate outbound connections. They do not need publicly reachable inbound ports.
+- HTTPS is required by default. `allow_insecure_http` is intended only for isolated development and testing.
 
-The API server defaults to `127.0.0.1:8080` and is intended to sit behind a TLS reverse proxy.
-Agents require HTTPS by default. `allow_insecure_http` exists only for isolated development tests.
+The API defaults to `127.0.0.1:8080`. In a remote deployment, place a TLS reverse proxy in front of it and expose the HTTPS endpoint, not the API listener directly.
 
-## Database migration
+## Database
 
-The server and any component that opens `TSDBStore` apply migration `001_agent_registry`.
-It creates:
+The database initialization code creates the base `scans` and `results` schema. Numbered migrations add the registry, job queue, network observations, and subsequent measurement fields. The current schema includes:
 
-- `agents` — agent identity, token hash, state, current network summary;
-- `agent_enrollment_tokens` — hashed, expiring, one-time bootstrap tokens;
-- `agent_network_observations` — TimescaleDB hypertable recording the network reported by an agent;
-- `scans.agent_id` — optional link from a scan to the authenticated agent.
+- `agents` and `agent_enrollment_tokens` for identity and enrollment;
+- `agent_network_observations` for agent-reported network context;
+- `scan_jobs` for queued work, leases, attempts, and completion state;
+- `scans` and `results` for persisted reports;
+- `results.observed_at`, `methodology_version`, and JSONB `observations` for selected raw measurement details.
 
-No existing rows are deleted. The migration does not add a retention policy for network observations.
+Migrations are applied when the database store is initialized. TimescaleDB must be installed and enabled in the target database before the server starts.
 
 ## Server configuration
 
-Add to the central `config.yaml`:
+Start from `config.example.yaml`. At minimum, configure `database.url`. For remote agents, set `server.public_url` to the HTTPS URL exposed by the reverse proxy.
+
+Example:
 
 ```yaml
 database:
-  url: "postgres://checkrkn:CHANGE_ME@192.168.88.119:5432/checkrkntools?sslmode=require"
+  url: "postgres://checkrkn:CHANGE_ME@127.0.0.1:5432/checkrkntools?sslmode=require"
 
 server:
   listen_addr: "127.0.0.1:8080"
   public_url: "https://checkrkn.example.org"
 ```
 
-Keep local development `config.yaml` mode `0600` and outside Git. For the systemd deployment below,
-the installed file is `root:checkrkn` mode `0640` so only the dedicated service account group can read it.
+Protect the resulting configuration file. A typical local mode is `0600`; for the systemd server unit below, use `root:checkrkn` and mode `0640`.
 
-Build and start:
+## Build
+
+Use direct Go commands when you need a read-only module build. The Makefile's `deps` target runs `go mod tidy`, so targets depending on it may modify module files.
 
 ```bash
-make build-server build-agent
-./checkrkn-server -config config.yaml
+go mod download
+go mod verify
+go build -mod=readonly -o checkrkn-server ./server
+go build -mod=readonly -o checkrkn-agent ./agent
+go build -mod=readonly -o ip_checker .
 ```
 
-Example Caddy reverse proxy on the same host:
+## Install the control plane
 
-```caddyfile
-checkrkn.example.org {
-    reverse_proxy 127.0.0.1:8080
-}
-```
-
-Do not publish port 8080 directly to the Internet. Publish only the reverse proxy's HTTPS endpoint.
-
-## Install the control-plane service
-
-On the central host (the machine with the API and access to TimescaleDB):
+On the central host:
 
 ```bash
 sudo groupadd --system checkrkn 2>/dev/null || true
@@ -78,41 +67,36 @@ sudo install -d -o root -g checkrkn -m 0750 /etc/checkrkntools
 sudo install -d -o root -g checkrkn -m 0750 /opt/CheckRKNTools
 sudo install -o root -g root -m 0755 checkrkn-server /opt/CheckRKNTools/checkrkn-server
 sudo install -o root -g checkrkn -m 0640 config.yaml /etc/checkrkntools/config.yaml
-sudo install -o root -g root -m 0644 deploy/checkrkn-server.service \
+sudo install -o root -g root -m 0644 checkrkn-server.service \
   /etc/systemd/system/checkrkn-server.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now checkrkn-server.service
 ```
 
-The config must contain the remote database URL with `sslmode=require`. Keep the file readable
-by the `checkrkn` group only (`0640`) and do not commit it. The unit binds the API to localhost;
-put Caddy or another TLS reverse proxy in front of it.
+The service unit runs the API as the dedicated `checkrkn` user and binds to the configured listener. Keep the database URL and credentials readable only by the service account group.
 
-## Create an enrollment token
+## Create and manage agents
 
-On the server host, where `config.yaml` and the database URL are available:
+Create an enrollment token on the server host:
 
 ```bash
 ./checkrkn-server enroll create --config config.yaml --name home-isp-01 --ttl 30m
 ```
 
-The token is printed once. It is stored in the database only as a hash. The TTL must be between
-5 minutes and 72 hours.
+The token is displayed once and stored server-side as a hash. The TTL must be between 5 minutes and 72 hours.
 
-Agent names are retained as stable audit identifiers. After revoking an agent, use a new name
-for a replacement (for example, `home-isp-01b`) rather than reusing the old name. Only one
-unexpired enrollment token may exist for a given name.
-
-Manage agents:
+List or revoke registered agents:
 
 ```bash
 ./checkrkn-server agents list --config config.yaml
 ./checkrkn-server agents revoke --config config.yaml --id AGENT_UUID
 ```
 
-The revoke command requires typing `yes`, unless `--yes` is supplied.
+Revocation requires confirmation unless `--yes` is supplied. Agent names are retained as audit identifiers; use a new name for a replacement installation.
 
 ## Install an agent
+
+The agent release package contains `checkrkn-agent`, `ip_checker`, `agent-config.example.yaml`, and `checkrkn-agent.service`.
 
 On the client host:
 
@@ -121,56 +105,63 @@ sudo useradd --system --home-dir /var/lib/checkrkntools-agent \
   --create-home --shell /usr/sbin/nologin checkrkn-agent
 sudo install -d -o checkrkn-agent -g checkrkn-agent -m 0700 /var/lib/checkrkntools-agent
 sudo install -d -o root -g checkrkn-agent -m 0750 /etc/checkrkntools-agent
-sudo install -o root -g checkrkn-agent -m 0640 \
-  deploy/agent-config.example.yaml /etc/checkrkntools-agent/agent.yaml
+sudo install -o root -g checkrkn-agent -m 0640 agent-config.example.yaml \
+  /etc/checkrkntools-agent/agent.yaml
+sudo install -o root -g root -m 0755 checkrkn-agent /usr/local/bin/checkrkn-agent
+sudo install -o root -g root -m 0755 ip_checker /usr/local/bin/ip_checker
+sudo install -o root -g root -m 0644 checkrkn-agent.service \
+  /etc/systemd/system/checkrkn-agent.service
 ```
 
-Edit `/etc/checkrkntools-agent/agent.yaml` and set `server.url` and the agent name. Place the
-one-time enrollment token in the configured token file (inside the agent's writable state directory).
-Read it interactively so the token does not enter shell history:
+Edit `/etc/checkrkntools-agent/agent.yaml`: set `server.url` and `agent.name`. The example config uses these paths:
+
+- enrollment token: `/var/lib/checkrkntools-agent/enrollment.token`;
+- persistent identity and credential: `/var/lib/checkrkntools-agent/state.json`;
+- journal/spool: `/var/lib/checkrkntools-agent/spool`;
+- scanner: `/usr/local/bin/ip_checker`.
+
+Create the token file without putting its contents in shell history:
 
 ```bash
-sudo install -d -o checkrkn-agent -g checkrkn-agent -m 0700 /var/lib/checkrkntools-agent
 sudo install -o checkrkn-agent -g checkrkn-agent -m 0600 /dev/null \
   /var/lib/checkrkntools-agent/enrollment.token
 read -rsp 'Enrollment token: ' ENROLLMENT_TOKEN
-printf '\n'
+printf '\\n'
 printf '%s' "$ENROLLMENT_TOKEN" | \
   sudo tee /var/lib/checkrkntools-agent/enrollment.token >/dev/null
 unset ENROLLMENT_TOKEN
 ```
 
-Install the binary and unit:
+Enable the service:
 
 ```bash
-sudo install -o root -g root -m 0755 checkrkn-agent /usr/local/bin/checkrkn-agent
-sudo install -o root -g root -m 0644 deploy/checkrkn-agent.service \
-  /etc/systemd/system/checkrkn-agent.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now checkrkn-agent.service
-```
-
-The agent stores its long-lived credential at
-`/var/lib/checkrkntools-agent/state.json` with mode `0600`, and removes the enrollment token file
-from the writable state directory after successful enrollment. Keep the agent YAML under `/etc` read-only. It sends a heartbeat every 5 minutes and a network observation every
-15 minutes. Network identity is currently discovered through `ipinfo.io`; provider attribution is
-an observed label from the service response, not a verified retail ISP identity. The next GeoIP
-increment will move ASN enrichment to the server's local GeoLite2 database.
-
-Check status:
-
-```bash
 systemctl status checkrkn-agent.service
 journalctl -u checkrkn-agent.service -f
 ```
 
-## API endpoints in this increment
+The agent removes the enrollment token file after successful enrollment where possible. Its long-lived credential remains in the state file with restrictive permissions. The agent reports a heartbeat and network observation periodically; the default intervals are configured in the example YAML.
+
+## Job execution
+
+The server exposes an authenticated polling endpoint. Agents claim queued jobs using leases and attempt numbers, report job start, and submit completion or failure. Stale attempts are fenced from completing a newer attempt.
+
+Manual job creation without `--agent-id` creates a separate job for each eligible active agent. Use `--agent-id` to target one agent or `--any` to assign the job to one eligible agent. The scheduler creates deterministic batches and a separate job for each eligible agent; scheduling is disabled by default in `config.example.yaml`.
+
+The agent writes scanner progress and completed results to its local JSONL journal/spool. After restart, it can resume unfinished work and redeliver persisted results. Result persistence and job completion are committed atomically by the server.
+
+A forced `SIGKILL` of the agent does not guarantee that its child scanner process is terminated; that process may continue briefly and write to the journal. This is a known process-supervision limitation.
+
+## API surface
 
 - `GET /health` — process health;
-- `POST /api/v1/agents/enroll` — redeem one-time token;
+- `POST /api/v1/agents/enroll` — redeem one-time enrollment token;
 - `POST /api/v1/agents/heartbeat` — authenticated heartbeat and optional network observation;
-- `GET /api/v1/agents/jobs` — authenticated placeholder returning `{"jobs":[]}`;
-- `POST /api/v1/report` — authenticated report ingestion, associated with the authenticated agent.
+- `GET /api/v1/agents/jobs` — authenticated job polling;
+- `POST /api/v1/agents/jobs/{jobID}/start` — start a leased attempt;
+- `POST /api/v1/agents/jobs/{jobID}/complete` — submit report and complete the attempt;
+- `POST /api/v1/agents/jobs/{jobID}/fail` — report attempt failure;
+- `POST /api/v1/report` — authenticated report ingestion endpoint.
 
-Agent authentication uses `Authorization: Bearer <agent-token>`. `X-Agent-Token` remains accepted for
-compatibility with the earlier prototype.
+Agent authentication uses `Authorization: Bearer <agent-token>`. The legacy `X-Agent-Token` header remains accepted for compatibility.
