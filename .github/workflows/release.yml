@@ -1,3 +1,4 @@
+
 name: Release
 
 on:
@@ -26,16 +27,16 @@ jobs:
           set -Eeuo pipefail
 
           TAG="${GITHUB_REF_NAME}"
+
           if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
             echo "Invalid release tag: $TAG"
-            echo "Expected: vMAJOR.MINOR.PATCH[-PRERELEASE]"
             exit 1
           fi
 
           git fetch --no-tags origin master
 
           if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/master; then
-            echo "Release tag $TAG does not point to a commit reachable from origin/master"
+            echo "Release tag does not point to a commit reachable from origin/master"
             echo "Tagged commit: $GITHUB_SHA"
             echo "master commit: $(git rev-parse origin/master)"
             exit 1
@@ -74,7 +75,7 @@ jobs:
           go mod download
           go mod verify
 
-      - name: Build Linux release archives
+      - name: Build Server and Agent archives
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -87,63 +88,121 @@ jobs:
             export GOARCH="$ARCH"
             export CGO_ENABLED=0
 
-            DIR="checkrntools_${VERSION}_linux_${ARCH}"
-            OUT="dist/$DIR"
-            mkdir -p "$OUT"
+            SERVER_DIR="checkrntools_${VERSION}_server_linux_${ARCH}"
+            AGENT_DIR="checkrntools_${VERSION}_agent_linux_${ARCH}"
+
+            SERVER_OUT="dist/$SERVER_DIR"
+            AGENT_OUT="dist/$AGENT_DIR"
+
+            mkdir -p "$SERVER_OUT" "$AGENT_OUT"
 
             LDFLAGS="-s -w"
 
-            go build -mod=readonly -trimpath -ldflags="$LDFLAGS" \
-              -o "$OUT/ip_checker" .
-            go build -mod=readonly -trimpath -ldflags="$LDFLAGS" \
-              -o "$OUT/rkn_bot" ./bot
-            go build -mod=readonly -trimpath -ldflags="$LDFLAGS" \
-              -o "$OUT/checkrkn-server" ./server
-            go build -mod=readonly -trimpath -ldflags="$LDFLAGS" \
-              -o "$OUT/checkrkn-agent" ./agent
+            # Server binary
+            go build -mod=readonly -trimpath \
+              -ldflags="$LDFLAGS" \
+              -o "$SERVER_OUT/checkrkn-server" \
+              ./server
 
-            install -m 0644 README.md LICENSE "$OUT/"
-            if [[ -f config.example.yaml ]]; then
-              install -m 0644 config.example.yaml "$OUT/"
-            fi
+            # Agent and scanner binaries
+            go build -mod=readonly -trimpath \
+              -ldflags="$LDFLAGS" \
+              -o "$AGENT_OUT/checkrkn-agent" \
+              ./agent
 
-            for BIN in ip_checker rkn_bot checkrkn-server checkrkn-agent; do
-              test -s "$OUT/$BIN"
-              chmod 0755 "$OUT/$BIN"
-              file "$OUT/$BIN"
+            go build -mod=readonly -trimpath \
+              -ldflags="$LDFLAGS" \
+              -o "$AGENT_OUT/ip_checker" \
+              .
+
+            # Common documentation and configuration
+            for OUT in "$SERVER_OUT" "$AGENT_OUT"; do
+              install -m 0644 README.md LICENSE "$OUT/"
+
+              if [[ -f config.example.yaml ]]; then
+                install -m 0644 config.example.yaml "$OUT/"
+              fi
             done
 
-            tar -C dist -czf "dist/${DIR}.tar.gz" "$DIR"
+            # Validate binaries before packaging
+            for BIN in "$SERVER_OUT/checkrkn-server" \
+                       "$AGENT_OUT/checkrkn-agent" \
+                       "$AGENT_OUT/ip_checker"; do
+              test -s "$BIN"
+              chmod 0755 "$BIN"
+              file "$BIN"
+            done
+
+            # Create archives in dist/
+            tar -C dist -czf "dist/${SERVER_DIR}.tar.gz" "$SERVER_DIR"
+            tar -C dist -czf "dist/${AGENT_DIR}.tar.gz" "$AGENT_DIR"
           done
 
+          # Generate checksums for all four archives
           cd dist
-          sha256sum ./*.tar.gz > SHA256SUMS
+          archives=(./*.tar.gz)
+          test "${#archives[@]}" -eq 4
+          sha256sum "${archives[@]}" > SHA256SUMS
 
       - name: Validate release archives
         shell: bash
         run: |
           set -Eeuo pipefail
 
-          shopt -s nullglob
-          archives=(dist/*.tar.gz)
-          test "${#archives[@]}" -eq 2
+          VERSION="${GITHUB_REF_NAME#v}"
 
-          for archive in "${archives[@]}"; do
+          expected=(
+            "dist/checkrntools_${VERSION}_server_linux_amd64.tar.gz"
+            "dist/checkrntools_${VERSION}_server_linux_arm64.tar.gz"
+            "dist/checkrntools_${VERSION}_agent_linux_amd64.tar.gz"
+            "dist/checkrntools_${VERSION}_agent_linux_arm64.tar.gz"
+          )
+
+          for archive in "${expected[@]}"; do
+            test -s "$archive"
             tar -tzf "$archive" >/dev/null
+
             tmp="$(mktemp -d)"
+            trap 'rm -rf "$tmp"' EXIT
+
             tar -xzf "$archive" -C "$tmp"
 
-            for BIN in ip_checker rkn_bot checkrkn-server checkrkn-agent; do
+            case "$archive" in
+              *_server_*)
+                binaries=(checkrkn-server)
+                ;;
+              *_agent_*)
+                binaries=(checkrkn-agent ip_checker)
+                ;;
+              *)
+                echo "Unknown archive: $archive"
+                exit 1
+                ;;
+            esac
+
+            for BIN in "${binaries[@]}"; do
               matches=("$tmp"/*/"$BIN")
               test "${#matches[@]}" -eq 1
               test -s "${matches[0]}"
+
               magic="$(od -An -tx1 -N4 "${matches[0]}" | tr -d ' \n')"
               test "$magic" = "7f454c46"
+
+              case "$archive" in
+                *_amd64.tar.gz)
+                  file "${matches[0]}" | grep -q 'x86-64'
+                  ;;
+                *_arm64.tar.gz)
+                  file "${matches[0]}" | grep -q 'ARM aarch64'
+                  ;;
+              esac
             done
 
             rm -rf "$tmp"
+            trap - EXIT
           done
 
+          # Verify checksums
           (cd dist && sha256sum --check SHA256SUMS)
 
       - name: Upload release artifacts
@@ -172,9 +231,12 @@ jobs:
           path: dist
 
       - name: Verify checksums before publishing
-        run: cd dist && sha256sum --check SHA256SUMS
+        run: |
+          set -Eeuo pipefail
+          cd dist
+          sha256sum --check SHA256SUMS
 
-      - name: Publish release
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
