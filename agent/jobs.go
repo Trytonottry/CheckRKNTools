@@ -163,6 +163,7 @@ func (a *agentRuntime) executeScanJob(parent context.Context, job models.ScanJob
 	}
 	args = append(args, "-jsonl", journal)
 	command := exec.CommandContext(ctx, a.cfg.Agent.CheckerBinary, args...)
+	configureCommandCancellation(command)
 	command.Stdout = io.Discard
 	stderr := &cappedBuffer{limit: maxCommandOutput}
 	command.Stderr = stderr
