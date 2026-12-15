@@ -53,7 +53,7 @@ agent:
   state_file: "$WORK/state-$1/state.json"
   spool_dir: "$WORK/spool-$1"
   heartbeat_interval: "10s"
-  job_poll_interval: "2s"
+  job_poll_interval: "5s"
   checker_binary: "$WORK/ip_checker"
 EOF
 }
