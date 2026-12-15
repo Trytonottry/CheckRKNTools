@@ -15,7 +15,7 @@ import (
 func configureCommandCancellation(command *exec.Cmd) {
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	command.Cancel = func() error {
-		if command.Process == nil || command.ProcessState != nil {
+		if command.Process == nil {
 			return os.ErrProcessDone
 		}
 		err := syscall.Kill(-command.Process.Pid, syscall.SIGKILL)
