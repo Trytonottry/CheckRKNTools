@@ -359,7 +359,7 @@ func runJobsAdminCommand(store *db.TSDBStore, args []string, configPath string) 
 	switch args[0] {
 	case "create":
 		fs := flag.NewFlagSet("jobs create", flag.ContinueOnError)
-		agentID := fs.String("agent-id", "", "Target agent UUID; empty means any eligible active agent")
+		agentID := fs.String("agent-id", "", "Target agent UUID; empty means every active agent (see --any)")
 		filePath := fs.String("file", "", "File with public IP targets, one IP per line")
 		ipsText := fs.String("ips", "", "Comma-separated public IP targets")
 		profile := fs.String("profile", "quick", "Scan profile: quick, standard or full")
