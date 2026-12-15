@@ -102,7 +102,7 @@ go vet ./...
 Format Go source files:
 
 ```bash
-gofmt -w .
+gofmt -w path/to/changed.go
 ```
 
 Some integration and end-to-end tests require PostgreSQL/TimescaleDB and additional services. Refer to the GitHub Actions workflows and the `scripts/` directory for the authoritative CI test setup.
