@@ -1,4 +1,3 @@
-
 name: Release
 
 on:
@@ -7,30 +6,62 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
-    name: Build and publish release
+  verify-tag:
+    name: Verify release tag
     runs-on: ubuntu-latest
+    timeout-minutes: 5
 
     steps:
-      - name: Checkout
+      - name: Checkout full history
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
-      - name: Verify tag belongs to master
+      - name: Validate version and master ancestry
         shell: bash
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
 
-          git fetch origin master
-
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/master; then
-            echo "Release tag must point to a commit reachable from master"
+          TAG="${GITHUB_REF_NAME}"
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid release tag: $TAG"
+            echo "Expected: vMAJOR.MINOR.PATCH[-PRERELEASE]"
             exit 1
           fi
+
+          git fetch --no-tags origin master
+
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/master; then
+            echo "Release tag $TAG does not point to a commit reachable from origin/master"
+            echo "Tagged commit: $GITHUB_SHA"
+            echo "master commit: $(git rev-parse origin/master)"
+            exit 1
+          fi
+
+          echo "Validated $TAG at $GITHUB_SHA"
+
+  ci:
+    name: Full CI gate
+    needs: verify-tag
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  build:
+    name: Build and validate release archives
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout tagged source
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
 
       - name: Setup Go
         uses: actions/setup-go@v6
@@ -38,16 +69,15 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Verify dependencies
+      - name: Verify module integrity
         run: |
+          go mod download
           go mod verify
-          go vet ./...
-          go test ./...
 
-      - name: Build release binaries
+      - name: Build Linux release archives
         shell: bash
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
 
           VERSION="${GITHUB_REF_NAME#v}"
           mkdir -p dist
@@ -57,40 +87,92 @@ jobs:
             export GOARCH="$ARCH"
             export CGO_ENABLED=0
 
-            OUT="dist/checkrntools_${VERSION}_linux_${ARCH}"
+            DIR="checkrntools_${VERSION}_linux_${ARCH}"
+            OUT="dist/$DIR"
             mkdir -p "$OUT"
 
             LDFLAGS="-s -w"
 
-            go build -trimpath -ldflags="$LDFLAGS" \
+            go build -mod=readonly -trimpath -ldflags="$LDFLAGS" \
               -o "$OUT/ip_checker" .
-
-            go build -trimpath -ldflags="$LDFLAGS" \
+            go build -mod=readonly -trimpath -ldflags="$LDFLAGS" \
               -o "$OUT/rkn_bot" ./bot
-
-            go build -trimpath -ldflags="$LDFLAGS" \
+            go build -mod=readonly -trimpath -ldflags="$LDFLAGS" \
               -o "$OUT/checkrkn-server" ./server
-
-            go build -trimpath -ldflags="$LDFLAGS" \
+            go build -mod=readonly -trimpath -ldflags="$LDFLAGS" \
               -o "$OUT/checkrkn-agent" ./agent
 
-            cp README.md LICENSE "$OUT/"
-
-            if [ -f config.example.yaml ]; then
-              cp config.example.yaml "$OUT/"
+            install -m 0644 README.md LICENSE "$OUT/"
+            if [[ -f config.example.yaml ]]; then
+              install -m 0644 config.example.yaml "$OUT/"
             fi
 
-            tar -C dist -czf "${OUT}.tar.gz" \
-              "checkrntools_${VERSION}_linux_${ARCH}"
+            for BIN in ip_checker rkn_bot checkrkn-server checkrkn-agent; do
+              test -s "$OUT/$BIN"
+              chmod 0755 "$OUT/$BIN"
+              file "$OUT/$BIN"
+            done
+
+            tar -C dist -czf "dist/${DIR}.tar.gz" "$DIR"
           done
 
           cd dist
-          sha256sum *.tar.gz > SHA256SUMS
+          sha256sum ./*.tar.gz > SHA256SUMS
 
-      - name: Publish GitHub Release
+      - name: Validate release archives
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          shopt -s nullglob
+          archives=(dist/*.tar.gz)
+          test "${#archives[@]}" -eq 2
+
+          for archive in "${archives[@]}"; do
+            tar -tzf "$archive" >/dev/null
+            tar -xOzf "$archive" --wildcards '*/ip_checker' | head -c 4 | grep -q $'\x7fELF'
+            tar -xOzf "$archive" --wildcards '*/rkn_bot' | head -c 4 | grep -q $'\x7fELF'
+            tar -xOzf "$archive" --wildcards '*/checkrkn-server' | head -c 4 | grep -q $'\x7fELF'
+            tar -xOzf "$archive" --wildcards '*/checkrkn-agent' | head -c 4 | grep -q $'\x7fELF'
+          done
+
+          (cd dist && sha256sum --check SHA256SUMS)
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: checkrntools-${{ github.ref_name }}
+          path: |
+            dist/*.tar.gz
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download validated artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: checkrntools-${{ github.ref_name }}
+          path: dist
+
+      - name: Verify checksums before publishing
+        run: cd dist && sha256sum --check SHA256SUMS
+
+      - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ github.ref_name }}
+          name: CheckRKNTools ${{ github.ref_name }}
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
             dist/*.tar.gz
             dist/SHA256SUMS
