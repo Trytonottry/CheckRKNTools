@@ -1,0 +1,66 @@
+# Changelog
+
+All notable changes to CheckRKNTools are documented in this file.
+
+The changelog is curated from the Git commit history. Release sections describe changes included in the corresponding tagged source revision; unreleased changes are listed separately.
+
+## [Unreleased]
+
+### Documentation
+- Added an English project README and preserved the Russian documentation as `README.ru.md`.
+- Added contributor guidelines in `CONTRIBUTING.md`.
+- Corrected the documented `gofmt` command to target changed files.
+
+## [0.1.6] - 2026-12-15
+
+### Build and release
+- Split release packages into separate Server and Agent archives for Linux amd64 and arm64.
+- Added archive-content and binary-architecture validation before publication.
+- Published SHA-256 checksums for all release archives.
+
+## [0.1.4] - 2026-12-15
+
+### Build and release
+- Fixed the release archive output path so generated archives are placed in the expected `dist/` directory.
+
+> Tags `v0.1.4` and `v0.1.5` point to the same source commit. Version `v0.1.5` did not introduce additional source changes.
+
+## [0.1.3] - 2026-12-15
+
+### Build
+- Renamed `LICENSE.md` to `LICENSE` to match the release packaging workflow.
+
+## [0.1.2] - 2026-12-15
+
+### Added
+- Introduced the distributed Control Plane and Agent workflow: agent enrollment, heartbeat, job polling, execution, and result delivery.
+- Added per-agent manual jobs and replicated job assignment so each active agent can independently measure the full target set.
+- Added a JSONL scanner journal and agent-side resume/redelivery after interruptions.
+- Added raw measurement observations, measurement timestamps, methodology versioning, and database migration 004.
+- Added verdict classification, controlled throughput measurements, vantage-point comparison, Prometheus metrics, Grafana dashboards, and Telegram bot reporting.
+- Added dataset export and a model-training workflow.
+
+### Reliability and security
+- Added end-to-end coverage for the server/agent workflow and failure-recovery scenarios.
+- Added scheduler validation and handling for stale or offline agents.
+- Improved TLS failure reporting and preservation of scanner observations.
+- Prevented bot transport errors from exposing the Telegram token.
+- Moved bot checks to background execution and persisted their results.
+- Rejected non-public IP targets in the bot workflow.
+- Added quarantine handling for results permanently rejected by the server.
+- Corrected throttling classification for fast and unreachable targets.
+- Restored TLS probe helpers.
+
+### CI
+- Added GitHub Actions CI for formatting, vetting, race-enabled tests, builds, database-backed integration tests, Compose validation, bot image builds, model-training smoke tests, and end-to-end tests.
+- Added a release workflow that gates publication on CI, validates release archives, and publishes checksums and binaries.
+
+---
+
+## Commit references
+
+- Unreleased documentation: [546c780](https://github.com/Trytonottry/CheckRKNTools/commit/546c78048029da787c42a188d8573ec7a0823c61), [dfb1b26](https://github.com/Trytonottry/CheckRKNTools/commit/dfb1b26427e338aed9d4929da2618d0279c963fa), [1f53ae1](https://github.com/Trytonottry/CheckRKNTools/commit/1f53ae1d705d97f166d07103459bdbfdd883c7ef)
+- v0.1.6 packaging: [361fec9](https://github.com/Trytonottry/CheckRKNTools/commit/361fec926e5553d9d7b6b14ab4c3d0ef2c7cedee)
+- v0.1.4 packaging fix: [f1da1f7](https://github.com/Trytonottry/CheckRKNTools/commit/f1da1f723f54c9bf44d2b8ba36f46fe09042aaa5)
+- v0.1.3 license path: [69ac06d](https://github.com/Trytonottry/CheckRKNTools/commit/69ac06dc72fbe77449a03e774c70d3bdd7988ac9)
+- v0.1.2 core implementation and CI: [9a48831](https://github.com/Trytonottry/CheckRKNTools/commit/9a4883179f276788ad1ea226e996a15808a8b817), [9303ce9](https://github.com/Trytonottry/CheckRKNTools/commit/9303ce91b64c86bdd753f20e62b211e871644abe), [6e44d7f](https://github.com/Trytonottry/CheckRKNTools/commit/6e44d7f78043ba2f5a0dae2266ca6b9949e52ccc), [ed49db3](https://github.com/Trytonottry/CheckRKNTools/commit/ed49db39dfe0d0c21e0228ecf63a85c1ef2f8fea), [00bcb2a](https://github.com/Trytonottry/CheckRKNTools/commit/00bcb2abb2e3188bc732e31b75e44cce6dbe5528)
