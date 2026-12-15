@@ -1,63 +1,55 @@
-# План реализации
+# Implementation plan
 
-## Расширяем, а не заменяем
+**Baseline:** `master` at `374b90ff3c7d8e6c0e0bed9c315fc3674585f0c1` (2026-12-15).
 
-`scan_jobs` и агент — для всех новых probes (поле типа измерения в задании);
-`scans`/`results` — для сетевых наблюдений; `vantage_comparison` и Grafana — для аналитики.
-Новые пакеты нужны для datasets и DNS-probe. Новых инфраструктурных зависимостей не требуется.
+## Completed foundation
 
-## Порядок
+The initial distributed platform is implemented; it is not a future phase:
 
-| Шаг | Содержимое | Зависит от | Объём |
-|---|---|---|---|
-| 1 | Закрыть этап 1 | — | M |
-| 2 | Единые observations и совместимость протокола | 1 | M |
-| 3 | 01 Dataset Ingestion | — | M |
-| 4 | 02 Probes: DNS, затем TCP, TLS, HTTP, UDP | 2 | L |
-| 5 | 05 DNS Analysis | 4 | M |
-| 6 | 03 Protocol | 4 | L |
-| 7 | 04 Stream (только на своём endpoint) | 2 | M |
-| 8 | 06 Allowlist | 3, 4 | M |
-| 9 | 07 Analytics | 5–8 | M |
-| 10 | Этап 3: трассировка | 4 | L |
+- database-backed agent registry, one-time enrollment, permanent credentials, heartbeat and revocation;
+- server-side manual and scheduled jobs, per-agent replicated assignment, bounded batches;
+- polling, expiring leases, attempt fencing, and start/complete/fail transitions;
+- agent-side JSONL journal/spool, retry/redelivery, and resume after restart;
+- atomic persistence of report data and job completion;
+- selected raw observations, observation timestamps, methodology versioning;
+- vantage comparison, Prometheus metrics, Grafana dashboards, and Telegram reporting;
+- CI, database-backed integration coverage, and end-to-end recovery scenarios.
 
-DNS-анализ перенесён сразу после probes: он использует только их и даёт ранний результат.
+See [Architecture status](ARCHITECTURE_AUDIT.md) and [Module gap analysis](MODULE_GAP_ANALYSIS.md).
 
-## Первая реализация: шаг 1 и основа шага 2
+## Remaining work
 
-1. Ручное задание без `--agent-id` создаётся для каждого активного агента; поведение «любой один» — по флагу `--any`.
-2. Задание, созданное по расписанию, ждёт офлайн-агента ограниченное время, а не пропускается.
-3. Сканер пишет результаты построчно в JSONL; агент после сбоя досылает готовое и проверяет остаток.
-4. Миграция 004:
-   - `results.observed_at` — время измерения на агенте;
-   - `results.methodology_version`;
-   - `results.observations JSONB` — исходы TLS-попыток, HTTP-статус, параметры замера.
-5. Сервер принимает неизвестные поля; версия агента (0.3.0) передаётся при регистрации. Отдельная колонка версии протокола не добавлялась, чтобы не плодить неиспользуемые поля.
-6. Сквозной тест `scripts/e2e_resume.sh`: два агента, перезапуск сервера во время задания, `kill -9` агента; расхождение в `vantage_comparison` проверяет интеграционный тест БД.
+| Priority | Work item | Deliverable / acceptance criteria |
+|---|---|---|
+| P0 | Reproducible release installation | Server and Agent archives contain all required binaries, matching config examples and systemd units; CI extracts archives, validates expected files and binary architectures, and verifies checksums |
+| P1 | Agent process lifecycle | Agent cancellation terminates scanner process groups; tests cover shutdown, timeout, restart, and journal consistency |
+| P1 | Observation envelope | Versioned common metadata plus probe-specific payloads; migrations preserve existing JSONB observations and old reports |
+| P2 | Dataset provenance and snapshots | Source metadata, immutable snapshot identity, checksums, import history, deterministic export manifest |
+| P2 | DNS probes | Forward DNS measurements across configured resolvers; structured RCODE, answers, TTL, latency, and errors |
+| P2 | TLS/HTTP metadata | Structured TLS version, cipher, certificate, ALPN, HTTP redirect and response metadata |
+| P3 | UDP and QUIC | Separate bounded probes with explicit configuration, capability detection, timeouts, and tests |
+| P3 | Vantage analytics | Sample counts, median/percentiles, freshness, missing-vantage indicators, observation drill-down |
+| P3 | Target policy and allowlists | Canonical IP/domain/CIDR model, authorization provenance, DNS pinning, immutable target snapshots and per-job limits |
+| P3 | Operations | Retention/compression, backup/restore drills, queue/spool/agent alerting, production SLOs |
 
-Статус: реализовано (шаг 1 закрыт после зелёного CI).
+## Implementation constraints
 
-Готово, когда тест из пункта 6 проходит в CI и документация обновлена.
+- PostgreSQL + TimescaleDB remains the source of truth.
+- Keep the agent pull model; no inbound agent listener is required.
+- Preserve JSONL spool and idempotent result delivery.
+- Keep observations separate from derived verdicts; do not treat a timeout as confirmed blocking.
+- Do not add Kafka, Redis, or another infrastructure dependency without measured need.
+- Keep the Telegram bot's local execution path separate unless a concrete use case justifies integration with the distributed queue.
+- Add active network experiments only for explicitly authorized targets.
 
-## Изменения PostgreSQL дальше
+## Suggested sequence
 
-`dataset_sources`, `dataset_snapshots`, `dataset_records` (шаг 3); `dataset_matches`, `analysis_runs`,
-`research_findings` (шаги 8–9). Отдельные таблицы observations на каждый протокол — только если
-запросы по JSONB окажутся недостаточными.
+1. Finish P0 release installation and verify it on a clean Linux host.
+2. Fix process-group supervision before expanding scanner workload.
+3. Design and test the observation envelope.
+4. Implement dataset provenance and reproducible snapshots.
+5. Add DNS probes and structured TLS/HTTP metadata.
+6. Evaluate UDP and QUIC as independent features.
+7. Improve analytics, target policy, and operational lifecycle based on actual usage.
 
-## Риски
-
-| Риск | Мера |
-|---|---|
-| Новый агент и старый сервер | обновлять сервер первым; версия протокола |
-| Миграция гипертаблицы | только `ADD COLUMN`, проверка на копии базы |
-| Разрастание объёма | retention и сжатие до шага 8 |
-| Ошибочные выводы | хранить наблюдения отдельно от вердиктов |
-| Безопасность участников | список разрешённых целей; не проверять большие списки без согласия владельца агента |
-
-## Нужны ваши решения
-
-1. Этап 3: пассивные сведения (а) или nmap по списку разрешённых (б).
-2. Обучение модели (`train_model.py`) противоречит пунктам о ML. Убрать или оставить замороженным?
-3. Бот: оставить локальный запуск или перевести на задания агентам? Рекомендую задания.
-4. Что именно брать из `zapret2`.
+This plan intentionally excludes unrestricted nmap/third-party network discovery. Traceroute can be considered later as a separately scoped diagnostic feature.
