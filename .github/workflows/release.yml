@@ -130,10 +130,18 @@ jobs:
 
           for archive in "${archives[@]}"; do
             tar -tzf "$archive" >/dev/null
-            tar -xOzf "$archive" --wildcards '*/ip_checker' | head -c 4 | grep -q $'\x7fELF'
-            tar -xOzf "$archive" --wildcards '*/rkn_bot' | head -c 4 | grep -q $'\x7fELF'
-            tar -xOzf "$archive" --wildcards '*/checkrkn-server' | head -c 4 | grep -q $'\x7fELF'
-            tar -xOzf "$archive" --wildcards '*/checkrkn-agent' | head -c 4 | grep -q $'\x7fELF'
+            tmp="$(mktemp -d)"
+            tar -xzf "$archive" -C "$tmp"
+
+            for BIN in ip_checker rkn_bot checkrkn-server checkrkn-agent; do
+              matches=("$tmp"/*/"$BIN")
+              test "${#matches[@]}" -eq 1
+              test -s "${matches[0]}"
+              magic="$(od -An -tx1 -N4 "${matches[0]}" | tr -d ' \n')"
+              test "$magic" = "7f454c46"
+            done
+
+            rm -rf "$tmp"
           done
 
           (cd dist && sha256sum --check SHA256SUMS)
