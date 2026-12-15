@@ -1,0 +1,9 @@
+ALTER TABLE results
+    ADD COLUMN IF NOT EXISTS observed_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS methodology_version TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS observations JSONB;
+
+ALTER TABLE scans
+    ADD COLUMN IF NOT EXISTS speed_url TEXT,
+    ADD COLUMN IF NOT EXISTS speed_control_url TEXT,
+    ADD COLUMN IF NOT EXISTS speed_error TEXT;

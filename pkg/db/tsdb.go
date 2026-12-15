@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"encoding/csv"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -198,8 +199,9 @@ func insertReportTx(ctx context.Context, tx pgx.Tx, report *models.Report, sourc
 	}
 
 	if speed := report.SpeedTest; speed != nil {
-		if _, err := tx.Exec(ctx, `UPDATE scans SET speed_target_kbps = $2, speed_control_kbps = $3, speed_throttled = $4 WHERE id = $1`,
-			scanID, speed.TargetKbps, speed.ControlKbps, speed.Throttled); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE scans SET speed_target_kbps = $2, speed_control_kbps = $3, speed_throttled = $4,
+			speed_url = $5, speed_control_url = $6, speed_error = $7 WHERE id = $1`,
+			scanID, speed.TargetKbps, speed.ControlKbps, speed.Throttled, speed.URL, speed.ControlURL, speed.Error); err != nil {
 			return 0, fmt.Errorf("store speed test: %w", err)
 		}
 	}
@@ -215,6 +217,7 @@ func insertReportTx(ctx context.Context, tx pgx.Tx, report *models.Report, sourc
 				"dpi_std_tls_no_sni_success", "dpi_tls_client_behavior_diff", "dpi_sni_behavior_diff",
 				"throttle_is_throttled", "throttle_jitter_ms", "throttle_loss_pct",
 				"reverse_dns", "whois_net_name", "whois_org", "is_rkn_infra", "label_block_type", "verdict",
+				"observed_at", "methodology_version", "observations",
 			},
 			pgx.CopyFromRows(rows),
 		)
@@ -239,9 +242,27 @@ func buildResultCopyRows(scanID int64, scanTime time.Time, results []models.Prob
 			r.DPI.StdTLSNoSNISuccess, r.DPI.TLSClientBehaviorDiff, r.DPI.SNIBehaviorDiff,
 			r.Throttle.IsThrottled, r.Throttle.JitterMs, r.Throttle.PacketLossPct,
 			r.ReverseDNS, r.WhoisNetName, r.WhoisOrg, r.IsRKNInfra, DetermineLabel(r), r.Verdict,
+			r.ObservedAt, r.MethodologyVersion, rawObservations(r),
 		})
 	}
 	return rows
+}
+
+// rawObservations keeps what was measured, separately from the verdict, so
+// conclusions can be checked and recomputed later.
+func rawObservations(r models.ProbeResult) string {
+	data, err := json.Marshal(struct {
+		DPI           models.DPIAnalysis      `json:"dpi"`
+		Throttle      models.ThrottleAnalysis `json:"throttle"`
+		HTTPStatus    int                     `json:"http_status,omitempty"`
+		HTTPBlockPage bool                    `json:"http_block_page,omitempty"`
+		ErrorDetail   string                  `json:"error_detail,omitempty"`
+	}{r.DPI, r.Throttle, r.HTTPStatus, r.HTTPBlockPage, r.ErrorDetail})
+	if err != nil {
+		// Only non-finite floats can fail here, and those are rejected earlier.
+		return "{}"
+	}
+	return string(data)
 }
 
 func DetermineLabel(r models.ProbeResult) string {

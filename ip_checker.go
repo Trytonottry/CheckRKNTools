@@ -78,16 +78,18 @@ type ProbeResult struct {
 	Throttle ThrottleAnalysis `json:"throttle_analysis,omitempty"`
 	DPI      DPIAnalysis      `json:"dpi_analysis,omitempty"`
 
-	ReverseDNS    string `json:"reverse_dns,omitempty"`
-	Country       string `json:"country,omitempty"`
-	ASN           uint   `json:"asn,omitempty"`
-	ASNOrg        string `json:"asn_org,omitempty"`
-	WhoisNetName  string `json:"whois_net_name,omitempty"`
-	WhoisOrg      string `json:"whois_org,omitempty"`
-	IsRKNInfra    bool   `json:"is_rkn_infra,omitempty"`
-	HTTPStatus    int    `json:"http_status,omitempty"`
-	HTTPBlockPage bool   `json:"http_block_page,omitempty"`
-	Verdict       string `json:"verdict,omitempty"`
+	ReverseDNS         string     `json:"reverse_dns,omitempty"`
+	Country            string     `json:"country,omitempty"`
+	ASN                uint       `json:"asn,omitempty"`
+	ASNOrg             string     `json:"asn_org,omitempty"`
+	WhoisNetName       string     `json:"whois_net_name,omitempty"`
+	WhoisOrg           string     `json:"whois_org,omitempty"`
+	IsRKNInfra         bool       `json:"is_rkn_infra,omitempty"`
+	ObservedAt         *time.Time `json:"observed_at,omitempty"`
+	MethodologyVersion string     `json:"methodology_version,omitempty"`
+	HTTPStatus         int        `json:"http_status,omitempty"`
+	HTTPBlockPage      bool       `json:"http_block_page,omitempty"`
+	Verdict            string     `json:"verdict,omitempty"`
 }
 
 // ============== ДИАГНОСТИКА ОШИБОК ==============
@@ -380,6 +382,8 @@ func probeIP(ip string, port int, cfg probeConfig) ProbeResult {
 	wg.Wait()
 
 	res.Verdict = overallVerdict(res)
+	observed := time.Now().UTC()
+	res.ObservedAt, res.MethodologyVersion = &observed, methodologyVersion
 	res.TotalMs = float64(time.Since(totalStart).Microseconds()) / 1000.0
 	return res
 }
@@ -576,6 +580,7 @@ func main() {
 	speedTimeout := flag.Duration("speed-timeout", 15*time.Second, "Таймаут одного замера скорости")
 	doRDNS := flag.Bool("rdns", true, "Reverse DNS")
 	doWhois := flag.Bool("whois", false, "Whois запрос")
+	journalPath := flag.String("jsonl", "", "Журнал JSONL: дописывать результаты и продолжать прерванный запуск")
 	outputFile := flag.String("o", "", "Путь к JSON-файлу для сохранения отчёта")
 	flag.Parse()
 
@@ -645,6 +650,19 @@ func main() {
 	var wg sync.WaitGroup
 	startTime := time.Now()
 
+	var allResults []ProbeResult
+	var jr *journal
+	if *journalPath != "" {
+		stored, opened, err := openJournal(*journalPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Ошибка журнала: %v\n", err)
+			os.Exit(1)
+		}
+		jr = opened
+		defer jr.close()
+		allResults, jobsList = pendingJobs(jobsList, stored)
+	}
+
 	// Фиксированный пул: количество горутин не зависит от числа IP × портов.
 	for i := 0; i < *workers; i++ {
 		wg.Add(1)
@@ -664,8 +682,13 @@ func main() {
 		close(results)
 	}()
 
-	var allResults []ProbeResult
 	for result := range results {
+		if jr != nil {
+			if err := jr.append(result); err != nil {
+				fmt.Fprintf(os.Stderr, "Ошибка журнала: %v\n", err)
+				os.Exit(1)
+			}
+		}
 		allResults = append(allResults, result)
 	}
 

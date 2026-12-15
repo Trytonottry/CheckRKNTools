@@ -19,7 +19,14 @@ import (
 	"ip_checker/pkg/models"
 )
 
-const maxCommandOutput = 16 << 10
+const (
+	maxCommandOutput = 16 << 10
+	journalTTL       = 48 * time.Hour
+)
+
+func (a *agentRuntime) journalPath(jobID string) string {
+	return filepath.Join(a.cfg.Agent.SpoolDir, filepath.Base(jobID)+".partial.jsonl")
+}
 
 // runJobLoop polls the control plane and processes one leased job at a time.
 // Heartbeats run independently in runHeartbeatLoop, so long scans do not hide liveness.
@@ -61,6 +68,11 @@ func (a *agentRuntime) pollNextJob(ctx context.Context) (*models.ScanJob, error)
 		return nil, nil
 	}
 	job := response.Jobs[0]
+	// The server re-issues an unfinished job. If its result only awaits
+	// delivery, the spool replay handles it.
+	if spooled, _ := filepath.Glob(filepath.Join(a.cfg.Agent.SpoolDir, filepath.Base(job.ID)+"-*.json")); len(spooled) > 0 {
+		return nil, nil
+	}
 	if err := job.Spec.Validate(); err != nil {
 		// An invalid server job is reported as failed rather than executed.
 		_ = a.reportJobFailure(ctx, job.ID, job.Attempt, "agent rejected invalid job spec: "+err.Error())
@@ -107,6 +119,10 @@ func (a *agentRuntime) processJob(ctx context.Context, job models.ScanJob) {
 		}
 		return
 	}
+	// The complete result is now spooled, so the journal is no longer needed.
+	if err := os.Remove(a.journalPath(job.ID)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Printf("remove journal for job %s: %v", job.ID, err)
+	}
 	if err := a.deliverJobResult(ctx, spoolPath, payload); err != nil {
 		log.Printf("job %s result retained in spool for retry: %v", job.ID, err)
 		return
@@ -138,6 +154,14 @@ func (a *agentRuntime) executeScanJob(parent context.Context, job models.ScanJob
 	}
 	reportFile := filepath.Join(tempDir, "report.json")
 	args := buildCheckerArgs(job.Spec, targetFile, reportFile)
+	if err := os.MkdirAll(a.cfg.Agent.SpoolDir, 0700); err != nil {
+		return payload, fmt.Errorf("create spool directory: %w", err)
+	}
+	journal := a.journalPath(job.ID)
+	if data, err := os.ReadFile(journal); err == nil {
+		log.Printf("resuming job %s: %d results already measured", job.ID, bytes.Count(data, []byte("\n")))
+	}
+	args = append(args, "-jsonl", journal)
 	command := exec.CommandContext(ctx, a.cfg.Agent.CheckerBinary, args...)
 	command.Stdout = io.Discard
 	stderr := &cappedBuffer{limit: maxCommandOutput}
@@ -260,6 +284,12 @@ func (a *agentRuntime) replaySpool(ctx context.Context) error {
 		return fmt.Errorf("read spool directory: %w", err)
 	}
 	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".partial.jsonl") {
+			// Journals of jobs that were cancelled or gave up.
+			if info, err := entry.Info(); err == nil && time.Since(info.ModTime()) > journalTTL {
+				_ = os.Remove(filepath.Join(a.cfg.Agent.SpoolDir, entry.Name()))
+			}
+		}
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}

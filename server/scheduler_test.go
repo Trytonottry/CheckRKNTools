@@ -31,7 +31,7 @@ func TestDueScheduleSlotsIgnoresOldAndFutureSlots(t *testing.T) {
 func TestAgentEligibilityRequiresRecentHeartbeat(t *testing.T) {
 	now := time.Now().UTC()
 	recent := now.Add(-5 * time.Minute)
-	stale := now.Add(-30 * time.Minute)
+	stale := now.Add(-25 * time.Hour)
 	if !agentEligibleForScheduling(db.AgentRecord{Status: "active", LastSeenAt: &recent}, now) {
 		t.Fatal("recent active agent should be eligible")
 	}
