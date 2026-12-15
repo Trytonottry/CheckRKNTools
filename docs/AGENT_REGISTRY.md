@@ -126,7 +126,7 @@ Create the token file without putting its contents in shell history:
 sudo install -o checkrkn-agent -g checkrkn-agent -m 0600 /dev/null \
   /var/lib/checkrkntools-agent/enrollment.token
 read -rsp 'Enrollment token: ' ENROLLMENT_TOKEN
-printf '\\n'
+printf '\n'
 printf '%s' "$ENROLLMENT_TOKEN" | \
   sudo tee /var/lib/checkrkntools-agent/enrollment.token >/dev/null
 unset ENROLLMENT_TOKEN
