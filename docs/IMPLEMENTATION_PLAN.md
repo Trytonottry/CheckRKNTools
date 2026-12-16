@@ -1,6 +1,6 @@
 # Implementation plan
 
-**Reviewed baseline:** `ai/typed-observations-persistence` at current commit at `438943c982960684b7a3ea35f892bc91fc560750` (2026-12-16).
+**Reviewed baseline:** `0571fd38b0680f5b77f8925ddbad86270336fcd3` (`ai/typed-observations-persistence`, 2026-12-16).
 
 ## Current roadmap position
 
@@ -17,7 +17,7 @@ The project has completed its initial distributed-platform implementation and is
 | Upgrade compatibility | Not yet verified | Apply migrations to a database created by the previous released schema and verify existing data remains readable |
 | Production-like multi-vantage operation | Not yet verified | Test agents behind real networks and TLS reverse proxy, observe queue/retry/metrics over time |
 
-The latest reviewed master commit is `438943c`. Its successful CI run is recorded in [run 49746860707](https://github.com/Trytonottry/CheckRKNTools/actions/runs/49746860707). This proves the scenarios implemented in CI pass; it is not a substitute for clean-host installation or a live multi-network deployment.
+The typed-observation/capability-negotiation implementation is recorded in commit `0571fd38b0680f5b77f8925ddbad86270336fcd3`. Its CI result must be checked on that commit; successful CI is not a substitute for clean-host installation or a live multi-network deployment. This proves the scenarios implemented in CI pass; it is not a substitute for clean-host installation or a live multi-network deployment.
 
 ## Completed foundation
 
@@ -44,7 +44,7 @@ See [Architecture status](ARCHITECTURE_AUDIT.md) and [Module gap analysis](MODUL
 | P1 | Job reliability edge cases | Implemented; CI-verified | DB-backed tests cover duplicate completion, stale attempt fencing, lease expiry/reassignment, exhausted attempts, revoked agents, and retry after cancelled database requests |
 | P1 | Production-like network validation | Exercise enrollment, polling, result delivery, and vantage comparison through TLS reverse proxy from at least two independent networks |
 | P1 | Operational observability | Verify real Prometheus scrape health and useful alerts for stale agents, queue age, lease expiry, spool growth, and failed deliveries |
-| P1 | Typed observation persistence | Partial | Scanner emits tcp/http typed observations; `results.observations` JSONB stores them under the `observations` key next to the legacy envelope; round-trip and compatibility tests added. TLS handshake details (version/cipher/ALPN) and remaining protocol payloads still need extraction before new probe kinds |
+| P1 | Typed observation persistence and capability negotiation | Implemented; automated tests added | Scanner emits tcp/http typed observations; `results.observations` JSONB stores them under the `observations` key next to the legacy envelope; round-trip and compatibility tests added. TLS handshake details (version/cipher/ALPN) and remaining protocol payloads still need extraction before new probe kinds |
 | P2 | Dataset provenance and snapshots | Source metadata, immutable snapshot identity, checksums, import history, deterministic export manifest |
 | P2 | DNS probes | Forward DNS measurements across configured resolvers; structured RCODE, answers, TTL, latency, and errors |
 | P2 | TLS/HTTP metadata | Structured TLS version, cipher, certificate, ALPN, HTTP redirect and response metadata |
@@ -63,7 +63,7 @@ Implemented (see [OBSERVATIONS.md](OBSERVATIONS.md)):
 - `LOCAL_DENIED` / `LOCAL_RESOURCE` error types separate failures of the measuring host from network interference; `NET_UNREACH`, `CONN_ABORTED`, `EOF` and `DNS_*` replace former `UNKNOWN`/`SYSCALL_ERROR` cases.
 - The scanner stops on SIGINT/SIGTERM without journaling or reporting interrupted probes, writes no partial report, and exits with status 130. Agent-side cancellation is unchanged (process-group kill).
 
-Typed `ProbeResult.Observations` are persisted (tcp/http) and capability negotiation is implemented: agents advertise supported kinds, the server stores them and leases only matching jobs. Still open before new probe kinds: extracting TLS handshake details (version, cipher, ALPN) into `tls` observations and emitting the remaining protocol payloads. Old agents that predate `kind`/`capabilities` default to `tcp_tls` and are safe only while that is the sole kind.
+Typed `ProbeResult.Observations` are persisted (tcp/http) and capability negotiation is implemented: agents advertise supported kinds, the server stores them and leases only matching jobs. Missing, empty, or unknown-only capability lists on heartbeat preserve the last stored value; agents with no stored capabilities default to `tcp_tls`. Still open before new probe kinds: extracting TLS handshake details (version, cipher, ALPN) into `tls` observations and emitting the remaining protocol payloads. Old agents that predate `kind`/`capabilities` default to `tcp_tls` and are safe only while that is the sole kind.
 
 Verified by unit tests and a manual scanner run (SIGTERM, exit 130, resume from the journal). The DB-backed reliability tests and `scripts/e2e_resume.sh` are part of CI; the latest reviewed CI run passed. This is CI verification, not a substitute for a live deployment test.
 
@@ -84,7 +84,7 @@ Verified by unit tests and a manual scanner run (SIGTERM, exit 130, resume from 
 3. ~~Add DB-backed edge-case tests for leases, fencing, retries, and revocation.~~ Completed and integrated into `master`; CI-verified.
 4. Run production-like multi-vantage tests through the TLS reverse proxy.
 5. Verify operational metrics and alert conditions under a sustained run.
-6. Persist the typed observation payload end-to-end, add compatibility tests for existing JSONB rows, and only then enable new probe kinds.
+6. ~~Persist typed observations and add agent capability negotiation.~~ Implemented; automated unit/integration coverage added. Keep new probe kinds disabled until their implementations and observation payloads are complete.
 7. Implement dataset provenance, then add DNS and richer TLS/HTTP measurements.
 8. Evaluate UDP, QUIC, analytics, target policy, and retention as separate increments.
 
