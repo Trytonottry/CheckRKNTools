@@ -1,128 +1,235 @@
 # CheckRKNTools 🛡
 
-**Инструмент для диагностики сетевых блокировок и мониторинга доступности с нескольких точек наблюдения.**
+**An open-source distributed network measurement and diagnostics platform for investigating connectivity anomalies, network filtering, and possible DPI interference.**
 
-Простого «доступно/недоступно» недостаточно: провайдеры сочетают ТСПУ, белые списки, DPI по SNI и анализ отпечатков TLS. Инструмент помогает увидеть, **на каком слое** обрывается соединение, и сравнить результаты разных сетей. Выводы об источнике блокировки делаются только при сопоставлении наблюдений нескольких точек, а не по одному замеру.
+A simple “reachable / unreachable” result is often insufficient. Network restrictions may involve traffic-management systems, allowlists, SNI-based filtering, and TLS fingerprint inspection. CheckRKNTools helps identify the connection stage at which a failure occurs and compare measurements across independent networks. A single measurement is not proof of intentional blocking: conclusions require corroborating observations from multiple vantage points.
 
 [![CI](https://github.com/Trytonottry/CheckRKNTools/actions/workflows/ci.yml/badge.svg)](https://github.com/Trytonottry/CheckRKNTools/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-## Возможности
+## Features
 
-- Проверка TCP, TLS (стандартный `crypto/tls` и uTLS Chrome 120), HTTP-заглушек блокировки.
-- Вердикт по каждой цели (таблица ниже), три попытки рукопожатия и большинство голосов.
-- Замер скорости с контролем: выявление искусственного замедления.
-- OSINT: reverse DNS, GeoIP, whois, ASN.
-- Распределённая работа: сервер, агенты в разных сетях, задания, расписание.
-- Хранение в TimescaleDB, сравнение точек наблюдения (`vantage_comparison`), Grafana и Prometheus.
-- Telegram-бот: проверки, отчёты, `/compare`.
-- Экспорт датасета для обучения модели (экспериментально).
+- TCP, TLS, and HTTP measurements, including comparisons between Go's `crypto/tls` and uTLS with a Chrome 120 ClientHello profile.
+- Per-target verdicts based on repeated handshake attempts and majority voting.
+- Controlled throughput measurements to identify possible artificial throttling.
+- Network context: reverse DNS, GeoIP, WHOIS, and ASN information.
+- Distributed measurements using a central server and agents deployed in independent networks.
+- PostgreSQL and TimescaleDB storage, vantage-point comparison (`vantage_comparison`), and Prometheus/Grafana monitoring.
+- Telegram bot for checks, reports, and cross-vantage comparison (`/compare`).
+- Experimental dataset export and model-training workflow.
 
-## Архитектура
+## Architecture
 
 ```text
-ip_checker.go, diagnose.go, journal.go   сканер: пробы, вердикты, журнал JSONL
-server/                                  Control Plane: API, реестр агентов, задания, планировщик, метрики
-agent/                                   агент: получает задания, запускает сканер, доставляет результат
-bot/                                     Telegram-бот
-pkg/models, pkg/db                       модели и работа с PostgreSQL/TimescaleDB, миграции
-deploy/                                  docker-compose, Grafana, Prometheus, systemd-юниты
-scripts/                                 e2e-проверки
-docs/                                    документация и план развития
+ip_checker.go, diagnose.go, journal.go   Scanner: probes, verdicts, JSONL journal
+server/                                  Control Plane: API, agent registry, jobs, scheduler, metrics
+agent/                                   Agent: fetches jobs, runs the scanner, delivers results
+bot/                                     Telegram bot
+pkg/models, pkg/db                       Data models and PostgreSQL/TimescaleDB integration
+deploy/                                  Docker Compose, Grafana, Prometheus, systemd units
+scripts/                                 End-to-end tests
+docs/                                    Architecture documentation and implementation plan
 ```
 
-Поток данных: сервер ставит задание → агент забирает его (аренда, номер попытки) → сканер пишет результаты построчно в `<spool>/<job>.partial.jsonl` → готовый отчёт сохраняется в локальный spool → отправка на сервер → одна транзакция записывает `scans`, `results` и закрывает задание. Каждый активный агент проверяет весь набор целей сам, поэтому сети можно сравнивать.
+### Measurement flow
 
-## Быстрый старт
+1. The Control Plane creates a scan job.
+2. An agent claims the job using an expiring lease and an attempt number.
+3. The agent runs the scanner. Completed probes are written to a local JSONL journal/spool.
+4. The agent submits the report to the server.
+5. The server validates the report and stores the scan and its results in a database transaction.
 
-Нужны Go (версия из `go.mod`) и PostgreSQL с TimescaleDB.
+Each active agent independently measures the full target set assigned to it. This makes it possible to compare observations from different networks. Agents initiate outbound connections to the Control Plane; they do not need publicly accessible inbound ports.
+
+## Quick start
+
+Requirements:
+
+- Go version specified in [`go.mod`](go.mod).
+- PostgreSQL with TimescaleDB for persistent storage and distributed operation.
+- Docker Compose for the bundled database and monitoring stack.
+
+Clone the repository and build the binaries:
 
 ```bash
-git clone https://github.com/Trytonottry/CheckRKNTools
+git clone https://github.com/Trytonottry/CheckRKNTools.git
 cd CheckRKNTools
-make deps && make build-all
-cp config.example.yaml config.yaml && chmod 600 config.yaml   # задайте database.url, telegram.token, telegram.admins
+
+go mod download
+go mod verify
+
+go build -mod=readonly -o ip_checker .
+go build -mod=readonly -o rkn_bot ./bot
+go build -mod=readonly -o checkrkn-server ./server
+go build -mod=readonly -o checkrkn-agent ./agent
 ```
 
-Быстрая проверка в терминале без базы и сервера: `make run-quick`. Бот: `make bot`; затем в Telegram `/start`, `/add 8.8.8.8`, `/check`.
+These direct Go commands avoid the Makefile dependency targets, which run `go mod tidy` and may modify module files.
 
-### Сервер и агенты
+For a local scanner run, prepare an `ips.txt` target file and use:
 
 ```bash
-./checkrkn-server -config config.yaml                        # сервер
-./checkrkn-server enroll create --name my-agent              # одноразовый токен для агента
-./agent -config deploy/agent-config.yaml                     # агент (после настройки enrollment)
-./checkrkn-server jobs create --file ips.txt --profile standard --domain youtube.com
-./checkrkn-server jobs list
+./ip_checker -h
 ```
 
-- `jobs create` без `--agent-id` создаёт **по заданию на каждого активного агента**, который выходил на связь за последние 24 часа. Для одного произвольного агента добавьте `--any`; для конкретного — `--agent-id`.
-- Если агент или его сеть упали посреди задания, после перезапуска он получает то же задание и дорабатывает только неизмеренные цели.
-- Сервер принимает отчёты с неизвестными полями, поэтому новый агент работает со старым сервером; всё равно обновляйте сервер первым.
-- Подробности: [`docs/AGENT_REGISTRY.md`](docs/AGENT_REGISTRY.md), [`docs/DISTRIBUTED_JOBS.md`](docs/DISTRIBUTED_JOBS.md).
+The Makefile also provides `make run-quick`, `make run-full`, and `make bot`. Review the target definitions before running them: build targets invoke `go mod tidy`.
 
-### Docker
+## Control Plane and agents
+
+The central server requires a configuration file with a database connection and server settings. Start from [`config.example.yaml`](config.example.yaml), configure the required values, and protect the resulting file:
 
 ```bash
-cd deploy && cp env.example .env     # задайте пароли
-docker compose up -d                 # TimescaleDB, Grafana, Prometheus
+cp config.example.yaml config.yaml
+chmod 600 config.yaml
+```
+
+At minimum, configure `database.url`. For remote agents, set `server.public_url` to the HTTPS endpoint exposed by your reverse proxy. Keep the API bound to localhost when it is behind Caddy, Nginx, or another TLS reverse proxy.
+
+Start the server:
+
+```bash
+./checkrkn-server -config config.yaml
+```
+
+Create a one-time enrollment token:
+
+```bash
+./checkrkn-server enroll create --config config.yaml --name network-node-01 --ttl 30m
+```
+
+Configure the agent using [`deploy/agent-config.example.yaml`](deploy/agent-config.example.yaml). Set the server URL, agent name, enrollment token location, and an absolute path to the `ip_checker` binary. Then start the agent:
+
+```bash
+./checkrkn-agent -config /etc/checkrkntools-agent/agent.yaml
+```
+
+For production installation, service management, credential handling, and enrollment details, see [Agent Registry and Enrollment](docs/AGENT_REGISTRY.md).
+
+### Creating scan jobs
+
+Prepare a file containing public IP targets that you are authorized to measure. To create one job for each active agent:
+
+```bash
+./checkrkn-server jobs create --config config.yaml \
+  --file ips.txt --profile standard --ports 443 --domain youtube.com
+```
+
+To assign a job to one specific registered agent, add `--agent-id AGENT_UUID`. To assign it to any one eligible agent instead of creating one job per active agent, use `--any`.
+
+List jobs:
+
+```bash
+./checkrkn-server jobs list --config config.yaml --limit 50
+```
+
+See [Distributed Scan Jobs](docs/DISTRIBUTED_JOBS.md) for job profiles, scheduling, retries, leases, and result delivery.
+
+## Docker Compose
+
+The bundled Compose stack provides TimescaleDB and the monitoring services:
+
+```bash
+cd deploy
+cp env.example .env
+# Edit .env and set the required credentials.
+docker compose up -d
+```
+
+To start the optional bot service:
+
+```bash
 docker compose --profile bot up -d --build
 ```
 
-Grafana: http://127.0.0.1:3000, дашборд CheckRKNTools. Метрики сервера включаются `server.metrics_listen_addr`.
+The default Grafana address is [http://127.0.0.1:3000](http://127.0.0.1:3000). Server Prometheus metrics are controlled by `server.metrics_listen_addr` in the configuration.
 
-## Вердикты
+## Verdicts
 
-| Вердикт | Что наблюдалось |
+| Verdict | Observed condition |
 |---|---|
-| `OK` | аномалий нет |
-| `UNREACHABLE` / `PORT_CLOSED` | TCP не устанавливается / порт отвечает отказом |
-| `SNI_BLOCK_SUSPECTED` | с целевым SNI соединение обрывается, без него или с контрольным проходит |
-| `TLS_FINGERPRINT_SUSPECTED` | обрывается только один из двух ClientHello (Go или Chrome 120) |
-| `TLS_BLOCK_SUSPECTED` | TCP открыт, все варианты TLS обрываются |
-| `TLS_UNAVAILABLE` | сервер отвечает, но TLS не устанавливается |
-| `HTTP_BLOCKPAGE` | HTTP 451 или известная страница блокировки |
-| `UNSTABLE` | потери или большой jitter TCP-соединения |
+| `OK` | No detected anomaly. |
+| `UNREACHABLE` / `PORT_CLOSED` | TCP connection could not be established / the port actively refused the connection. |
+| `SNI_BLOCK_SUSPECTED` | The connection fails with the target SNI but succeeds without it or with a control value. |
+| `TLS_FINGERPRINT_SUSPECTED` | Only one of the tested ClientHello profiles (Go or Chrome 120) fails. |
+| `TLS_BLOCK_SUSPECTED` | TCP is reachable, but all tested TLS handshakes fail. |
+| `TLS_UNAVAILABLE` | The server responds, but TLS negotiation does not complete. |
+| `HTTP_BLOCKPAGE` | HTTP 451 or a recognized block page is returned. |
+| `UNSTABLE` | Packet loss or high TCP connection jitter is observed. |
 
-`*_SUSPECTED` — эвристика по одной сети. Подтверждайте сравнением агентов: `/compare` в боте, `checkrkn-server analyze vantage` или Grafana. SNI-проверки идут только на порту 443, проверка HTTP-заглушки — на портах 80 и 443.
+Verdicts ending in `_SUSPECTED` are heuristic and should not be treated as proof based on one network. Correlate results from multiple agents using the Telegram bot's `/compare` command, `checkrkn-server analyze vantage`, or Grafana.
 
-### Сырые наблюдения и методика
+SNI checks run on port 443. HTTP block-page checks run on ports 80 and 443.
 
-В `results` рядом с вердиктом хранятся время измерения на агенте (`observed_at`), версия методики (`methodology_version`) и JSONB `observations` с исходами каждой TLS-попытки, HTTP-статусом и данными замера. Вердикт можно пересчитать заново, когда правила изменятся.
+## Raw observations and methodology
 
-## Замедление по скорости
+The `results` records store the agent-side measurement timestamp (`observed_at`), the methodology version (`methodology_version`), and JSONB `observations` containing details such as individual TLS attempt outcomes, HTTP status, and measurement data. Keeping observations separate from derived verdicts makes it possible to reassess results when classification rules change.
 
-Задайте `speed_url` (файл через проверяемый домен) и `speed_control_url` (контроль). Замедлением считается скорость меньше 25% от контрольной и ниже 10 Мбит/с; берётся лучший из трёх замеров. Замер один на запуск, не на каждый IP. Адреса частных сетей запрещены.
+## Throughput and throttling measurements
 
-## Датасет и модель (экспериментально)
+Configure both `speed_url` (the test file served through the target domain) and `speed_control_url` (the control endpoint). The current heuristic flags a result when throughput is below 25% of the control measurement and below 10 Mbps. The best of three measurements is used.
+
+A throughput test runs once per scanner invocation, not once per IP. Private-network addresses are not accepted as targets.
+
+## Dataset and model (experimental)
+
+The repository includes an experimental model-training workflow:
 
 ```bash
-pip install -r requirements-ml.txt && python train_model.py reports/ml_dataset.csv
+pip install -r requirements-ml.txt
+python train_model.py reports/ml_dataset.csv
 ```
 
-Метки — вердикты самого чекера, а не независимое доказательство блокировки. Выделенный модуль конвертации данных из БД в обучающие датасеты запланирован (см. дорожную карту).
+Training labels are generated from CheckRKNTools verdicts. They are not independent ground truth and must not be interpreted as proof of network blocking. A dedicated database-to-dataset export module is part of the implementation plan.
 
-## Безопасность
+## Security and responsible use
 
-- Бот отвечает только администраторам из `telegram.admins`.
-- Сканер запускается через `exec.Command` с массивом аргументов, без оболочки.
-- `config.yaml` в `.gitignore`; права `0600`. Токены не попадают в логи и ошибки Telegram.
-- Целями могут быть только публичные IP; нагрузка ограничена пулом воркеров и таймаутами.
-- Не проверяйте чужие сети и большие списки без согласия владельца агента.
+- The Telegram bot responds only to users listed in `telegram.admins`.
+- The scanner invokes subprocesses with `exec.Command` and an argument array; it does not construct shell command strings.
+- Keep `config.yaml` out of version control and restrict its permissions (typically `0600`). Do not expose tokens in logs or reports.
+- Scan targets are restricted to public IP addresses; concurrency and timeouts limit measurement load.
+- Only measure systems and networks you own or are explicitly authorized to test.
+- Do not submit large target lists or run high-volume measurements without the agent/network owner's consent.
 
-## Проверка качества
+## Testing and CI
 
-CI (GitHub Actions) запускает gofmt, vet, тесты с TimescaleDB, сборку, два e2e-сценария и поднимает compose-стек:
+GitHub Actions runs formatting and static checks, tests with TimescaleDB, builds, and end-to-end scenarios.
 
-- `scripts/e2e.sh` — сервер, агент, сканер, ручное и плановое задание, метрики;
-- `scripts/e2e_resume.sh` — два агента, перезапуск сервера посреди задания, `kill -9` агента с продолжением по журналу. Целями служат адреса TEST-NET-3 (RFC 5737), на которых никто не отвечает.
+The main end-to-end scripts are:
 
-## Состояние и дорожная карта
+- `scripts/e2e.sh` — server, agent, scanner, manual and scheduled jobs, and metrics.
+- `scripts/e2e_resume.sh` — multiple agents, server restart during a job, and agent termination/recovery using the local journal. The test targets use TEST-NET-3 addresses (RFC 5737), which are reserved for documentation.
 
-Этап 1 (клиент-сервер, агенты, TimescaleDB, журнал JSONL) реализован. Дальше по [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md): единая модель наблюдений, импорт датасетов (01), пробы DNS/UDP/QUIC (02, 05), анализ протоколов (03), потоковый замер на собственном endpoint (04), allowlist (06), аналитика (07), затем этап 3 — локализация места блокировки по traceroute. Аудит и разрыв с замыслом: [`docs/ARCHITECTURE_AUDIT.md`](docs/ARCHITECTURE_AUDIT.md), [`docs/MODULE_GAP_ANALYSIS.md`](docs/MODULE_GAP_ANALYSIS.md).
+Run the Go test suite locally with:
 
-Известные ограничения: бот пока проверяет в обход агентов; при `kill -9` агента дочерний процесс сканера может остаться и дописывать журнал до завершения; DNS-, UDP- и QUIC-проб ещё нет.
+```bash
+go test ./...
+go test -race ./...
+go vet ./...
+```
 
-## Лицензия
+## Project status and roadmap
 
-MIT, см. LICENSE. Инструмент создан для понимания сетевой безопасности, а не для её нарушения.
+The initial client/server implementation with agents, TimescaleDB storage, and JSONL journaling is in place. Planned work includes:
+
+- A unified observation model and dataset ingestion.
+- Additional DNS, UDP, and QUIC probes.
+- Deeper protocol analysis.
+- Controlled streaming measurements against project-owned endpoints.
+- Target allowlists and expanded analytics.
+- Traceroute-based investigation of possible filtering locations.
+
+See the [Implementation Plan](docs/IMPLEMENTATION_PLAN.md), [Architecture Audit](docs/ARCHITECTURE_AUDIT.md), and [Module Gap Analysis](docs/MODULE_GAP_ANALYSIS.md) for details and known gaps.
+
+Current limitations include:
+
+- The Telegram bot runs the scanner locally rather than dispatching measurements through remote agents.
+- After an agent is forcibly killed (`SIGKILL`), its child scanner process may continue running and writing to the journal until it exits.
+- DNS, UDP, and QUIC probes are not implemented yet.
+
+## Contributing
+
+Contributions to code, measurement methodology, testing, infrastructure, and documentation are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+
+## License
+
+CheckRKNTools is released under the MIT License. See [LICENSE](LICENSE).

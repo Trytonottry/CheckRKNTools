@@ -1,63 +1,77 @@
-# План реализации
+# Implementation plan
 
-## Расширяем, а не заменяем
+**Reviewed baseline:** `master` at `51e294e70f281c82f8c147fdcb3e19fc431f8ee9` (2026-12-15).
 
-`scan_jobs` и агент — для всех новых probes (поле типа измерения в задании);
-`scans`/`results` — для сетевых наблюдений; `vantage_comparison` и Grafana — для аналитики.
-Новые пакеты нужны для datasets и DNS-probe. Новых инфраструктурных зависимостей не требуется.
+## Current roadmap position
 
-## Порядок
+The project has completed its initial distributed-platform implementation and is now in the **functional acceptance and release-readiness** stage.
 
-| Шаг | Содержимое | Зависит от | Объём |
-|---|---|---|---|
-| 1 | Закрыть этап 1 | — | M |
-| 2 | Единые observations и совместимость протокола | 1 | M |
-| 3 | 01 Dataset Ingestion | — | M |
-| 4 | 02 Probes: DNS, затем TCP, TLS, HTTP, UDP | 2 | L |
-| 5 | 05 DNS Analysis | 4 | M |
-| 6 | 03 Protocol | 4 | L |
-| 7 | 04 Stream (только на своём endpoint) | 2 | M |
-| 8 | 06 Allowlist | 3, 4 | M |
-| 9 | 07 Analytics | 5–8 | M |
-| 10 | Этап 3: трассировка | 4 | L |
+| Workstream | Status | Evidence / remaining acceptance |
+|---|---|---|
+| Distributed platform foundation | Implemented | Registry, enrollment, queue, replicated jobs, leases/fencing, JSONL journal, retry, atomic result persistence |
+| Documentation alignment | Complete | README and architecture/implementation documents synchronized with current code |
+| Linux agent process lifecycle | Implemented; CI-verified | Scanner runs in its own process group; cancellation kills the group; Linux parent-death signal prevents the scanner from surviving a hard agent termination; E2E checks this |
+| CI functional baseline | Passing | Unit/race tests, vet, builds, DB-backed E2E, recovery scenario, Compose/Grafana/Prometheus readiness |
+| Release archive contents | Implemented; workflow validation added | Role-specific configs and systemd units are included and checked after extraction |
+| Clean-host installation | Not yet verified | Install both packages on clean Linux hosts, validate permissions/systemd units, start services and complete one real scan |
+| Upgrade compatibility | Not yet verified | Apply migrations to a database created by the previous released schema and verify existing data remains readable |
+| Production-like multi-vantage operation | Not yet verified | Test agents behind real networks and TLS reverse proxy, observe queue/retry/metrics over time |
 
-DNS-анализ перенесён сразу после probes: он использует только их и даёт ранний результат.
+The latest fully successful CI run for this baseline is [49604688224](https://github.com/Trytonottry/CheckRKNTools/actions/runs/49604688224). This proves the scenarios implemented in CI pass; it is not a substitute for clean-host installation or a live multi-network deployment.
 
-## Первая реализация: шаг 1 и основа шага 2
+## Completed foundation
 
-1. Ручное задание без `--agent-id` создаётся для каждого активного агента; поведение «любой один» — по флагу `--any`.
-2. Задание, созданное по расписанию, ждёт офлайн-агента ограниченное время, а не пропускается.
-3. Сканер пишет результаты построчно в JSONL; агент после сбоя досылает готовое и проверяет остаток.
-4. Миграция 004:
-   - `results.observed_at` — время измерения на агенте;
-   - `results.methodology_version`;
-   - `results.observations JSONB` — исходы TLS-попыток, HTTP-статус, параметры замера.
-5. Сервер принимает неизвестные поля; версия агента (0.3.0) передаётся при регистрации. Отдельная колонка версии протокола не добавлялась, чтобы не плодить неиспользуемые поля.
-6. Сквозной тест `scripts/e2e_resume.sh`: два агента, перезапуск сервера во время задания, `kill -9` агента; расхождение в `vantage_comparison` проверяет интеграционный тест БД.
+The initial distributed platform is implemented; it is not a future phase:
 
-Статус: реализовано (шаг 1 закрыт после зелёного CI).
+- database-backed agent registry, one-time enrollment, permanent credentials, heartbeat and revocation;
+- server-side manual and scheduled jobs, per-agent replicated assignment, bounded batches;
+- polling, expiring leases, attempt fencing, and start/complete/fail transitions;
+- agent-side JSONL journal/spool, retry/redelivery, and resume after restart;
+- atomic persistence of report data and job completion;
+- selected raw observations, observation timestamps, methodology versioning;
+- vantage comparison, Prometheus metrics, Grafana dashboards, and Telegram reporting;
+- CI, database-backed integration coverage, and end-to-end recovery scenarios;
+- Linux scanner process-group cancellation and parent-death cleanup, covered by unit and E2E tests.
 
-Готово, когда тест из пункта 6 проходит в CI и документация обновлена.
+See [Architecture status](ARCHITECTURE_AUDIT.md) and [Module gap analysis](MODULE_GAP_ANALYSIS.md).
 
-## Изменения PostgreSQL дальше
+## Remaining work
 
-`dataset_sources`, `dataset_snapshots`, `dataset_records` (шаг 3); `dataset_matches`, `analysis_runs`,
-`research_findings` (шаги 8–9). Отдельные таблицы observations на каждый протокол — только если
-запросы по JSONB окажутся недостаточными.
+| Priority | Work item | Deliverable / acceptance criteria |
+|---|---|---|
+| P0 | Clean release installation | Extract Server and Agent archives on clean Linux hosts; install files with documented ownership/modes; validate systemd units; start services; enroll an agent and complete a scan |
+| P0 | Database upgrade compatibility | Run migrations against a representative database from the previous release; verify existing scans/results, agent records, and dashboards remain usable |
+| P1 | Job reliability edge cases | DB-backed tests for duplicate completion, stale attempt fencing, lease expiry/reassignment, exhausted attempts, revoked agents, and retry after transient DB/API errors |
+| P1 | Production-like network validation | Exercise enrollment, polling, result delivery, and vantage comparison through TLS reverse proxy from at least two independent networks |
+| P1 | Operational observability | Verify real Prometheus scrape health and useful alerts for stale agents, queue age, lease expiry, spool growth, and failed deliveries |
+| P1 | Observation envelope | Versioned common metadata plus probe-specific payloads; migrations preserve existing JSONB observations and old reports |
+| P2 | Dataset provenance and snapshots | Source metadata, immutable snapshot identity, checksums, import history, deterministic export manifest |
+| P2 | DNS probes | Forward DNS measurements across configured resolvers; structured RCODE, answers, TTL, latency, and errors |
+| P2 | TLS/HTTP metadata | Structured TLS version, cipher, certificate, ALPN, HTTP redirect and response metadata |
+| P3 | UDP and QUIC | Separate bounded probes with explicit configuration, capability detection, timeouts, and tests |
+| P3 | Vantage analytics | Sample counts, median/percentiles, freshness, missing-vantage indicators, observation drill-down |
+| P3 | Target policy and allowlists | Canonical IP/domain/CIDR model, authorization provenance, DNS pinning, immutable target snapshots and per-job limits |
+| P3 | Operations | Retention/compression, backup/restore drills, production SLOs |
 
-## Риски
+## Implementation constraints
 
-| Риск | Мера |
-|---|---|
-| Новый агент и старый сервер | обновлять сервер первым; версия протокола |
-| Миграция гипертаблицы | только `ADD COLUMN`, проверка на копии базы |
-| Разрастание объёма | retention и сжатие до шага 8 |
-| Ошибочные выводы | хранить наблюдения отдельно от вердиктов |
-| Безопасность участников | список разрешённых целей; не проверять большие списки без согласия владельца агента |
+- PostgreSQL + TimescaleDB remains the source of truth.
+- Keep the agent pull model; no inbound agent listener is required.
+- Preserve JSONL spool and idempotent result delivery.
+- Keep observations separate from derived verdicts; do not treat a timeout as confirmed blocking.
+- Do not add Kafka, Redis, or another infrastructure dependency without measured need.
+- Keep the Telegram bot's local execution path separate unless a concrete use case justifies integration with the distributed queue.
+- Add active network experiments only for explicitly authorized targets.
 
-## Нужны ваши решения
+## Suggested sequence
 
-1. Этап 3: пассивные сведения (а) или nmap по списку разрешённых (б).
-2. Обучение модели (`train_model.py`) противоречит пунктам о ML. Убрать или оставить замороженным?
-3. Бот: оставить локальный запуск или перевести на задания агентам? Рекомендую задания.
-4. Что именно брать из `zapret2`.
+1. Complete clean-host installation and verify the actual release packages.
+2. Validate database upgrade compatibility from the previous released schema.
+3. Add DB-backed edge-case tests for leases, fencing, retries, and revocation.
+4. Run production-like multi-vantage tests through the TLS reverse proxy.
+5. Verify operational metrics and alert conditions under a sustained run.
+6. Design and test the observation envelope.
+7. Implement dataset provenance, then add DNS and richer TLS/HTTP measurements.
+8. Evaluate UDP, QUIC, analytics, target policy, and retention as separate increments.
+
+This plan intentionally excludes unrestricted nmap/third-party network discovery. Traceroute can be considered later as a separately scoped diagnostic feature.
