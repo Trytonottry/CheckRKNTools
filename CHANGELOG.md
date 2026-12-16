@@ -7,10 +7,13 @@ The changelog is curated from the Git commit history. Release sections describe 
 ## [Unreleased]
 
 ### Documentation
+- Aligned the README, distributed-job guide, architecture audit, observation notes, and implementation plan with the current process-supervision and observation-persistence boundaries.
 - Updated the agent deployment guide, architecture audit, module gap analysis, and implementation plan to reflect the current server/agent implementation.
 - Reworked the Russian README to match the English guide and use read-only Go build/test commands instead of Makefile targets that run `go mod tidy`.
 
 ### Reliability
+- Added database-backed scan-job tests for idempotent completion, expired-lease reassignment and stale-attempt fencing, exhausted attempts, revoked-agent rejection, and retry after a cancelled database request.
+- Added `ScanJobSpec.kind`, strict run-configuration validation and persistence in `scans.run_config`, typed observation model validation, additional network/local error classifications, and graceful scanner handling of SIGINT/SIGTERM.
 - Added Linux scanner process-group cancellation and a parent-death signal so the scanner cannot outlive an abruptly terminated agent; expanded the recovery E2E scenario to verify this behavior.
 
 ### Build and release
