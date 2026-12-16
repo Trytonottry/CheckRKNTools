@@ -69,8 +69,9 @@ The agent must have the `ip_checker` binary installed and configured using an ab
 ## Delivery and retries
 
 1. `GET /api/v1/agents/jobs` atomically leases one job to one authenticated agent.
-2. The agent acknowledges start and executes the job with `exec.CommandContext`; it never invokes a
-   shell or accepts arbitrary command strings from the server.
+2. The agent acknowledges start and executes the job with `exec.CommandContext`; on Linux the checker is
+   placed in its own process group and cancellation kills that group. The agent never invokes a shell or
+   accepts arbitrary command strings from the server.
 3. While the checker runs it appends each finished probe to `<spool>/<job>.partial.jsonl`. When the run ends, the report is written atomically to the spool directory with mode `0600` before upload and the journal is removed. Journals of abandoned jobs are deleted after 48 hours.
 4. The server verifies that every reported IP/port pair belongs to the immutable job and rejects
    missing, extra, duplicate or malformed measurements.
@@ -79,7 +80,7 @@ The agent must have the `ip_checker` binary installed and configured using an ab
    in `scans.client_timestamp`. The source-network snapshot time is stored in
    `scans.source_network_observed_at`, allowing analysts to distinguish fresh and cached
    provider/IP observations.
-6. If the agent restarts mid-job, its next poll returns the same leased/running job and attempt; the checker skips probes already in the journal (a line truncated by a crash is dropped). If the final report is already spooled, the agent only delivers it. Caveat: after `kill -9` the orphaned checker may keep appending until it ends.
+6. If the agent restarts mid-job, its next poll returns the same leased/running job and attempt; the checker skips probes already in the journal (a line truncated by a crash is dropped). If the final report is already spooled, the agent only delivers it. On Linux, the checker runs in a dedicated process group and has `Pdeathsig=SIGKILL`; agent cancellation kills the process group, and an abrupt parent death also signals the checker. The non-Linux fallback uses standard `exec.CommandContext` cancellation and does not guarantee cleanup of descendants.
 7. The agent removes the attempt-specific spool file only after an acknowledgement. On a network
    error, it retries delivery after restart/next poll.
 
@@ -104,6 +105,8 @@ The API should be exposed to remote agents only over HTTPS. Plain HTTP is permit
 isolated LAN development when `agent.allow_insecure_http: true` is explicitly set on the agent.
 
 ## Current limitations
+
+- The agent does not advertise supported measurement kinds. Keep jobs at the legacy `tcp_tls` kind until capability negotiation and server-side filtering are implemented; older agents ignore unknown JSON fields and would otherwise execute an unsupported kind as TCP/TLS.
 
 - The first version executes one job at a time per agent.
 - The scheduler reads one target file from the server; versioned target-set distribution is a

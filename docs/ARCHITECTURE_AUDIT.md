@@ -1,6 +1,6 @@
 # CheckRKNTools: architecture status
 
-**Reviewed revision:** `master` at `374b90ff3c7d8e6c0e0bed9c315fc3674585f0c1` (2026-12-15).
+**Reviewed revision:** `master` at `438943c982960684b7a3ea35f892bc91fc560750` (2026-12-16).
 
 This document describes the implementation at the reviewed revision. The earlier PHASE 0 audit based on commit `0107157` is historical and must not be used as a description of current behavior.
 
@@ -32,7 +32,7 @@ Manual jobs can target one agent with `--agent-id`, or one eligible agent with `
 
 The source of truth is PostgreSQL with TimescaleDB. Base `scans` and `results` tables are initialized by code; numbered migrations add registry, job, network-observation, and measurement fields.
 
-The current result model includes the agent-side observation timestamp, a methodology version, and JSONB observation details for selected probe outcomes (including TLS attempts, HTTP status, and throughput metadata). This is not yet a universal protocol-neutral observation schema for future DNS, UDP, or QUIC probes.
+The current result model includes the agent-side observation timestamp, a methodology version, and a legacy JSONB envelope for selected TCP/TLS outcomes (DPI attempts, HTTP status, and throttle metadata). `models.Observation` defines typed protocol payloads and is validated inside `ProbeResult`, but the scanner does not yet emit those payloads and the database writer does not persist them. It is therefore a model foundation, not an end-to-end observation pipeline.
 
 The database also stores agent network observations and supports cross-vantage comparison. A verdict remains a derived classification; a timeout alone is not proof of intentional filtering.
 
@@ -56,15 +56,14 @@ The GitHub Actions CI workflow currently performs:
 - `scripts/e2e.sh` and `scripts/e2e_resume.sh`;
 - Compose stack startup and readiness checks for Grafana and Prometheus.
 
-The recovery E2E scenario uses two agents and exercises server restart and agent termination/recovery. It does not prove correctness under every real-world network failure or validate that a forcibly killed agent's child scanner process is also terminated.
+The recovery E2E scenario uses two agents and exercises server restart and agent termination/recovery. On Linux, the scanner is launched in a separate process group with a parent-death signal; unit and E2E coverage verify that cancellation or hard agent termination does not leave the scanner running. This guarantee is Linux-specific; the non-Linux fallback retains standard child-process cancellation.
 
 CI currently uses TimescaleDB based on PostgreSQL 15. Compatibility with other PostgreSQL/TimescaleDB versions must be validated separately; the CI database version alone is not a compatibility guarantee.
 
 ## Known limitations and next engineering work
 
-1. **Release installation completeness:** release packages must carry the service unit and matching configuration template used by the documented installation procedure. Archive validation should assert these files, not only binaries.
-2. **Process supervision:** agent termination can leave a child scanner running briefly; process-group cancellation and cleanup need explicit handling and tests.
-3. **Observation model:** JSONB preserves selected raw details, but a common typed envelope and probe-specific schemas are still needed before adding more protocols.
+1. **Release installation validation:** archives now include role-specific configuration templates and systemd units, and the release workflow validates their presence. A clean-host install and service startup are still required.
+2. **Observation persistence:** the typed envelope is modeled and validated, but not yet emitted by the scanner or persisted by the database writer. Complete this path with backward-compatible storage and tests before adding more protocols.
 4. **Target model and policy:** current distributed target parsing is IP-oriented. Domain/CIDR datasets, allowlists, provenance, and authorization policy need a deliberate design.
 5. **Dataset lifecycle:** export/training exists experimentally; source provenance, immutable/versioned snapshots, ingestion history, and reproducible dataset lifecycle are incomplete.
 6. **Protocol coverage:** DNS, UDP, QUIC/HTTP3 and deeper TLS/HTTP metadata are not implemented as a coherent probe set.

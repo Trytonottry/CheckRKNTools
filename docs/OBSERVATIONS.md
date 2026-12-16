@@ -7,13 +7,11 @@ What is stored with each measurement, and how readers should treat it so that it
 | Layer | Where | Used for |
 |---|---|---|
 | `results.observations` (JSONB), schema 1 | database, per result | raw data of the existing TCP/TLS checks, kept apart from the verdict |
-| `models.Observation` (typed) | `ReportPayload.Observations` | envelope for new probe kinds (DNS, UDP, stream, ...); validated, not yet persisted |
+| `models.Observation` (typed) | `ProbeResult.Observations` | protocol-neutral envelope; validated by the report model, but not currently populated by the scanner or persisted by the database writer |
 
-They do not replace each other. The first describes what the scanner produces today; the second is the format
-new probe kinds will report in. Persisting the second is part of the probe work, and should keep
-reading existing `results.observations` rows unchanged.
+They do not replace each other. The first describes the legacy TCP/TLS data currently written by the scanner and database layer. The typed model defines a future protocol-neutral representation, but it is not yet wired through scanner output and database persistence. Persisting it must preserve existing `results.observations` rows and readers.
 
-## `results.observations`, schema 1
+## `results.observations`, legacy schema 1
 
 | Key | Meaning |
 |---|---|
@@ -24,6 +22,10 @@ reading existing `results.observations` rows unchanged.
 | `error_detail` | connection error details |
 
 Readers must ignore unknown keys: adding a key does not change `schema`.
+
+## Typed observation model: current implementation boundary
+
+`models.Observation` is nested in `models.ProbeResult.Observations` and validated by `ProbeResult.Validate`. It supports TCP, TLS, HTTP, DNS, UDP, stream, and ICMP payload structures, with exactly one protocol payload per observation. This is a model contract only: current scanner code does not emit these typed observations, and `pkg/db/tsdb.go` does not serialize them. The database writer instead constructs the legacy schema-1 TCP/TLS object in `rawObservations`. Do not describe DNS/UDP/QUIC measurement support as implemented on the basis of these model structs.
 
 ## `scans.run_config` (JSONB, may be NULL)
 
