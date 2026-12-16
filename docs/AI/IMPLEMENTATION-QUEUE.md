@@ -25,9 +25,11 @@
 | Import CLI | Done this increment | `cmd/dataset-import`: `-url` or `-file`, writes `records.tsv`, `records.json`, `errors.tsv`, `manifest.json` |
 | Repeatable re-import check | Done (unit test) | `TestImportSnapshotDeterministicAndDedup` |
 | Dataset import + persistence | Done | `pkg/dataset` + migration 007 + `TSDBStore.ImportDatasetSnapshot` + `cmd/dataset-import -db`; schema rationale in `docs/AI/DATASET-PERSISTENCE.md` |
-| Upstream adapters (hxehex, kort0881, zapret2 catalogue) | Not started | adapters only for verified formats; pin commit SHA per snapshot |
-| Change detection between snapshots | Not started | diff manifests |
-| Stage 7 correlation with measurements | Blocked on adapters | records are correlation-ready (exact IP/domain match via `idx_dataset_records_value`); CIDR containment needs a `cidr` column or GiST index — deferred until real query volume justifies it |
+| Dataset adapters (hxehex, kort0881) | Done | `pkg/dataset/registry.go` VerifiedSources with pinned commits + per-file Transform; `FetchSourceFile`; `dataset-import -preset/-path-in-repo/-all-files` |
+| Upstream adapters (zapret2 catalogue etc.) | Not started | add sources only after format + license verification |
+| Automatic refresh scheduler | **Next** | reuse existing job scheduler; per-source interval, last-success/next-run/last-error status, idempotent re-runs |
+| Snapshot diff/change detection | Not started | diff manifests between consecutive snapshots |
+| Stage 7 correlation with measurements | Blocked on adapters+diff | records correlation-ready; CIDR containment deferred |
 
 ## Stage 3+ — blocked / later
 
@@ -40,4 +42,4 @@
 
 ## Next task
 
-1. **Stage 2 continuation:** implement one upstream adapter (start with `hxehex/russia-mobile-internet-whitelist` after re-verifying its current format and pinning a commit SHA), then snapshot diff/change detection between consecutive imports.
+1. **Stage 2 continuation:** automatic dataset refresh (reuse existing scheduler: per-source interval, status tracking, idempotent re-import), then snapshot diff/change detection, then Stage 7 correlation.

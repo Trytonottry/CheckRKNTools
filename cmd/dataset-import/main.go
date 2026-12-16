@@ -34,11 +34,19 @@ func main() {
 		inputFile   = flag.String("file", "", "local snapshot file (alternative to -url)")
 		outDir      = flag.String("out", "", "output directory for records/manifest/errors")
 		dbURL       = flag.String("db", "", "PostgreSQL connection string; defaults to DB_URL env; empty disables DB storage")
+		preset      = flag.String("preset", "", "registered source id (see pkg/dataset VerifiedSources); with -path fetches the pinned file, with -all-files imports every registered file")
+		srcPath     = flag.String("path-in-repo", "", "file path inside the preset repository (required with -preset unless -all-files)")
+		allFiles    = flag.Bool("all-files", false, "with -preset: import every registered file of the source")
 	)
 	flag.Parse()
 
+	if *preset != "" {
+		runPreset(*preset, *srcPath, *allFiles, *outDir, *dbURL)
+		return
+	}
+
 	if *sourceID == "" || *licenseName == "" || *outDir == "" {
-		fmt.Fprintln(os.Stderr, "required: -source, -license, -out; one of -url or -file")
+		fmt.Fprintln(os.Stderr, "required: -source, -license, -out; one of -url or -file; or use -preset")
 		os.Exit(2)
 	}
 	if (*inputURL == "") == (*inputFile == "") {
@@ -94,8 +102,74 @@ func main() {
 		fmt.Fprintf(os.Stderr, "create output dir: %v\n", err)
 		os.Exit(1)
 	}
+	writeArtifacts(result, *outDir)
+	emitResult(result, *outDir, *dbURL)
+}
+
+// runPreset imports one or all files of a registered upstream source at its
+// pinned commit. Each file becomes its own snapshot under the same source_id
+// (distinguished by source_path).
+func runPreset(presetID, srcPath string, allFiles bool, outDir, dbURL string) {
+	src, ok := dataset.FindSource(presetID)
+	if !ok {
+		fmt.Fprintf(os.Stderr, "unknown -preset %q; registered sources:\n", presetID)
+		for _, s := range dataset.VerifiedSources() {
+			fmt.Fprintf(os.Stderr, "  %s (%s @ %s, %s)\n", s.ID, s.Repo, s.Commit, s.License)
+		}
+		os.Exit(2)
+	}
+	if outDir == "" {
+		fmt.Fprintln(os.Stderr, "-out is required with -preset")
+		os.Exit(2)
+	}
+	files := src.Files
+	if !allFiles {
+		if srcPath == "" {
+			fmt.Fprintln(os.Stderr, "-path-in-repo is required with -preset (or use -all-files)")
+			os.Exit(2)
+		}
+		files = nil
+		for _, f := range src.Files {
+			if f.Path == srcPath {
+				files = append(files, f)
+			}
+		}
+		if len(files) == 0 {
+			fmt.Fprintf(os.Stderr, "path %q not registered for source %s\n", srcPath, src.ID)
+			os.Exit(2)
+		}
+	}
+	client := &http.Client{Timeout: 120 * time.Second}
+	failed := false
+	for _, f := range files {
+		fileOut := outDir
+		if len(files) > 1 {
+			// keep per-file outputs separate
+			fileOut = filepath.Join(outDir, strings.ReplaceAll(f.Path, "/", "_"))
+		}
+		result, err := dataset.FetchSourceFile(client, src, f, time.Now())
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "fetch %s/%s: %v\n", src.ID, f.Path, err)
+			failed = true
+			continue
+		}
+		if err := os.MkdirAll(fileOut, 0o755); err != nil {
+			fmt.Fprintf(os.Stderr, "create output dir: %v\n", err)
+			os.Exit(1)
+		}
+		writeArtifacts(result, fileOut)
+		emitResult(result, fileOut, dbURL)
+	}
+	if failed {
+		os.Exit(1)
+	}
+}
+
+// writeArtifacts writes records.tsv/errors.tsv/manifest.json/records.json
+// for one import result into dir.
+func writeArtifacts(result *dataset.ImportResult, dir string) {
 	writeJSON := func(name string, v any) error {
-		f, err := os.Create(filepath.Join(*outDir, name))
+		f, err := os.Create(filepath.Join(dir, name))
 		if err != nil {
 			return err
 		}
@@ -105,18 +179,16 @@ func main() {
 		return enc.Encode(v)
 	}
 	writeLines := func(name string, lines []string) error {
-		return os.WriteFile(filepath.Join(*outDir, name), []byte(strings.Join(lines, "\n")+"\n"), 0o644)
+		return os.WriteFile(filepath.Join(dir, name), []byte(strings.Join(lines, "\n")+"\n"), 0o644)
 	}
-
 	var recordLines []string
 	for _, rec := range result.Records {
-		recordLines = append(recordLines, string(rec.Kind)+"\t"+rec.Value)
+		recordLines = append(recordLines, string(rec.Kind)+"	"+rec.Value)
 	}
 	var errorLines []string
 	for _, e := range result.Errors {
-		errorLines = append(errorLines, fmt.Sprintf("%d\t%s\t%s", e.Line, e.Raw, e.Message))
+		errorLines = append(errorLines, fmt.Sprintf("%d	%s	%s", e.Line, e.Raw, e.Message))
 	}
-
 	steps := []struct {
 		name string
 		fn   func() error
@@ -136,10 +208,14 @@ func main() {
 		result.Manifest.RecordCount, result.Manifest.IPCount,
 		result.Manifest.CIDRCount, result.Manifest.DomainCount,
 		result.Manifest.DuplicateCount, result.Manifest.ErrorCount)
-	fmt.Printf("snapshot sha256: %s\nraw sha256: %s\n",
-		result.NormalizedSHA256, result.Manifest.RawSHA256)
+	fmt.Printf("snapshot sha256: %s\nraw sha256: %s\nsource: %s/%s @ %s\n",
+		result.NormalizedSHA256, result.Manifest.RawSHA256,
+		result.Manifest.SourceID, result.Manifest.SourcePath, result.Manifest.SourceCommit)
+}
 
-	dbTarget := strings.TrimSpace(*dbURL)
+// emitResult prints the summary and optionally persists to PostgreSQL.
+func emitResult(result *dataset.ImportResult, outDir, dbURL string) {
+	dbTarget := strings.TrimSpace(dbURL)
 	if dbTarget == "" {
 		dbTarget = strings.TrimSpace(os.Getenv("DB_URL"))
 	}

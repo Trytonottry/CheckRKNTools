@@ -82,7 +82,18 @@ func ImportSnapshot(r io.Reader, meta SnapshotMeta) (*ImportResult, error) {
 	seen := make(map[string]int)
 	for lineNo := 1; scanner.Scan(); lineNo++ {
 		raw := scanner.Text()
-		rec, err := NormalizeRecord(raw)
+		effective := raw
+		if meta.Transform != nil {
+			var terr error
+			effective, terr = meta.Transform(raw)
+			if terr != nil {
+				result.Errors = append(result.Errors, ImportError{
+					Line: lineNo, Raw: raw, Message: terr.Error(),
+				})
+				continue
+			}
+		}
+		rec, err := NormalizeRecord(effective)
 		if err != nil {
 			result.Errors = append(result.Errors, ImportError{
 				Line: lineNo, Raw: raw, Message: err.Error(),
@@ -91,6 +102,10 @@ func ImportSnapshot(r io.Reader, meta SnapshotMeta) (*ImportResult, error) {
 		}
 		if rec == nil {
 			continue
+		}
+		if meta.Transform != nil {
+			// Preserve the original upstream line, not the adapter output.
+			rec.SourceValue = raw
 		}
 		rec.SourceLine = lineNo
 		key := string(rec.Kind) + "\x00" + rec.Value
@@ -136,6 +151,10 @@ type SnapshotMeta struct {
 	RetrievalTime    string // RFC3339 time the snapshot was fetched
 	SourceDeclaredAt string // date declared by the upstream, if any
 	License          string // license of the source material
+	// Transform optionally rewrites a raw line before normalization (used by
+	// source adapters for non-standard formats). The original raw line is
+	// still preserved in Record.SourceValue. nil means identity.
+	Transform func(raw string) (string, error)
 }
 
 // ValidateRecordKinds returns the count of records for each kind — used by
