@@ -264,6 +264,75 @@ func TestDatasetImportConcurrentIdentical(t *testing.T) {
 	}
 }
 
+func TestDatasetDiffSnapshots(t *testing.T) {
+	store := newDatasetTestStore(t)
+	ctx := context.Background()
+	source := uniqueDatasetSource(t)
+
+	s1, _, err := store.ImportDatasetSnapshot(ctx, makeDatasetResult(t, source,
+		"203.0.113.10\n198.51.100.7\nexample.com\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2, _, err := store.ImportDatasetSnapshot(ctx, makeDatasetResult(t, source,
+		"203.0.113.10\n198.51.100.8\nnewdomain.org\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	diff, err := store.DiffDatasetSnapshots(ctx, s1.ID, s2.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// s1: ip 203.0.113.10, ip 198.51.100.7, domain example.com
+	// s2: ip 203.0.113.10, ip 198.51.100.8, domain newdomain.org
+	// added: 198.51.100.8, newdomain.org = 2; removed: 198.51.100.7, example.com = 2; unchanged: 1
+	if diff.Added != 2 || diff.Removed != 2 || diff.Unchanged != 1 {
+		t.Fatalf("diff = %+v", diff)
+	}
+
+	added, err := store.ListDatasetDiffValues(ctx, s1.ID, s2.ID, "added", 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(added) != 2 {
+		t.Fatalf("added entries = %d", len(added))
+	}
+	removed, err := store.ListDatasetDiffValues(ctx, s1.ID, s2.ID, "removed", 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(removed) != 2 {
+		t.Fatalf("removed entries = %d", len(removed))
+	}
+
+	// Empty snapshot edge: diff against empty.
+	emptySrc := uniqueDatasetSource(t)
+	se, _, err := store.ImportDatasetSnapshot(ctx, makeDatasetResult(t, emptySrc, "# nothing\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d2, err := store.DiffDatasetSnapshots(ctx, se.ID, s1.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d2.Added != 3 || d2.Removed != 0 || d2.Unchanged != 0 {
+		t.Fatalf("empty→full diff = %+v", d2)
+	}
+
+	// Same snapshot rejected.
+	if _, err := store.DiffDatasetSnapshots(ctx, s1.ID, s1.ID); err == nil {
+		t.Fatal("expected error diffing snapshot with itself")
+	}
+	// Missing snapshot rejected.
+	if _, err := store.DiffDatasetSnapshots(ctx, s1.ID, 999999999); err == nil {
+		t.Fatal("expected error for missing snapshot")
+	}
+	if _, err := store.ListDatasetDiffValues(ctx, s1.ID, s2.ID, "bogus", 0, 0); err == nil {
+		t.Fatal("expected error for bad direction")
+	}
+}
+
 func TestDatasetImportRollbackOnRecordError(t *testing.T) {
 	store := newDatasetTestStore(t)
 	ctx := context.Background()

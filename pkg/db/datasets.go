@@ -282,6 +282,100 @@ func (s *TSDBStore) ListDatasetImportErrors(ctx context.Context, snapshotID int6
 	return out, nil
 }
 
+// DatasetDiff is the result of comparing two snapshots of records.
+// Added/Removed/Unchanged are counts; the per-value lists are available via
+// ListDatasetDiffValues for paginated access.
+type DatasetDiff struct {
+	FromSnapshotID int64 `json:"from_snapshot_id"`
+	ToSnapshotID   int64 `json:"to_snapshot_id"`
+	Added          int   `json:"added"`
+	Removed        int   `json:"removed"`
+	Unchanged      int   `json:"unchanged"`
+}
+
+// DiffDatasetSnapshots compares the normalized record sets of two snapshots
+// entirely in SQL (EXCEPT/INTERSECT) so large snapshots are not loaded into
+// memory. Kinds are compared independently; a record counts as unchanged only
+// when (kind, value) exists in both.
+func (s *TSDBStore) DiffDatasetSnapshots(ctx context.Context, fromID, toID int64) (*DatasetDiff, error) {
+	if fromID == toID {
+		return nil, fmt.Errorf("cannot diff a snapshot with itself")
+	}
+	for _, id := range []int64{fromID, toID} {
+		snap, err := s.GetDatasetSnapshot(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if snap == nil {
+			return nil, fmt.Errorf("snapshot %d not found", id)
+		}
+	}
+
+	var added, removed, unchanged int
+	err := s.pool.QueryRow(ctx, `
+		WITH a AS (SELECT kind, value FROM dataset_records WHERE snapshot_id = $1),
+		     b AS (SELECT kind, value FROM dataset_records WHERE snapshot_id = $2)
+		SELECT
+			(SELECT COUNT(*) FROM (SELECT kind, value FROM b EXCEPT SELECT kind, value FROM a) d),
+			(SELECT COUNT(*) FROM (SELECT kind, value FROM a EXCEPT SELECT kind, value FROM b) d),
+			(SELECT COUNT(*) FROM (SELECT kind, value FROM a INTERSECT SELECT kind, value FROM b) d)`,
+		fromID, toID).Scan(&added, &removed, &unchanged)
+	if err != nil {
+		return nil, fmt.Errorf("diff dataset snapshots: %w", err)
+	}
+	return &DatasetDiff{FromSnapshotID: fromID, ToSnapshotID: toID,
+		Added: added, Removed: removed, Unchanged: unchanged}, nil
+}
+
+// DatasetDiffEntry is one changed record in a snapshot diff.
+type DatasetDiffEntry struct {
+	Kind  string `json:"kind"`
+	Value string `json:"value"`
+}
+
+// ListDatasetDiffValues returns the actual added or removed (kind, value)
+// pairs between two snapshots, paginated. direction must be "added" or
+// "removed".
+func (s *TSDBStore) ListDatasetDiffValues(ctx context.Context, fromID, toID int64, direction string, limit, offset int) ([]DatasetDiffEntry, error) {
+	if direction != "added" && direction != "removed" {
+		return nil, fmt.Errorf("direction must be added or removed")
+	}
+	if limit <= 0 || limit > 10000 {
+		limit = 1000
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	// added = in `to` not in `from`; removed = in `from` not in `to`.
+	query := `
+		WITH a AS (SELECT kind, value FROM dataset_records WHERE snapshot_id = $1),
+		     b AS (SELECT kind, value FROM dataset_records WHERE snapshot_id = $2)
+		SELECT kind, value FROM `
+	if direction == "added" {
+		query += `(SELECT kind, value FROM b EXCEPT SELECT kind, value FROM a)`
+	} else {
+		query += `(SELECT kind, value FROM a EXCEPT SELECT kind, value FROM b)`
+	}
+	query += ` ORDER BY kind, value LIMIT $3 OFFSET $4`
+	rows, err := s.pool.Query(ctx, query, fromID, toID, limit, offset)
+	if err != nil {
+		return nil, fmt.Errorf("list dataset diff values: %w", err)
+	}
+	defer rows.Close()
+	var out []DatasetDiffEntry
+	for rows.Next() {
+		var e DatasetDiffEntry
+		if err := rows.Scan(&e.Kind, &e.Value); err != nil {
+			return nil, fmt.Errorf("scan dataset diff entry: %w", err)
+		}
+		out = append(out, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list dataset diff values rows: %w", err)
+	}
+	return out, nil
+}
+
 // DatasetRecordCounts returns per-kind counts for one snapshot, for callers
 // that need a summary without loading all records.
 func (s *TSDBStore) DatasetRecordCounts(ctx context.Context, snapshotID int64) (map[string]int, error) {
