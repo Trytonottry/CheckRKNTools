@@ -285,7 +285,6 @@ func TestAgentCapabilitiesPersistAndStillClaimTCPTLS(t *testing.T) {
 	}
 }
 
-
 // TestClaimNextScanJobSkipsUnsupportedProbeKind verifies that an agent only
 // receives jobs matching its advertised capabilities, even when an older
 // queued job of another kind is ahead of a supported job.
