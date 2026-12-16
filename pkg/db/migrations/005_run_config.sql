@@ -1,0 +1,2 @@
+ALTER TABLE scans
+    ADD COLUMN IF NOT EXISTS run_config JSONB;

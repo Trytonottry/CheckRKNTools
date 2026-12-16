@@ -36,19 +36,19 @@ type ThrottleAnalysis struct {
 
 // Observation — единое наблюдение за любым протоколом
 type Observation struct {
-	Protocol  string    `json:"protocol"` // tcp, tls, http, dns, udp, stream, icmp
-	Direction string    `json:"direction"` // outbound, inbound, internal
-	StartedAt time.Time `json:"started_at"`
-	DurationMs int64    `json:"duration_ms,omitempty"`
+	Protocol   string    `json:"protocol"`  // tcp, tls, http, dns, udp, stream, icmp
+	Direction  string    `json:"direction"` // outbound, inbound, internal
+	StartedAt  time.Time `json:"started_at"`
+	DurationMs int64     `json:"duration_ms,omitempty"`
 
 	// Один и только один из этих полей
-	TCP   *TCPObservation   `json:"tcp,omitempty"`
-	TLS   *TLObservation    `json:"tls,omitempty"`
-	HTTP  *HTTPObservation  `json:"http,omitempty"`
-	DNS   *DNSObservation   `json:"dns,omitempty"`
-	UDP   *UDPObservation   `json:"udp,omitempty"`
+	TCP    *TCPObservation    `json:"tcp,omitempty"`
+	TLS    *TLObservation     `json:"tls,omitempty"`
+	HTTP   *HTTPObservation   `json:"http,omitempty"`
+	DNS    *DNSObservation    `json:"dns,omitempty"`
+	UDP    *UDPObservation    `json:"udp,omitempty"`
 	Stream *StreamObservation `json:"stream,omitempty"`
-	ICMP  *ICMPObservation  `json:"icmp,omitempty"`
+	ICMP   *ICMPObservation   `json:"icmp,omitempty"`
 }
 
 func (o Observation) Validate() error {
@@ -139,9 +139,9 @@ func (t *TCPObservation) Validate() error {
 
 // TLObservation — наблюдение за TLS-рукопожатием
 type TLObservation struct {
-	Version        string            `json:"version"`       // TLSv1.2, TLSv1.3
-	CipherSuite    string            `json:"cipher_suite"`  // TLS_AES_256_GCM_SHA384
-	Protocol       string            `json:"protocol"`      // ALPN protocol
+	Version        string            `json:"version"`      // TLSv1.2, TLSv1.3
+	CipherSuite    string            `json:"cipher_suite"` // TLS_AES_256_GCM_SHA384
+	Protocol       string            `json:"protocol"`     // ALPN protocol
 	ServerName     string            `json:"server_name"`
 	CertChainValid bool              `json:"cert_chain_valid"`
 	CertIssuer     string            `json:"cert_issuer,omitempty"`
@@ -155,11 +155,11 @@ type TLObservation struct {
 }
 
 type TLSHandshakeLog struct {
-	Message     string  `json:"message"` // ClientHello, ServerHello, etc.
-	ServerName  string  `json:"server_name,omitempty"`
-	Compression byte    `json:"compression,omitempty"`
+	Message     string   `json:"message"` // ClientHello, ServerHello, etc.
+	ServerName  string   `json:"server_name,omitempty"`
+	Compression byte     `json:"compression,omitempty"`
 	Extensions  []string `json:"extensions,omitempty"`
-	TimingMs    float64 `json:"timing_ms,omitempty"`
+	TimingMs    float64  `json:"timing_ms,omitempty"`
 }
 
 func (t *TLObservation) Validate() error {
@@ -174,7 +174,7 @@ func (t *TLObservation) Validate() error {
 
 // HTTPObservation — наблюдение за HTTP-запросом
 type HTTPObservation struct {
-	Method       string            `json:"method"`       // GET, POST, etc.
+	Method       string            `json:"method"` // GET, POST, etc.
 	URL          string            `json:"url"`
 	Status       int               `json:"status"`
 	Headers      map[string]string `json:"headers"`
@@ -197,14 +197,14 @@ func (h *HTTPObservation) Validate() error {
 
 // DNSObservation — наблюдение за DNS-запросом
 type DNSObservation struct {
-	Type      string `json:"type"`      // A, AAAA, CNAME, etc.
-	Name      string `json:"name"`      // domain being queried
-	Answer    string `json:"answer"`    // IP or CNAME answer
-	TTL       int    `json:"ttl"`       // in seconds
-	Response  string `json:"response"`  // NOERROR, NXDOMAIN, etc.
-	Resolver  string `json:"resolver"`  // DNS server IP
-	TimingMs  int64  `json:"timing_ms"`
-	Question  []byte `json:"question,omitempty"` // raw DNS question
+	Type       string `json:"type"`     // A, AAAA, CNAME, etc.
+	Name       string `json:"name"`     // domain being queried
+	Answer     string `json:"answer"`   // IP or CNAME answer
+	TTL        int    `json:"ttl"`      // in seconds
+	Response   string `json:"response"` // NOERROR, NXDOMAIN, etc.
+	Resolver   string `json:"resolver"` // DNS server IP
+	TimingMs   int64  `json:"timing_ms"`
+	Question   []byte `json:"question,omitempty"`    // raw DNS question
 	AnswerData []byte `json:"answer_data,omitempty"` // raw DNS answer
 }
 
@@ -220,13 +220,13 @@ func (d *DNSObservation) Validate() error {
 
 // UDPObservation — наблюдение за UDP-трафиком
 type UDPObservation struct {
-	Destination    string `json:"destination"` // IP:port
-	PayloadSize    int    `json:"payload_size"`
-	Response       []byte `json:"response,omitempty"`
-	Retransmits    int    `json:"retransmits"`
-	TimingMs       int64  `json:"timing_ms"`
-	Timeout        bool   `json:"timeout,omitempty"`
-	DestinationUnreachable bool `json:"destination_unreachable,omitempty"`
+	Destination            string `json:"destination"` // IP:port
+	PayloadSize            int    `json:"payload_size"`
+	Response               []byte `json:"response,omitempty"`
+	Retransmits            int    `json:"retransmits"`
+	TimingMs               int64  `json:"timing_ms"`
+	Timeout                bool   `json:"timeout,omitempty"`
+	DestinationUnreachable bool   `json:"destination_unreachable,omitempty"`
 }
 
 func (u *UDPObservation) Validate() error {
@@ -259,13 +259,13 @@ func (s *StreamObservation) Validate() error {
 
 // ICMPObservation — наблюдение за ICMP (ping)
 type ICMPObservation struct {
-	Destination string  `json:"destination"`
-	TTL         int     `json:"ttl"`
-	Sequence    int     `json:"sequence"`
-	Bytes       int     `json:"bytes"`
-	ResponseMs  float64 `json:"response_ms"`
-	Timeout     bool    `json:"timeout,omitempty"`
-	HostUnreachable bool `json:"host_unreachable,omitempty"`
+	Destination     string  `json:"destination"`
+	TTL             int     `json:"ttl"`
+	Sequence        int     `json:"sequence"`
+	Bytes           int     `json:"bytes"`
+	ResponseMs      float64 `json:"response_ms"`
+	Timeout         bool    `json:"timeout,omitempty"`
+	HostUnreachable bool    `json:"host_unreachable,omitempty"`
 }
 
 func (i *ICMPObservation) Validate() error {
@@ -279,13 +279,13 @@ func (i *ICMPObservation) Validate() error {
 
 // ProbeResult — результат проверки одного IP
 type ProbeResult struct {
-	IP             string       `json:"ip"`
-	Port           int          `json:"port"`
-	IsAlive        bool         `json:"is_alive"`
-	ErrorType      string       `json:"error_type,omitempty"`
-	ErrorDetail    string       `json:"error_detail,omitempty"`
-	TCPHandshakeMs float64      `json:"tcp_handshake_ms"`
-	TotalMs        float64      `json:"total_ms"`
+	IP             string  `json:"ip"`
+	Port           int     `json:"port"`
+	IsAlive        bool    `json:"is_alive"`
+	ErrorType      string  `json:"error_type,omitempty"`
+	ErrorDetail    string  `json:"error_detail,omitempty"`
+	TCPHandshakeMs float64 `json:"tcp_handshake_ms"`
+	TotalMs        float64 `json:"total_ms"`
 
 	DPI      DPIAnalysis      `json:"dpi_analysis,omitempty"`
 	Throttle ThrottleAnalysis `json:"throttle_analysis,omitempty"`
@@ -381,22 +381,25 @@ type SpeedTest struct {
 
 // ReportPayload — то, что агент отправляет на сервер
 type ReportPayload struct {
-	JobID                   string        `json:"job_id,omitempty"`
-	JobAttempt              int           `json:"job_attempt,omitempty"`
-	AgentID                 string        `json:"agent_id"`
-	Timestamp               time.Time     `json:"timestamp"`
-	SourceIP                string        `json:"source_ip"`
-	SourceOrg               string        `json:"source_org"`
-	SourceCity              string        `json:"source_city,omitempty"`
-	SourceCountry           string        `json:"source_country,omitempty"`
-	SourceASN               uint64        `json:"source_asn,omitempty"`
-	SourceASNOrg            string        `json:"source_asn_org,omitempty"`
-	SourceProviderLabel     string        `json:"source_provider_label,omitempty"`
-	SourceNetworkObservedAt time.Time     `json:"source_network_observed_at,omitempty"`
-	TaskID                  string        `json:"task_id"`
-	DurationMs              int64         `json:"duration_ms"`
-	TargetsCount            int           `json:"targets_count,omitempty"`
-	Ports                   []int         `json:"ports,omitempty"`
-	Results                 []ProbeResult `json:"results"`
-	SpeedTest               *SpeedTest    `json:"speed_test,omitempty"`
+	JobID                   string    `json:"job_id,omitempty"`
+	JobAttempt              int       `json:"job_attempt,omitempty"`
+	AgentID                 string    `json:"agent_id"`
+	Timestamp               time.Time `json:"timestamp"`
+	SourceIP                string    `json:"source_ip"`
+	SourceOrg               string    `json:"source_org"`
+	SourceCity              string    `json:"source_city,omitempty"`
+	SourceCountry           string    `json:"source_country,omitempty"`
+	SourceASN               uint64    `json:"source_asn,omitempty"`
+	SourceASNOrg            string    `json:"source_asn_org,omitempty"`
+	SourceProviderLabel     string    `json:"source_provider_label,omitempty"`
+	SourceNetworkObservedAt time.Time `json:"source_network_observed_at,omitempty"`
+	TaskID                  string    `json:"task_id"`
+	DurationMs              int64     `json:"duration_ms"`
+	TargetsCount            int       `json:"targets_count,omitempty"`
+	Ports                   []int     `json:"ports,omitempty"`
+	// RunConfig is the effective scanner configuration of this run (see
+	// docs/OBSERVATIONS.md). Servers that predate it ignore the field.
+	RunConfig map[string]string `json:"run_config,omitempty"`
+	Results   []ProbeResult     `json:"results"`
+	SpeedTest *SpeedTest        `json:"speed_test,omitempty"`
 }

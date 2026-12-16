@@ -47,3 +47,19 @@ func TestScanJobsMigrationPreservesClientTimeAndDPIObservations(t *testing.T) {
 		}
 	}
 }
+
+func TestRunConfigMigrationAddsNullableJSONBColumnOnly(t *testing.T) {
+	statements := splitMigrationStatements(runConfigMigration)
+	if len(statements) != 1 {
+		t.Fatalf("got %d statements, want 1: %q", len(statements), statements)
+	}
+	statement := strings.ToUpper(statements[0])
+	for _, required := range []string{"ALTER TABLE SCANS", "ADD COLUMN IF NOT EXISTS RUN_CONFIG JSONB"} {
+		if !strings.Contains(statement, required) {
+			t.Errorf("run_config migration is missing %q: %s", required, statements[0])
+		}
+	}
+	if strings.Contains(statement, "NOT NULL") || strings.Contains(statement, "DROP") {
+		t.Errorf("run_config migration must be additive and nullable: %s", statements[0])
+	}
+}

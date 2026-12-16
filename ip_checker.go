@@ -7,10 +7,12 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"math"
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"regexp"
 	"strconv"
 	"strings"
@@ -94,9 +96,33 @@ type ProbeResult struct {
 
 // ============== ДИАГНОСТИКА ОШИБОК ==============
 
+// exitInterrupted is the exit status of a run stopped by SIGINT or SIGTERM
+// before every probe finished.
+const exitInterrupted = 130
+
+// errTypeCanceled marks a probe that was interrupted before it finished. Such
+// a result is not a measurement: it is never journaled or reported.
+const errTypeCanceled = "CANCELED"
+
+// ClassifyError maps a network error to a stable type. LOCAL_* types mean the
+// failure happened on the measuring host, not on the path, and must not be read
+// as interference.
 func ClassifyError(err error) (errType, detail string) {
 	if err == nil {
 		return "", ""
+	}
+	if errors.Is(err, context.Canceled) {
+		return errTypeCanceled, "Проверка прервана"
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		switch {
+		case dnsErr.IsNotFound:
+			return "DNS_NXDOMAIN", dnsErr.Error()
+		case dnsErr.IsTimeout:
+			return "DNS_TIMEOUT", dnsErr.Error()
+		}
+		return "DNS_ERROR", dnsErr.Error()
 	}
 	var netErr net.Error
 	if errors.As(err, &netErr) && netErr.Timeout() {
@@ -113,12 +139,23 @@ func ClassifyError(err error) (errType, detail string) {
 				return "TIMEOUT", "Таймаут (DROP)"
 			case syscall.EHOSTUNREACH:
 				return "HOST_UNREACH", "Хост недоступен"
-			case syscall.ECONNRESET:
+			case syscall.ENETUNREACH:
+				return "NET_UNREACH", "Сеть недоступна"
+			case syscall.ECONNRESET, syscall.EPIPE:
 				return "CONN_RESET", "Соединение сброшено (RST, возможен ТСПУ)"
+			case syscall.ECONNABORTED:
+				return "CONN_ABORTED", "Соединение прервано"
+			case syscall.EACCES, syscall.EPERM:
+				return "LOCAL_DENIED", "Запрещено локальной системой (права или firewall), не сеть"
+			case syscall.EMFILE, syscall.ENFILE, syscall.ENOBUFS, syscall.ENOMEM:
+				return "LOCAL_RESOURCE", "Не хватает ресурсов на узле измерения, не сеть: " + sysErr.Error()
 			}
 			return "SYSCALL_ERROR", sysErr.Error()
 		}
 		return "NET_ERROR", opErr.Error()
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return "EOF", err.Error()
 	}
 	if strings.Contains(err.Error(), "tls:") || strings.Contains(err.Error(), "x509:") {
 		return "TLS_ERROR", err.Error()
@@ -325,17 +362,35 @@ type probeConfig struct {
 	controlDomain    string
 	throttleSamples  int
 	throttleInterval time.Duration
+
+	// ctx stops a run: probes that have not finished are dropped, not reported.
+	// A nil ctx means "never cancelled". A stage that is already running
+	// finishes on its own timeout.
+	ctx context.Context
 }
 
 func probeIP(ip string, port int, cfg probeConfig) ProbeResult {
+	ctx := cfg.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	canceled := func() ProbeResult {
+		return ProbeResult{IP: ip, Port: port, ErrorType: errTypeCanceled, ErrorDetail: "Проверка прервана"}
+	}
 	res := ProbeResult{IP: ip, Port: port}
 	totalStart := time.Now()
 
 	// 1. Базовая TCP проверка
 	start := time.Now()
 	dialer := &net.Dialer{Timeout: cfg.timeout}
-	conn, err := dialer.Dial("tcp", net.JoinHostPort(ip, fmt.Sprintf("%d", port)))
+	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(ip, fmt.Sprintf("%d", port)))
 	res.TCPHandshakeMs = float64(time.Since(start).Microseconds()) / 1000.0
+	if ctx.Err() != nil {
+		if conn != nil {
+			conn.Close()
+		}
+		return canceled()
+	}
 
 	if err != nil {
 		res.IsAlive = false
@@ -349,13 +404,22 @@ func probeIP(ip string, port int, cfg probeConfig) ProbeResult {
 	if res.IsAlive && port == 443 && cfg.testDPI && cfg.targetDomain != "" {
 		res.DPI = analyzeDPI(ip, port, cfg.targetDomain, cfg.controlDomain, cfg.timeout)
 	}
+	if ctx.Err() != nil {
+		return canceled()
+	}
 
 	if res.IsAlive && cfg.testThrottle {
 		res.Throttle = detectThrottling(ip, port, cfg.throttleSamples, cfg.timeout, cfg.throttleInterval)
 	}
+	if ctx.Err() != nil {
+		return canceled()
+	}
 
 	if res.IsAlive && (port == 80 || port == 443) && cfg.testDPI && cfg.targetDomain != "" {
 		res.HTTPStatus, res.HTTPBlockPage = probeHTTP(httpAddress(ip), cfg.targetDomain, cfg.timeout)
+	}
+	if ctx.Err() != nil {
+		return canceled()
 	}
 
 	// 3. OSINT (параллельно)
@@ -633,7 +697,11 @@ func main() {
 		fmt.Fprintf(os.Stderr, "📉 Анализ троттлинга: %d замеров, интервал %s\n", *throttleSamples, *throttleInterval)
 	}
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	cfg := probeConfig{
+		ctx:              ctx,
 		timeout:          *timeout,
 		doRDNS:           *doRDNS,
 		doWhois:          *doWhois,
@@ -650,6 +718,7 @@ func main() {
 	var wg sync.WaitGroup
 	startTime := time.Now()
 
+	expectedResults := len(jobsList)
 	var allResults []ProbeResult
 	var jr *journal
 	if *journalPath != "" {
@@ -674,15 +743,25 @@ func main() {
 		}()
 	}
 	go func() {
+		defer func() {
+			close(jobs)
+			wg.Wait()
+			close(results)
+		}()
 		for _, job := range jobsList {
-			jobs <- job
+			select {
+			case jobs <- job:
+			case <-ctx.Done():
+				return
+			}
 		}
-		close(jobs)
-		wg.Wait()
-		close(results)
 	}()
 
 	for result := range results {
+		if result.ErrorType == errTypeCanceled {
+			// Not a measurement: keep it out of the journal and the report.
+			continue
+		}
 		if jr != nil {
 			if err := jr.append(result); err != nil {
 				fmt.Fprintf(os.Stderr, "Ошибка журнала: %v\n", err)
@@ -690,6 +769,17 @@ func main() {
 			}
 		}
 		allResults = append(allResults, result)
+	}
+
+	if len(allResults) < expectedResults {
+		// Interrupted. The journal holds every finished probe, so the run can
+		// be resumed; a partial report would pass for a complete one.
+		fmt.Fprintf(os.Stderr, "⚠️  Запуск прерван: выполнено %d из %d проверок, отчёт не записан\n", len(allResults), expectedResults)
+		if jr != nil {
+			jr.close()
+		}
+		stop()
+		os.Exit(exitInterrupted)
 	}
 
 	var speed *SpeedTest
@@ -713,13 +803,11 @@ func main() {
 				Timestamp: startTime.UTC().Format(time.RFC3339Nano),
 				Targets:   len(targets),
 				Ports:     ports,
-				Config: map[string]string{
-					"timeout":      timeout.String(),
-					"workers":      fmt.Sprintf("%d", *workers),
-					"throttle":     fmt.Sprintf("%v", *testThrottle),
-					"dpi":          fmt.Sprintf("%v", *testDPI),
-					"targetDomain": *targetDomain,
-				},
+				Config: buildRunConfig(runSettings{
+					probe: cfg, workers: *workers, ports: ports,
+					speedURL: *speedURL, speedControlURL: *speedControlURL,
+					speedBytes: *speedBytes, speedTimeout: *speedTimeout,
+				}),
 				DurationMs: duration.Milliseconds(),
 				Anomalies:  countAnomalies(allResults),
 			},

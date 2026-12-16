@@ -130,6 +130,19 @@ func (a *agentRuntime) processJob(ctx context.Context, job models.ScanJob) {
 	log.Printf("job %s completed and results acknowledged", job.ID)
 }
 
+// runConfigForReport combines the configuration the checker reported with what
+// only the agent knows. It is sanitized so that describing the run can never
+// make the server reject the measurements.
+func runConfigForReport(checker map[string]string, spec models.ScanJobSpec) map[string]string {
+	config := make(map[string]string, len(checker)+2)
+	for key, value := range checker {
+		config[key] = value
+	}
+	config["agent_version"] = agentVersion
+	config["job_kind"] = spec.EffectiveKind()
+	return models.SanitizeRunConfig(config)
+}
+
 func (a *agentRuntime) executeScanJob(parent context.Context, job models.ScanJob, network *models.NetworkObservation) (models.ReportPayload, error) {
 	var payload models.ReportPayload
 	if err := job.Spec.Validate(); err != nil {
@@ -198,7 +211,8 @@ func (a *agentRuntime) executeScanJob(parent context.Context, job models.ScanJob
 		JobID: job.ID, JobAttempt: job.Attempt, TaskID: job.ID, AgentID: a.state.AgentID,
 		Timestamp: checkedAt.UTC(), DurationMs: report.Metadata.DurationMs,
 		TargetsCount: report.Metadata.Targets, Ports: report.Metadata.Ports,
-		Results: report.Results, SpeedTest: report.SpeedTest,
+		RunConfig: runConfigForReport(report.Metadata.Config, job.Spec),
+		Results:   report.Results, SpeedTest: report.SpeedTest,
 	}
 	if network != nil {
 		if network.PublicIPv4 != "" {

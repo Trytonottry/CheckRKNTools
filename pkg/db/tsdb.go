@@ -188,12 +188,13 @@ func insertReportTx(ctx context.Context, tx pgx.Tx, report *models.Report, sourc
 		INSERT INTO scans (
             time, client_timestamp, agent_id, duration_ms, targets_count, anomalies_count,
             source_ip, source_org, source_location, source_asn, source_asn_org,
-            source_provider_label, source_network_observed_at
+            source_provider_label, source_network_observed_at, run_config
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id`,
 		scanTime, clientTimestamp, agentID, report.Metadata.DurationMs, report.Metadata.Targets,
 		report.Metadata.Anomalies, sourceIP, sourceOrg, location,
-		sourceASN, sourceASNOrg, sourceProvider, sourceNetworkObservedAt).Scan(&scanID)
+		sourceASN, sourceASNOrg, sourceProvider, sourceNetworkObservedAt,
+		runConfigJSON(report.Metadata.Config)).Scan(&scanID)
 	if err != nil {
 		return 0, fmt.Errorf("insert scan metadata: %w", err)
 	}
@@ -249,18 +250,35 @@ func buildResultCopyRows(scanID int64, scanTime time.Time, results []models.Prob
 }
 
 // rawObservations keeps what was measured, separately from the verdict, so
-// conclusions can be checked and recomputed later.
+// conclusions can be checked and recomputed later. "schema" and "probe" let a
+// reader tell this layout from the ones later probe kinds will add.
 func rawObservations(r models.ProbeResult) string {
 	data, err := json.Marshal(struct {
+		Schema        int                     `json:"schema"`
+		Probe         string                  `json:"probe"`
 		DPI           models.DPIAnalysis      `json:"dpi"`
 		Throttle      models.ThrottleAnalysis `json:"throttle"`
 		HTTPStatus    int                     `json:"http_status,omitempty"`
 		HTTPBlockPage bool                    `json:"http_block_page,omitempty"`
 		ErrorDetail   string                  `json:"error_detail,omitempty"`
-	}{r.DPI, r.Throttle, r.HTTPStatus, r.HTTPBlockPage, r.ErrorDetail})
+	}{models.ObservationSchemaVersion, models.ProbeKindTCPTLS, r.DPI, r.Throttle, r.HTTPStatus, r.HTTPBlockPage, r.ErrorDetail})
 	if err != nil {
 		// Only non-finite floats can fail here, and those are rejected earlier.
 		return "{}"
+	}
+	return string(data)
+}
+
+// runConfigJSON returns the JSONB value for scans.run_config, or nil (SQL NULL)
+// when the run reported no configuration, as old agents and the legacy
+// /report endpoint do.
+func runConfigJSON(config map[string]string) any {
+	if len(config) == 0 {
+		return nil
+	}
+	data, err := json.Marshal(config)
+	if err != nil {
+		return nil
 	}
 	return string(data)
 }

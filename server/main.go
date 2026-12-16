@@ -684,6 +684,10 @@ func (a *api) handleJobComplete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusRequestEntityTooLarge, "too_many_results", "report contains too many results")
 		return
 	}
+	if err := models.ValidateRunConfig(payload.RunConfig); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_run_config", err.Error())
+		return
+	}
 	payload.JobID = jobID
 	payload.AgentID = agent.ID
 	report := convertToReport(payload)
@@ -772,6 +776,10 @@ func (a *api) handleReport(w http.ResponseWriter, r *http.Request) {
 	payload.AgentID = agent.ID
 	if len(payload.Results) > 100000 {
 		writeError(w, http.StatusRequestEntityTooLarge, "too_many_results", "report contains too many results")
+		return
+	}
+	if err := models.ValidateRunConfig(payload.RunConfig); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_run_config", err.Error())
 		return
 	}
 
@@ -888,6 +896,7 @@ func convertToReport(p models.ReportPayload) *models.Report {
 		Metadata: models.ReportMetadata{
 			Timestamp:  timestampText,
 			Targets:    reportTargetCount(p),
+			Config:     p.RunConfig,
 			DurationMs: p.DurationMs,
 			Anomalies:  anomalies,
 		},
