@@ -27,8 +27,8 @@
 | Dataset import + persistence | Done | `pkg/dataset` + migration 007 + `TSDBStore.ImportDatasetSnapshot` + `cmd/dataset-import -db`; schema rationale in `docs/AI/DATASET-PERSISTENCE.md` |
 | Dataset adapters (hxehex, kort0881) | Done | `pkg/dataset/registry.go` VerifiedSources with pinned commits + per-file Transform; `FetchSourceFile`; `dataset-import -preset/-path-in-repo/-all-files` |
 | Upstream adapters (zapret2 catalogue etc.) | Not started | add sources only after format + license verification |
-| Automatic refresh scheduler | **Next** | reuse existing job scheduler; per-source interval, last-success/next-run/last-error status, idempotent re-runs |
-| Snapshot diff/change detection | Not started | diff manifests between consecutive snapshots |
+| Automatic refresh scheduler | Done | migration 008 `dataset_refresh_state`; `server/dataset_refresh.go` tick loop honoring `next_run_at`; `dataset_refresh` config block; per-source failure isolation; integration test with stubbed fetcher |
+| Snapshot diff/change detection | Done | `DiffDatasetSnapshots` + `ListDatasetDiffValues` (SQL EXCEPT/INTERSECT, paginated); integration test covers added/removed/unchanged, empty snapshot, self-diff, missing snapshot |
 | Stage 7 correlation with measurements | Blocked on adapters+diff | records correlation-ready; CIDR containment deferred |
 
 ## Stage 3+ — blocked / later
@@ -42,4 +42,4 @@
 
 ## Next task
 
-1. **Stage 2 continuation:** automatic dataset refresh (reuse existing scheduler: per-source interval, status tracking, idempotent re-import), then snapshot diff/change detection, then Stage 7 correlation.
+1. **Stage 3 — target allowlists** (server-side check before job enqueue + agent-side re-check; separate from dataset permissions), then Nmap probe integration behind capability negotiation. Stage 7 dataset↔measurement correlation follows once allowlists exist.

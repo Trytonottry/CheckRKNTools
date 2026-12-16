@@ -66,3 +66,15 @@ job_scheduler:
   throttle_samples: 5
   throttle_interval: "50ms"
   run_timeout: "30m"
+
+# Automatic refresh of registered external datasets (Stage 2). Disabled by
+# default. When enabled, every `interval` the server re-fetches each registered
+# source file at its pinned commit and imports it idempotently; per-source
+# status is visible via `dataset_refresh_state` (last success, next run,
+# last error). `sources` optionally restricts the refresh to listed source ids.
+dataset_refresh:
+  enabled: false
+  interval: "24h"
+  # sources:
+  #   - "hxehex/russia-mobile-internet-whitelist"
+  #   - "kort0881/russia-whitelist"

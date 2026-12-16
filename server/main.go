@@ -53,6 +53,11 @@ type serverConfig struct {
 		ThrottleInterval string   `yaml:"throttle_interval"`
 		RunTimeout       string   `yaml:"run_timeout"`
 	} `yaml:"job_scheduler"`
+	DatasetRefresh struct {
+		Enabled  bool     `yaml:"enabled"`
+		Interval string   `yaml:"interval"`
+		Sources  []string `yaml:"sources"`
+	} `yaml:"dataset_refresh"`
 }
 
 type registryStore interface {
@@ -145,7 +150,26 @@ func loadServerConfig(path string) (serverConfig, error) {
 			}
 		}
 	}
+	if cfg.DatasetRefresh.Enabled {
+		if _, err := datasetRefreshInterval(cfg); err != nil {
+			return cfg, err
+		}
+	}
 	return cfg, nil
+}
+
+// datasetRefreshInterval parses dataset_refresh.interval (Go duration,
+// default 24h) for the refresh loop.
+func datasetRefreshInterval(cfg serverConfig) (time.Duration, error) {
+	raw := strings.TrimSpace(cfg.DatasetRefresh.Interval)
+	if raw == "" {
+		return 24 * time.Hour, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("dataset_refresh.interval %q must be a positive duration (e.g. 24h)", raw)
+	}
+	return d, nil
 }
 
 func openStore(ctx context.Context, configPath string) (*db.TSDBStore, serverConfig, error) {
@@ -199,6 +223,9 @@ func runServer(args []string) error {
 
 	if cfg.Scheduler.Enabled {
 		go runScheduler(ctx, store, cfg)
+	}
+	if cfg.DatasetRefresh.Enabled {
+		go runDatasetRefresh(ctx, store, cfg)
 	}
 
 	if cfg.Server.MetricsAddr != "" {

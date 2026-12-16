@@ -80,6 +80,12 @@ func VerifiedSources() []Source {
 	}
 }
 
+// SourceFileRef pairs a Source with one of its files for iteration.
+type SourceFileRef struct {
+	Source Source
+	File   SourceFile
+}
+
 // FindSource returns the registered source by ID.
 func FindSource(id string) (Source, bool) {
 	for _, s := range VerifiedSources() {
