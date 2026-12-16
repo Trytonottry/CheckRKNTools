@@ -1,6 +1,6 @@
 # Implementation plan
 
-**Reviewed baseline:** `master` at `51e294e70f281c82f8c147fdcb3e19fc431f8ee9` (2026-12-15).
+**Reviewed baseline:** `master` at `438943c982960684b7a3ea35f892bc91fc560750` (2026-12-16).
 
 ## Current roadmap position
 
@@ -17,7 +17,7 @@ The project has completed its initial distributed-platform implementation and is
 | Upgrade compatibility | Not yet verified | Apply migrations to a database created by the previous released schema and verify existing data remains readable |
 | Production-like multi-vantage operation | Not yet verified | Test agents behind real networks and TLS reverse proxy, observe queue/retry/metrics over time |
 
-The latest fully successful CI run for this baseline is [49604688224](https://github.com/Trytonottry/CheckRKNTools/actions/runs/49604688224). This proves the scenarios implemented in CI pass; it is not a substitute for clean-host installation or a live multi-network deployment.
+The latest reviewed master commit is `438943c`. Its successful CI run is recorded in [run 49746860707](https://github.com/Trytonottry/CheckRKNTools/actions/runs/49746860707). This proves the scenarios implemented in CI pass; it is not a substitute for clean-host installation or a live multi-network deployment.
 
 ## Completed foundation
 
@@ -41,10 +41,10 @@ See [Architecture status](ARCHITECTURE_AUDIT.md) and [Module gap analysis](MODUL
 |---|---|---|
 | P0 | Clean release installation | Extract Server and Agent archives on clean Linux hosts; install files with documented ownership/modes; validate systemd units; start services; enroll an agent and complete a scan |
 | P0 | Database upgrade compatibility | Run migrations against a representative database from the previous release; verify existing scans/results, agent records, and dashboards remain usable |
-| P1 | Job reliability edge cases | DB-backed tests for duplicate completion, stale attempt fencing, lease expiry/reassignment, exhausted attempts, revoked agents, and retry after transient DB/API errors |
+| P1 | Job reliability edge cases | Implemented; CI-verified | DB-backed tests cover duplicate completion, stale attempt fencing, lease expiry/reassignment, exhausted attempts, revoked agents, and retry after cancelled database requests |
 | P1 | Production-like network validation | Exercise enrollment, polling, result delivery, and vantage comparison through TLS reverse proxy from at least two independent networks |
 | P1 | Operational observability | Verify real Prometheus scrape health and useful alerts for stale agents, queue age, lease expiry, spool growth, and failed deliveries |
-| P1 | Observation envelope | Versioned common metadata plus probe-specific payloads; migrations preserve existing JSONB observations and old reports |
+| P1 | Typed observation persistence | Not implemented | `models.Observation` is validated as part of each `ProbeResult`, but `pkg/db/tsdb.go` currently persists only the legacy TCP/TLS JSONB envelope. Add storage and backward-compatible migration/read-path tests before adding new probe kinds |
 | P2 | Dataset provenance and snapshots | Source metadata, immutable snapshot identity, checksums, import history, deterministic export manifest |
 | P2 | DNS probes | Forward DNS measurements across configured resolvers; structured RCODE, answers, TTL, latency, and errors |
 | P2 | TLS/HTTP metadata | Structured TLS version, cipher, certificate, ALPN, HTTP redirect and response metadata |
@@ -63,9 +63,9 @@ Implemented (see [OBSERVATIONS.md](OBSERVATIONS.md)):
 - `LOCAL_DENIED` / `LOCAL_RESOURCE` error types separate failures of the measuring host from network interference; `NET_UNREACH`, `CONN_ABORTED`, `EOF` and `DNS_*` replace former `UNKNOWN`/`SYSCALL_ERROR` cases.
 - The scanner stops on SIGINT/SIGTERM without journaling or reporting interrupted probes, writes no partial report, and exits with status 130. Agent-side cancellation is unchanged (process-group kill).
 
-Still open: storing the typed `Observation` payloads of new probe kinds (the `ReportPayload.Observations` list exists but is not persisted), and agents declaring supported kinds so the server only leases matching jobs. The latter must land before the first non-`tcp_tls` kind, because an agent that predates `kind` would otherwise run such a job as TCP/TLS.
+Still open: persisting typed `ProbeResult.Observations` payloads. The model validates these values, but `buildResultCopyRows`/`rawObservations` currently serialize only the legacy TCP/TLS fields; the typed payload is not stored. Also open: agents declaring supported kinds so the server only leases matching jobs. The latter must land before the first non-`tcp_tls` kind, because an agent that predates `kind` would otherwise run such a job as TCP/TLS.
 
-Verified by unit tests and a manual scanner run (SIGTERM, exit 130, resume from the journal). DB-backed integration tests and `scripts/e2e_resume.sh` were not run in the authoring environment; CI covers them.
+Verified by unit tests and a manual scanner run (SIGTERM, exit 130, resume from the journal). The DB-backed reliability tests and `scripts/e2e_resume.sh` are part of CI; the latest reviewed CI run passed. This is CI verification, not a substitute for a live deployment test.
 
 ## Implementation constraints
 
@@ -81,10 +81,10 @@ Verified by unit tests and a manual scanner run (SIGTERM, exit 130, resume from 
 
 1. Complete clean-host installation and verify the actual release packages.
 2. Validate database upgrade compatibility from the previous released schema.
-3. Add DB-backed edge-case tests for leases, fencing, retries, and revocation.
+3. ~~Add DB-backed edge-case tests for leases, fencing, retries, and revocation.~~ Completed and integrated into `master`; CI-verified.
 4. Run production-like multi-vantage tests through the TLS reverse proxy.
 5. Verify operational metrics and alert conditions under a sustained run.
-6. Design and test the observation envelope.
+6. Persist the typed observation payload end-to-end, add compatibility tests for existing JSONB rows, and only then enable new probe kinds.
 7. Implement dataset provenance, then add DNS and richer TLS/HTTP measurements.
 8. Evaluate UDP, QUIC, analytics, target policy, and retention as separate increments.
 
