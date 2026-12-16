@@ -48,6 +48,7 @@ func newReliabilityTestAgent(t *testing.T, store *TSDBStore, suffix string) stri
 	}
 	t.Cleanup(func() {
 		_, _ = store.pool.Exec(context.Background(), "DELETE FROM scan_jobs WHERE target_agent_id = $1 OR assigned_agent_id = $1", credential.AgentID)
+		_, _ = store.pool.Exec(context.Background(), "DELETE FROM scans WHERE agent_id = $1", credential.AgentID)
 		_, _ = store.pool.Exec(context.Background(), "DELETE FROM agents WHERE id = $1", credential.AgentID)
 	})
 	return credential.AgentID
@@ -173,11 +174,16 @@ func TestExpiredLeaseAtMaximumAttemptsFailsJob(t *testing.T) {
 	}
 
 	var status string
-	if err := store.pool.QueryRow(ctx, "SELECT status FROM scan_jobs WHERE id = $1", jobID).Scan(&status); err != nil {
+	var assignedAgent *string
+	var leaseExpiresAt *time.Time
+	if err := store.pool.QueryRow(ctx, "SELECT status, assigned_agent_id::text, lease_expires_at FROM scan_jobs WHERE id = $1", jobID).Scan(&status, &assignedAgent, &leaseExpiresAt); err != nil {
 		t.Fatal(err)
 	}
 	if status != "failed" {
 		t.Fatalf("job status = %q, want failed", status)
+	}
+	if assignedAgent != nil || leaseExpiresAt != nil {
+		t.Fatalf("failed job retained assignment/lease: agent=%v lease=%v", assignedAgent, leaseExpiresAt)
 	}
 }
 
@@ -217,5 +223,22 @@ func TestRevokedAgentCannotClaimJobs(t *testing.T) {
 	}
 	if job, err := store.ClaimNextScanJob(ctx, agentID); !errors.Is(err, ErrAgentNotFound) || job != nil {
 		t.Fatalf("claim after revocation = %#v, %v; want nil, ErrAgentNotFound", job, err)
+	}
+}
+
+func TestClaimScanJobCanRetryAfterCancelledDatabaseRequest(t *testing.T) {
+	store := newReliabilityTestStore(t)
+	agentID := newReliabilityTestAgent(t, store, "cancelled-context")
+	jobID := createReliabilityTestJob(t, store, agentID)
+
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := store.ClaimNextScanJob(cancelled, agentID); err == nil {
+		t.Fatal("claim with cancelled context unexpectedly succeeded")
+	}
+
+	job, err := store.ClaimNextScanJob(context.Background(), agentID)
+	if err != nil || job == nil || job.ID != jobID {
+		t.Fatalf("claim retry = %#v, error = %v", job, err)
 	}
 }
