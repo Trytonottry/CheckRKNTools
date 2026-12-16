@@ -381,22 +381,25 @@ type SpeedTest struct {
 
 // ReportPayload — то, что агент отправляет на сервер
 type ReportPayload struct {
-	JobID                   string        `json:"job_id,omitempty"`
-	JobAttempt              int           `json:"job_attempt,omitempty"`
-	AgentID                 string        `json:"agent_id"`
-	Timestamp               time.Time     `json:"timestamp"`
-	SourceIP                string        `json:"source_ip"`
-	SourceOrg               string        `json:"source_org"`
-	SourceCity              string        `json:"source_city,omitempty"`
-	SourceCountry           string        `json:"source_country,omitempty"`
-	SourceASN               uint64        `json:"source_asn,omitempty"`
-	SourceASNOrg            string        `json:"source_asn_org,omitempty"`
-	SourceProviderLabel     string        `json:"source_provider_label,omitempty"`
-	SourceNetworkObservedAt time.Time     `json:"source_network_observed_at,omitempty"`
-	TaskID                  string        `json:"task_id"`
-	DurationMs              int64         `json:"duration_ms"`
-	TargetsCount            int           `json:"targets_count,omitempty"`
-	Ports                   []int         `json:"ports,omitempty"`
-	Results                 []ProbeResult `json:"results"`
-	SpeedTest               *SpeedTest    `json:"speed_test,omitempty"`
+	JobID                   string    `json:"job_id,omitempty"`
+	JobAttempt              int       `json:"job_attempt,omitempty"`
+	AgentID                 string    `json:"agent_id"`
+	Timestamp               time.Time `json:"timestamp"`
+	SourceIP                string    `json:"source_ip"`
+	SourceOrg               string    `json:"source_org"`
+	SourceCity              string    `json:"source_city,omitempty"`
+	SourceCountry           string    `json:"source_country,omitempty"`
+	SourceASN               uint64    `json:"source_asn,omitempty"`
+	SourceASNOrg            string    `json:"source_asn_org,omitempty"`
+	SourceProviderLabel     string    `json:"source_provider_label,omitempty"`
+	SourceNetworkObservedAt time.Time `json:"source_network_observed_at,omitempty"`
+	TaskID                  string    `json:"task_id"`
+	DurationMs              int64     `json:"duration_ms"`
+	TargetsCount            int       `json:"targets_count,omitempty"`
+	Ports                   []int     `json:"ports,omitempty"`
+	// RunConfig is the effective scanner configuration of this run (see
+	// docs/OBSERVATIONS.md). Servers that predate it ignore the field.
+	RunConfig map[string]string `json:"run_config,omitempty"`
+	Results   []ProbeResult     `json:"results"`
+	SpeedTest *SpeedTest        `json:"speed_test,omitempty"`
 }

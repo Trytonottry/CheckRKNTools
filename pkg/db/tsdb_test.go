@@ -1,6 +1,7 @@
 package db
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -33,5 +34,31 @@ func TestDetermineLabelUsesObservationNamesNotConfirmedBlocks(t *testing.T) {
 	}
 	if got := DetermineLabel(models.ProbeResult{DPI: models.DPIAnalysis{SNIBehaviorDiff: true}}); got != "SNI_BEHAVIOR_DIFF" {
 		t.Fatalf("SNI behavior difference label = %q", got)
+	}
+}
+
+func TestRawObservationsCarrySchemaAndProbeKind(t *testing.T) {
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(rawObservations(models.ProbeResult{HTTPStatus: 403})), &decoded); err != nil {
+		t.Fatalf("observations are not valid JSON: %v", err)
+	}
+	if decoded["schema"] != float64(models.ObservationSchemaVersion) || decoded["probe"] != models.ProbeKindTCPTLS {
+		t.Fatalf("schema/probe missing from observations: %v", decoded)
+	}
+	if decoded["http_status"] != float64(403) {
+		t.Fatalf("existing observation keys must be kept: %v", decoded)
+	}
+}
+
+func TestRunConfigJSONIsNullWhenNothingWasReported(t *testing.T) {
+	if got := runConfigJSON(nil); got != nil {
+		t.Fatalf("nil config = %#v, want SQL NULL", got)
+	}
+	if got := runConfigJSON(map[string]string{}); got != nil {
+		t.Fatalf("empty config = %#v, want SQL NULL", got)
+	}
+	text, ok := runConfigJSON(map[string]string{"timeout": "3s"}).(string)
+	if !ok || text != `{"timeout":"3s"}` {
+		t.Fatalf("config JSON = %#v", text)
 	}
 }

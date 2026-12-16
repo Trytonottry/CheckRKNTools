@@ -53,6 +53,20 @@ See [Architecture status](ARCHITECTURE_AUDIT.md) and [Module gap analysis](MODUL
 | P3 | Target policy and allowlists | Canonical IP/domain/CIDR model, authorization provenance, DNS pinning, immutable target snapshots and per-job limits |
 | P3 | Operations | Retention/compression, backup/restore drills, production SLOs |
 
+### Observation envelope: progress
+
+Implemented (see [OBSERVATIONS.md](OBSERVATIONS.md)):
+
+- `ScanJobSpec.kind` names the measurement; the legacy `tcp_tls` kind is omitted from JSON, so agents that predate the field see unchanged jobs. An agent rejects a kind it does not know instead of running something else.
+- Migration 005 adds nullable `scans.run_config JSONB`. The scanner reports its full effective configuration, the agent forwards it (sanitized, with `agent_version` and `job_kind`), and the server validates it strictly. Previously even the five keys the scanner wrote were dropped by the agent.
+- `results.observations` carries `schema` and `probe`.
+- `LOCAL_DENIED` / `LOCAL_RESOURCE` error types separate failures of the measuring host from network interference; `NET_UNREACH`, `CONN_ABORTED`, `EOF` and `DNS_*` replace former `UNKNOWN`/`SYSCALL_ERROR` cases.
+- The scanner stops on SIGINT/SIGTERM without journaling or reporting interrupted probes, writes no partial report, and exits with status 130. Agent-side cancellation is unchanged (process-group kill).
+
+Still open: storing the typed `Observation` payloads of new probe kinds (the `ReportPayload.Observations` list exists but is not persisted), and agents declaring supported kinds so the server only leases matching jobs. The latter must land before the first non-`tcp_tls` kind, because an agent that predates `kind` would otherwise run such a job as TCP/TLS.
+
+Verified by unit tests and a manual scanner run (SIGTERM, exit 130, resume from the journal). DB-backed integration tests and `scripts/e2e_resume.sh` were not run in the authoring environment; CI covers them.
+
 ## Implementation constraints
 
 - PostgreSQL + TimescaleDB remains the source of truth.

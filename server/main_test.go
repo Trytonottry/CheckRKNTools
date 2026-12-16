@@ -357,3 +357,62 @@ func TestSourceFromPayloadPreservesNetworkObservationTime(t *testing.T) {
 		t.Fatalf("source snapshot = %+v", got)
 	}
 }
+
+func TestHandleJobCompletePersistsRunConfigAndIgnoresUnknownFields(t *testing.T) {
+	app, store := newTestAPI()
+	body := `{"job_id":"job-uuid","job_attempt":1,"agent_id":"agent-uuid","timestamp":"2026-12-11T12:00:00Z","future_field":{"x":1},` +
+		`"run_config":{"timeout":"3s","workers":"20","control_domain":"example.com"},"results":[]}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/agents/jobs/job-uuid/complete", strings.NewReader(body))
+	req.SetPathValue("jobID", "job-uuid")
+	req.Header.Set("Authorization", "Bearer valid-agent-token")
+	response := httptest.NewRecorder()
+	app.handleJobComplete(response, req)
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, body=%s", response.Code, response.Body.String())
+	}
+	if store.report == nil || store.report.Metadata.Config["timeout"] != "3s" || store.report.Metadata.Config["control_domain"] != "example.com" {
+		t.Fatalf("run_config did not reach storage: %+v", store.report)
+	}
+}
+
+func TestHandleJobCompleteWithoutRunConfigStillWorks(t *testing.T) {
+	app, store := newTestAPI()
+	body := `{"job_id":"job-uuid","job_attempt":1,"agent_id":"agent-uuid","timestamp":"2026-12-11T12:00:00Z","results":[]}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/agents/jobs/job-uuid/complete", strings.NewReader(body))
+	req.SetPathValue("jobID", "job-uuid")
+	req.Header.Set("Authorization", "Bearer valid-agent-token")
+	response := httptest.NewRecorder()
+	app.handleJobComplete(response, req)
+	if response.Code != http.StatusAccepted || store.report == nil || len(store.report.Metadata.Config) != 0 {
+		t.Fatalf("report from an agent without run_config: status=%d report=%+v", response.Code, store.report)
+	}
+}
+
+func TestHandleReportsRejectInvalidRunConfig(t *testing.T) {
+	// A NUL byte cannot be stored in JSONB; it must be refused before the transaction.
+	invalid := `"run_config":{"timeout":"3\u0000s"}`
+	for name, call := range map[string]func(*api, http.ResponseWriter, *http.Request){
+		"complete": func(a *api, w http.ResponseWriter, r *http.Request) {
+			r.SetPathValue("jobID", "job-uuid")
+			a.handleJobComplete(w, r)
+		},
+		"report": func(a *api, w http.ResponseWriter, r *http.Request) { a.handleReport(w, r) },
+	} {
+		app, store := newTestAPI()
+		body := `{"job_id":"job-uuid","job_attempt":1,"agent_id":"agent-uuid",` + invalid + `,"results":[]}`
+		path := "/api/v1/report"
+		if name == "complete" {
+			path = "/api/v1/agents/jobs/job-uuid/complete"
+		}
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer valid-agent-token")
+		response := httptest.NewRecorder()
+		call(app, response, req)
+		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "invalid_run_config") {
+			t.Errorf("%s: status=%d body=%s", name, response.Code, response.Body.String())
+		}
+		if store.report != nil {
+			t.Errorf("%s: report with invalid run_config was persisted", name)
+		}
+	}
+}

@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -71,5 +73,67 @@ func TestPersistJobResultUsesPrivateAtomicFile(t *testing.T) {
 	}
 	if filepath.Dir(path) != dir {
 		t.Fatalf("spool path directory = %q, want %q", filepath.Dir(path), dir)
+	}
+}
+
+func fakeCheckerRuntime(t *testing.T, script string) *agentRuntime {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake checker is a shell script")
+	}
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "fake-checker.sh")
+	if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a := &agentRuntime{}
+	a.cfg.Agent.CheckerBinary = binary
+	a.cfg.Agent.SpoolDir = filepath.Join(dir, "spool")
+	a.state.AgentID = "agent-1"
+	return a
+}
+
+func testScanJob() models.ScanJob {
+	return models.ScanJob{
+		ID: "job-1", Attempt: 1,
+		Spec: models.ScanJobSpec{
+			Profile: "quick", Targets: []string{"8.8.8.8"}, Ports: []int{443},
+			Timeout: "3s", Workers: 1, RunTimeout: "5m",
+		},
+	}
+}
+
+func TestExecuteScanJobForwardsSanitizedRunConfig(t *testing.T) {
+	a := fakeCheckerRuntime(t, `#!/bin/sh
+out=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift 2;;
+    *) shift;;
+  esac
+done
+cat > "$out" <<'JSON'
+{"metadata":{"timestamp":"2026-12-15T10:00:00Z","targets":1,"ports":[443],
+ "config":{"timeout":"3s","probe":"tcp_tls","bad key":"dropped","control_domain":"a\u0000b"},"duration_ms":5},
+ "results":[{"ip":"8.8.8.8","port":443,"is_alive":true}]}
+JSON
+`)
+	payload, err := a.executeScanJob(context.Background(), testScanJob(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := models.ValidateRunConfig(payload.RunConfig); err != nil {
+		t.Fatalf("agent sent a run_config the server would reject: %v", err)
+	}
+	for key, want := range map[string]string{
+		"timeout": "3s", "probe": "tcp_tls", "agent_version": agentVersion, "job_kind": models.ProbeKindTCPTLS,
+		"control_domain": "a?b",
+	} {
+		if payload.RunConfig[key] != want {
+			t.Errorf("run_config[%s] = %q, want %q", key, payload.RunConfig[key], want)
+		}
+	}
+	if _, present := payload.RunConfig["bad key"]; present {
+		t.Error("a key with an invalid name must be dropped, not sent")
 	}
 }

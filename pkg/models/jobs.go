@@ -19,6 +19,9 @@ const (
 // ScanJobSpec is an immutable, server-approved scan description delivered to an agent.
 // Targets are IP literals, optionally followed by a per-target TCP port. Agents never execute arbitrary URLs or shell commands.
 type ScanJobSpec struct {
+	// Kind selects the measurement. Empty means ProbeKindTCPTLS and is not
+	// serialized, so jobs created before the field existed are unchanged.
+	Kind             string   `json:"kind,omitempty"`
 	Profile          string   `json:"profile"`
 	Targets          []string `json:"targets"`
 	Ports            []int    `json:"ports"`
@@ -112,6 +115,9 @@ func ParseScanTarget(raw string) (string, error) {
 }
 
 func (s ScanJobSpec) Validate() error {
+	if kind := s.EffectiveKind(); !IsKnownProbeKind(kind) {
+		return fmt.Errorf("unsupported probe kind %q", s.Kind)
+	}
 	s.Profile = strings.ToLower(strings.TrimSpace(s.Profile))
 	switch s.Profile {
 	case "quick", "standard", "full":
