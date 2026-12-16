@@ -15,13 +15,13 @@ func TestObservationJSONRoundtrip(t *testing.T) {
 		Direction: "outbound",
 		StartedAt: time.Date(2024, 1, 15, 10, 0, 0, 0, time.UTC),
 		DNS: &DNSObservation{
-			Type:      "A",
-			Name:      "example.com",
-			Answer:    "93.184.216.34",
-			TTL:       3600,
-			Response:  "NOERROR",
-			Resolver:  "8.8.8.8",
-			TimingMs:  45,
+			Type:     "A",
+			Name:     "example.com",
+			Answer:   "93.184.216.34",
+			TTL:      3600,
+			Response: "NOERROR",
+			Resolver: "8.8.8.8",
+			TimingMs: 45,
 		},
 	}
 
@@ -127,15 +127,15 @@ func TestObservationSpeedTest(t *testing.T) {
 		Direction: "outbound",
 		StartedAt: time.Date(2024, 1, 15, 10, 0, 0, 0, time.UTC),
 		Stream: &StreamObservation{
-			URL:           "https://example.com/test",
-			ControlURL:    "https://control.example.com/test",
-			DownloadKiBps: 1024,
-			ControlKiBps:  2048,
-			Throttled:     false,
-			BytesDown:     1024 * 1024,
-			Reset:         false,
+			URL:            "https://example.com/test",
+			ControlURL:     "https://control.example.com/test",
+			DownloadKiBps:  1024,
+			ControlKiBps:   2048,
+			Throttled:      false,
+			BytesDown:      1024 * 1024,
+			Reset:          false,
 			Retransmission: 0.5,
-			DurationMs:    5000,
+			DurationMs:     5000,
 		},
 	}
 
@@ -169,9 +169,9 @@ func TestObservationEmptyObservation(t *testing.T) {
 func TestProbeResultContainsObservations(t *testing.T) {
 	// Проверяем, что ProbeResult имеет поле Observations
 	result := ProbeResult{
-		IP:    "93.184.216.34",
-		Port:  443,
-		IsAlive: true,
+		IP:        "93.184.216.34",
+		Port:      443,
+		IsAlive:   true,
 		ErrorType: "",
 		Observations: []Observation{
 			{
@@ -219,8 +219,8 @@ func TestProbeResultMultipleObservations(t *testing.T) {
 				Protocol:  "http",
 				Direction: "outbound",
 				HTTP: &HTTPObservation{
-					URL:      "https://93.184.216.34:443",
-					Status:   200,
+					URL:       "https://93.184.216.34:443",
+					Status:    200,
 					Redirects: []string{},
 				},
 			},
@@ -255,6 +255,7 @@ func TestObservationProtocolValidation(t *testing.T) {
 			Protocol:  tt.protocol,
 			Direction: "outbound",
 			StartedAt: time.Now(),
+			TCP:       &TCPObservation{Destination: "1.1.1.1:443", Success: true},
 		}
 
 		err := obs.Validate()
@@ -282,6 +283,7 @@ func TestObservationDirectionValidation(t *testing.T) {
 			Protocol:  "tcp",
 			Direction: tt.direction,
 			StartedAt: time.Now(),
+			TCP:       &TCPObservation{Destination: "1.1.1.1:443", Success: true},
 		}
 
 		err := obs.Validate()
@@ -293,11 +295,30 @@ func TestObservationDirectionValidation(t *testing.T) {
 	}
 }
 
+// Validate requires exactly one protocol payload: an observation without data
+// describes nothing, and two payloads make the protocol ambiguous.
+func TestObservationRequiresExactlyOnePayload(t *testing.T) {
+	base := Observation{Protocol: "tcp", Direction: "outbound", StartedAt: time.Now()}
+	if err := base.Validate(); err == nil {
+		t.Error("an observation without a payload must be invalid")
+	}
+
+	base.TCP = &TCPObservation{Destination: "1.1.1.1:443", Success: true}
+	if err := base.Validate(); err != nil {
+		t.Errorf("an observation with one payload must be valid: %v", err)
+	}
+
+	base.DNS = &DNSObservation{Type: "A", Name: "example.com", Answer: "93.184.216.34", Response: "NOERROR", Resolver: "8.8.8.8"}
+	if err := base.Validate(); err == nil {
+		t.Error("an observation with two payloads must be invalid")
+	}
+}
+
 func TestProbeResultValidateWithEmptyIP(t *testing.T) {
 	result := ProbeResult{
-		IP:        "",
-		Port:      443,
-		IsAlive:   true,
+		IP:           "",
+		Port:         443,
+		IsAlive:      true,
 		Observations: []Observation{},
 	}
 
@@ -309,9 +330,9 @@ func TestProbeResultValidateWithEmptyIP(t *testing.T) {
 
 func TestProbeResultValidateWithNegativePort(t *testing.T) {
 	result := ProbeResult{
-		IP:        "93.184.216.34",
-		Port:      -1,
-		IsAlive:   true,
+		IP:           "93.184.216.34",
+		Port:         -1,
+		IsAlive:      true,
 		Observations: []Observation{},
 	}
 
