@@ -209,9 +209,9 @@ go vet ./...
 
 ## Project status and roadmap
 
-The initial client/server implementation with agents, TimescaleDB storage, and JSONL journaling is in place. Planned work includes:
+The distributed client/server implementation, agent lifecycle, job reliability controls, TimescaleDB storage, and JSONL recovery are implemented and covered by CI. The typed observation model is present and validated, but its payload is not yet written to the database. Remaining work includes:
 
-- A unified observation model and dataset ingestion.
+- Persisting the typed, protocol-neutral observation envelope end-to-end.
 - Additional DNS, UDP, and QUIC probes.
 - Deeper protocol analysis.
 - Controlled streaming measurements against project-owned endpoints.
@@ -223,7 +223,7 @@ See the [Implementation Plan](docs/IMPLEMENTATION_PLAN.md), [Architecture Audit]
 Current limitations include:
 
 - The Telegram bot runs the scanner locally rather than dispatching measurements through remote agents.
-- After an agent is forcibly killed (`SIGKILL`), its child scanner process may continue running and writing to the journal until it exits.
+- Linux agents use process-group cancellation and a parent-death signal to terminate the scanner when the agent is stopped or killed. The non-Linux fallback uses the standard child-process cancellation and does not provide the same process-group guarantee.
 - DNS, UDP, and QUIC probes are not implemented yet.
 
 ## Contributing
