@@ -1,7 +1,7 @@
 # CheckRKNTools — implementation status
 
 **Status snapshot:** 2026-12-16  
-**Code baseline:** `ai/typed-observations-persistence` at current commit (typed observation persistence + capability negotiation) at `438943c982960684b7a3ea35f892bc91fc560750`  
+**Code baseline:** `0571fd38b0680f5b77f8925ddbad86270336fcd3` (`ai/typed-observations-persistence`; typed observation persistence + capability negotiation)  
 **Related roadmap:** [`../IMPLEMENTATION_PLAN.md`](../IMPLEMENTATION_PLAN.md)  
 **Audit detail:** [`PROJECT-STATE.md`](PROJECT-STATE.md)
 
@@ -40,8 +40,8 @@ Status labels:
 | P1 | Job reliability edge cases | Partial | Add/confirm DB-backed tests for duplicate completion, stale attempt fencing, lease expiry/reassignment, exhausted attempts, revoked agents and transient DB/API failures |
 | P1 | Production-like multi-vantage operation | Not verified | Run at least two agents from independent networks through the intended TLS reverse proxy; validate enrollment, polling, result delivery and comparison over a sustained period |
 | P1 | Operational observability | Partial | Validate real scrape health and actionable alerting for stale agents, queue age, lease expiry, spool growth and failed delivery |
-| P1 | Typed observation persistence | Partial | `ProbeResult.Observations` (tcp, http) is emitted by the scanner, validated on job completion, and persisted inside `results.observations` JSONB under the `observations` key alongside the legacy envelope; round-trip unit tests and a DB-backed test added. TLS handshake details (version/cipher/ALPN) are not yet extracted into `tls` observations; DNS/UDP/stream/ICMP payloads exist in the model but no probe emits them |
-| P1 prerequisite | Agent probe capability negotiation | Not implemented | Define how agents declare supported probe kinds and how the server avoids leasing unsupported jobs before adding any non-`tcp_tls` probe |
+| P1 | Typed observation persistence | Implemented; automated tests added | `ProbeResult.Observations` (tcp, http) is emitted by the scanner, validated on job completion, and persisted inside `results.observations` JSONB under the `observations` key alongside the legacy envelope; round-trip unit tests and a DB-backed test added. TLS handshake details (version/cipher/ALPN) are not yet extracted into `tls` observations; DNS/UDP/stream/ICMP payloads exist in the model but no probe emits them |
+| P1 prerequisite | Agent probe capability negotiation | Implemented; automated tests added | Agents advertise capabilities at enrollment/heartbeat; server persists normalized known kinds and filters job claims. Missing/empty/unknown-only heartbeat capability lists preserve the previously stored value; a never-advertised agent defaults to `tcp_tls`. Only `tcp_tls` is currently a registered probe kind. |
 | P1 | Server configuration strictness | Partial | Agent config rejects unknown YAML fields; server config currently uses permissive `yaml.Unmarshal`. Add strict decoding only with compatibility tests and clear error behavior |
 | P2 | Dataset provenance and snapshots | Not implemented | Source registry, source revision/date, immutable snapshot identity, checksums, import history and deterministic export manifest |
 | P2 | Forward DNS probes | Not implemented | Resolver selection/comparison and structured RCODE, answers, TTL, latency and error observations |
@@ -53,9 +53,9 @@ Status labels:
 
 ## C. Important implementation details
 
-### Typed observations are not yet stored
+### Typed observations and capability negotiation
 
-The typed `Observation` model, scanner emission (tcp/http) and database persistence now exist. `rawObservations` serializes the legacy envelope plus the typed `ProbeResult.Observations` slice under the `observations` key; `ScanJobSpec.ValidateResults` validates each result's observations on completion. TLS handshake version/cipher and the remaining protocol payloads are model-only.
+The typed `Observation` model, scanner emission (tcp/http) and database persistence are implemented. `rawObservations` serializes the legacy envelope plus the typed `ProbeResult.Observations` slice under the `observations` key; `ScanJobSpec.ValidateResults` validates each result's observations on completion. TLS handshake version/cipher and the remaining protocol payloads are model-only.
 
 Capability negotiation is implemented; TLS observation extraction remains. The current `knownProbeKinds` registry contains only `tcp_tls`, so only `tcp_tls` jobs can currently be leased. DNS/UDP/QUIC must not be added until TLS observation extraction and per-kind probe implementations exist.
 
@@ -74,7 +74,7 @@ The current successful CI run verifies the implemented automated suite. It does 
 3. **P1 — Reliability acceptance:** close DB-backed failure-path coverage for leases, retries, fencing, duplicate delivery/completion and revocation.
 4. **P1 — Real multi-vantage run:** deploy at least two agents behind the intended network/TLS topology and observe sustained operation.
 5. **P1 — Observability acceptance:** verify metrics and alert behavior against real failure conditions.
-6. **P1 — Observation storage design/implementation:** persist typed observations and introduce probe capability negotiation before any new probe kind.
+6. **P1 — Typed observation persistence and capability negotiation:** implemented and covered by unit/integration tests; do not enable new probe kinds until their probes and observations are implemented.
 7. **P2/P3 — Product expansion:** dataset provenance, DNS, richer TLS/HTTP, UDP/QUIC, analytics, target policy and retention/SLO work as separate scoped increments.
 
 ## E. Working rules for updating this file
