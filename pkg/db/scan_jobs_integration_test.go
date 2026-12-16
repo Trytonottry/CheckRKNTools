@@ -56,11 +56,11 @@ func newReliabilityTestAgent(t *testing.T, store *TSDBStore, suffix string) stri
 
 func reliabilityTestSpec() models.ScanJobSpec {
 	return models.ScanJobSpec{
-		Profile: "quick",
-		Targets: []string{"1.1.1.1"},
-		Ports: []int{443},
-		Timeout: "2s",
-		Workers: 1,
+		Profile:    "quick",
+		Targets:    []string{"1.1.1.1"},
+		Ports:      []int{443},
+		Timeout:    "2s",
+		Workers:    1,
 		RunTimeout: "5m",
 	}
 }
