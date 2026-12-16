@@ -152,7 +152,7 @@ func (s *TSDBStore) ClaimNextScanJob(ctx context.Context, agentID string) (*mode
 	if _, err := tx.Exec(ctx, `
 		UPDATE scan_jobs
 		SET status = 'failed', completed_at = NOW(),
-		    assigned_agent_id = NULL, lease_expires_at = NULL,
+		    assigned_agent_id = NULL, lease_expires_at = NULL, started_at = NULL,
 		    failure_reason = 'lease expired after maximum attempts'
 		WHERE status IN ('leased', 'running')
 		  AND lease_expires_at <= NOW()
