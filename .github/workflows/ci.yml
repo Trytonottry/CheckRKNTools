@@ -48,7 +48,11 @@ jobs:
 
       - name: Check formatting
         run: |
-          test -z "$(gofmt -l .)"
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            printf "Go files require gofmt:\\n%s\\n" "$unformatted"
+            exit 1
+          fi
 
       - name: Vet
         run: go vet -mod=readonly ./...
