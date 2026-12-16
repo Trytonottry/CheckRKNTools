@@ -1,0 +1,345 @@
+package models
+
+import (
+	"encoding/json"
+	"testing"
+	"time"
+)
+
+// ============== Тесты структуры Observation ==============
+
+func TestObservationJSONRoundtrip(t *testing.T) {
+	// Простое наблюдение DNS
+	obs := Observation{
+		Protocol:  "dns",
+		Direction: "outbound",
+		StartedAt: time.Date(2024, 1, 15, 10, 0, 0, 0, time.UTC),
+		DNS: &DNSObservation{
+			Type:      "A",
+			Name:      "example.com",
+			Answer:    "93.184.216.34",
+			TTL:       3600,
+			Response:  "NOERROR",
+			Resolver:  "8.8.8.8",
+			TimingMs:  45,
+		},
+	}
+
+	data, err := json.Marshal(obs)
+	if err != nil {
+		t.Fatalf("Marshal failed: %v", err)
+	}
+
+	var parsed Observation
+	err = json.Unmarshal(data, &parsed)
+	if err != nil {
+		t.Fatalf("Unmarshal failed: %v", err)
+	}
+
+	if parsed.DNS.Name != obs.DNS.Name {
+		t.Errorf("Name mismatch: got %s, want %s", parsed.DNS.Name, obs.DNS.Name)
+	}
+}
+
+func TestObservationTLSHandshakeSuccess(t *testing.T) {
+	obs := Observation{
+		Protocol:  "tls",
+		Direction: "outbound",
+		StartedAt: time.Date(2024, 1, 15, 10, 0, 0, 0, time.UTC),
+		TLS: &TLObservation{
+			Version:        "TLSv1.3",
+			CipherSuite:    "TLS_AES_256_GCM_SHA384",
+			Protocol:       "HTTP/1.1",
+			ServerName:     "example.com",
+			CertChainValid: true,
+			HandshakeMs:    120,
+		},
+	}
+
+	if obs.TLS.Version != "TLSv1.3" {
+		t.Errorf("Version mismatch: got %s", obs.TLS.Version)
+	}
+}
+
+func TestObservationHTTPSuccess(t *testing.T) {
+	obs := Observation{
+		Protocol:  "http",
+		Direction: "outbound",
+		StartedAt: time.Date(2024, 1, 15, 10, 0, 0, 0, time.UTC),
+		HTTP: &HTTPObservation{
+			Method:      "GET",
+			URL:         "https://example.com",
+			Status:      200,
+			Headers:     map[string]string{"Content-Type": "text/html"},
+			BodySize:    1024,
+			Redirects:   []string{"https://www.example.com/"},
+			HandshakeMs: 100,
+			TransferMs:  50,
+		},
+	}
+
+	if len(obs.HTTP.Redirects) != 1 {
+		t.Errorf("Redirects count mismatch: got %d", len(obs.HTTP.Redirects))
+	}
+}
+
+func TestObservationUDPSuccess(t *testing.T) {
+	obs := Observation{
+		Protocol:  "udp",
+		Direction: "outbound",
+		StartedAt: time.Date(2024, 1, 15, 10, 0, 0, 0, time.UTC),
+		UDP: &UDPObservation{
+			Destination: "8.8.8.8:53",
+			PayloadSize: 64,
+			Response:    []byte{0x00, 0x01},
+			Retransmits: 0,
+			TimingMs:    30,
+		},
+	}
+
+	if obs.UDP.Retransmits != 0 {
+		t.Errorf("Retransmits mismatch: got %d", obs.UDP.Retransmits)
+	}
+}
+
+func TestObservationTCPConnection(t *testing.T) {
+	obs := Observation{
+		Protocol:  "tcp",
+		Direction: "outbound",
+		StartedAt: time.Date(2024, 1, 15, 10, 0, 0, 0, time.UTC),
+		TCP: &TCPObservation{
+			Destination: "1.1.1.1:443",
+			Success:     true,
+			ConnectMs:   25,
+			SYNACKMs:    15,
+			LastByteMs:  25,
+		},
+	}
+
+	if !obs.TCP.Success {
+		t.Error("TCP should be successful")
+	}
+}
+
+func TestObservationSpeedTest(t *testing.T) {
+	obs := Observation{
+		Protocol:  "stream",
+		Direction: "outbound",
+		StartedAt: time.Date(2024, 1, 15, 10, 0, 0, 0, time.UTC),
+		Stream: &StreamObservation{
+			URL:           "https://example.com/test",
+			ControlURL:    "https://control.example.com/test",
+			DownloadKiBps: 1024,
+			ControlKiBps:  2048,
+			Throttled:     false,
+			BytesDown:     1024 * 1024,
+			Reset:         false,
+			Retransmission: 0.5,
+			DurationMs:    5000,
+		},
+	}
+
+	if obs.Stream.DownloadKiBps != 1024 {
+		t.Errorf("DownloadKiBps mismatch: got %.0f", obs.Stream.DownloadKiBps)
+	}
+}
+
+func TestObservationEmptyObservation(t *testing.T) {
+	obs := Observation{
+		Protocol:  "unknown",
+		Direction: "inbound",
+		StartedAt: time.Date(2024, 1, 15, 10, 0, 0, 0, time.UTC),
+	}
+
+	data, err := json.Marshal(obs)
+	if err != nil {
+		t.Fatalf("Marshal empty observation failed: %v", err)
+	}
+
+	// Пустой JSON должен быть валиден
+	var parsed Observation
+	err = json.Unmarshal(data, &parsed)
+	if err != nil {
+		t.Fatalf("Unmarshal empty observation failed: %v", err)
+	}
+}
+
+// ============== Тесты совместимости с ProbeResult ==============
+
+func TestProbeResultContainsObservations(t *testing.T) {
+	// Проверяем, что ProbeResult имеет поле Observations
+	result := ProbeResult{
+		IP:    "93.184.216.34",
+		Port:  443,
+		IsAlive: true,
+		ErrorType: "",
+		Observations: []Observation{
+			{
+				Protocol:  "tls",
+				Direction: "outbound",
+				TLS: &TLObservation{
+					Version: "TLSv1.3",
+				},
+			},
+		},
+	}
+
+	if len(result.Observations) != 1 {
+		t.Errorf("Observations count mismatch: got %d", len(result.Observations))
+	}
+
+	if result.Observations[0].TLS.Version != "TLSv1.3" {
+		t.Errorf("TLS version mismatch: got %s", result.Observations[0].TLS.Version)
+	}
+}
+
+func TestProbeResultMultipleObservations(t *testing.T) {
+	result := ProbeResult{
+		IP:      "93.184.216.34",
+		Port:    443,
+		IsAlive: true,
+		Observations: []Observation{
+			{
+				Protocol:  "tcp",
+				Direction: "outbound",
+				TCP: &TCPObservation{
+					Destination: "93.184.216.34:443",
+					Success:     true,
+				},
+			},
+			{
+				Protocol:  "tls",
+				Direction: "outbound",
+				TLS: &TLObservation{
+					Version:     "TLSv1.3",
+					CipherSuite: "TLS_AES_256_GCM_SHA384",
+				},
+			},
+			{
+				Protocol:  "http",
+				Direction: "outbound",
+				HTTP: &HTTPObservation{
+					URL:      "https://93.184.216.34:443",
+					Status:   200,
+					Redirects: []string{},
+				},
+			},
+		},
+	}
+
+	if len(result.Observations) != 3 {
+		t.Errorf("Expected 3 observations, got %d", len(result.Observations))
+	}
+}
+
+// ============== Тесты валидации ==============
+
+func TestObservationProtocolValidation(t *testing.T) {
+	tests := []struct {
+		protocol string
+		valid    bool
+	}{
+		{"tcp", true},
+		{"tls", true},
+		{"http", true},
+		{"dns", true},
+		{"udp", true},
+		{"stream", true},
+		{"icmp", true},
+		{"unknown", true}, // разрешаем произвольные значения для расширяемости
+		{"", false},       // пустой протокол невалиден
+	}
+
+	for _, tt := range tests {
+		obs := Observation{
+			Protocol:  tt.protocol,
+			Direction: "outbound",
+			StartedAt: time.Now(),
+		}
+
+		err := obs.Validate()
+		hasErr := err != nil
+
+		if hasErr != !tt.valid {
+			t.Errorf("Protocol '%s': expected valid=%v, got error=%v (err: %v)", tt.protocol, tt.valid, hasErr, err)
+		}
+	}
+}
+
+func TestObservationDirectionValidation(t *testing.T) {
+	tests := []struct {
+		direction string
+		valid     bool
+	}{
+		{"outbound", true},
+		{"inbound", true},
+		{"internal", true},
+		{"", false},
+	}
+
+	for _, tt := range tests {
+		obs := Observation{
+			Protocol:  "tcp",
+			Direction: tt.direction,
+			StartedAt: time.Now(),
+		}
+
+		err := obs.Validate()
+		hasErr := err != nil
+
+		if hasErr != !tt.valid {
+			t.Errorf("Direction '%s': expected valid=%v, got error=%v", tt.direction, tt.valid, hasErr)
+		}
+	}
+}
+
+func TestProbeResultValidateWithEmptyIP(t *testing.T) {
+	result := ProbeResult{
+		IP:        "",
+		Port:      443,
+		IsAlive:   true,
+		Observations: []Observation{},
+	}
+
+	err := result.Validate()
+	if err == nil {
+		t.Error("Expected error for empty IP, got nil")
+	}
+}
+
+func TestProbeResultValidateWithNegativePort(t *testing.T) {
+	result := ProbeResult{
+		IP:        "93.184.216.34",
+		Port:      -1,
+		IsAlive:   true,
+		Observations: []Observation{},
+	}
+
+	err := result.Validate()
+	if err == nil {
+		t.Error("Expected error for negative port, got nil")
+	}
+}
+
+func TestProbeResultValidateWithValidObservations(t *testing.T) {
+	result := ProbeResult{
+		IP:      "93.184.216.34",
+		Port:    443,
+		IsAlive: true,
+		Observations: []Observation{
+			{
+				Protocol:  "tcp",
+				Direction: "outbound",
+				TCP: &TCPObservation{
+					Destination: "93.184.216.34:443",
+					Success:     true,
+				},
+			},
+		},
+	}
+
+	err := result.Validate()
+	if err != nil {
+		t.Errorf("Expected no error for valid result, got: %v", err)
+	}
+}

@@ -32,33 +32,292 @@ type ThrottleAnalysis struct {
 	RequestCount  int     `json:"request_count"`
 }
 
+// ============== Единая структура наблюдений (Этап 2) ==============
+
+// Observation — единое наблюдение за любым протоколом
+type Observation struct {
+	Protocol  string    `json:"protocol"` // tcp, tls, http, dns, udp, stream, icmp
+	Direction string    `json:"direction"` // outbound, inbound, internal
+	StartedAt time.Time `json:"started_at"`
+	DurationMs int64    `json:"duration_ms,omitempty"`
+
+	// Один и только один из этих полей
+	TCP   *TCPObservation   `json:"tcp,omitempty"`
+	TLS   *TLObservation    `json:"tls,omitempty"`
+	HTTP  *HTTPObservation  `json:"http,omitempty"`
+	DNS   *DNSObservation   `json:"dns,omitempty"`
+	UDP   *UDPObservation   `json:"udp,omitempty"`
+	Stream *StreamObservation `json:"stream,omitempty"`
+	ICMP  *ICMPObservation  `json:"icmp,omitempty"`
+}
+
+func (o Observation) Validate() error {
+	if o.Protocol == "" {
+		return &ValidationError{Field: "protocol", Message: "required"}
+	}
+	if o.Direction == "" {
+		return &ValidationError{Field: "direction", Message: "required"}
+	}
+	protocolCount := 0
+	if o.TCP != nil {
+		protocolCount++
+		if err := o.TCP.Validate(); err != nil {
+			return err
+		}
+	}
+	if o.TLS != nil {
+		protocolCount++
+		if err := o.TLS.Validate(); err != nil {
+			return err
+		}
+	}
+	if o.HTTP != nil {
+		protocolCount++
+		if err := o.HTTP.Validate(); err != nil {
+			return err
+		}
+	}
+	if o.DNS != nil {
+		protocolCount++
+		if err := o.DNS.Validate(); err != nil {
+			return err
+		}
+	}
+	if o.UDP != nil {
+		protocolCount++
+		if err := o.UDP.Validate(); err != nil {
+			return err
+		}
+	}
+	if o.Stream != nil {
+		protocolCount++
+		if err := o.Stream.Validate(); err != nil {
+			return err
+		}
+	}
+	if o.ICMP != nil {
+		protocolCount++
+		if err := o.ICMP.Validate(); err != nil {
+			return err
+		}
+	}
+	if protocolCount == 0 {
+		return &ValidationError{Field: "protocol", Message: "at least one protocol observation required"}
+	}
+	if protocolCount > 1 {
+		return &ValidationError{Field: "protocol", Message: "only one protocol observation allowed per observation"}
+	}
+	return nil
+}
+
+// ValidationError — ошибка валидации наблюдения
+type ValidationError struct {
+	Field   string
+	Message string
+}
+
+func (e *ValidationError) Error() string {
+	return e.Field + ": " + e.Message
+}
+
+// TCPObservation — наблюдение за TCP-соединением
+type TCPObservation struct {
+	Destination string  `json:"destination"` // IP:port
+	Success     bool    `json:"success"`
+	ConnectMs   float64 `json:"connect_ms"`
+	SYNACKMs    float64 `json:"synack_ms"`
+	LastByteMs  float64 `json:"last_byte_ms"`
+	Error       string  `json:"error,omitempty"`
+}
+
+func (t *TCPObservation) Validate() error {
+	if t.Destination == "" {
+		return &ValidationError{Field: "destination", Message: "required"}
+	}
+	return nil
+}
+
+// TLObservation — наблюдение за TLS-рукопожатием
+type TLObservation struct {
+	Version        string            `json:"version"`       // TLSv1.2, TLSv1.3
+	CipherSuite    string            `json:"cipher_suite"`  // TLS_AES_256_GCM_SHA384
+	Protocol       string            `json:"protocol"`      // ALPN protocol
+	ServerName     string            `json:"server_name"`
+	CertChainValid bool              `json:"cert_chain_valid"`
+	CertIssuer     string            `json:"cert_issuer,omitempty"`
+	CertSubject    string            `json:"cert_subject,omitempty"`
+	CertValidFrom  string            `json:"cert_valid_from,omitempty"`
+	CertValidTo    string            `json:"cert_valid_to,omitempty"`
+	HandshakeMs    float64           `json:"handshake_ms"`
+	SNIMismatch    bool              `json:"sni_mismatch,omitempty"`
+	ClientHello    []byte            `json:"client_hello,omitempty"` // для baseline comparison
+	HandshakeLog   []TLSHandshakeLog `json:"handshake_log,omitempty"`
+}
+
+type TLSHandshakeLog struct {
+	Message     string  `json:"message"` // ClientHello, ServerHello, etc.
+	ServerName  string  `json:"server_name,omitempty"`
+	Compression byte    `json:"compression,omitempty"`
+	Extensions  []string `json:"extensions,omitempty"`
+	TimingMs    float64 `json:"timing_ms,omitempty"`
+}
+
+func (t *TLObservation) Validate() error {
+	if t.Version == "" {
+		return &ValidationError{Field: "version", Message: "required"}
+	}
+	if t.CipherSuite == "" {
+		return &ValidationError{Field: "cipher_suite", Message: "required"}
+	}
+	return nil
+}
+
+// HTTPObservation — наблюдение за HTTP-запросом
+type HTTPObservation struct {
+	Method       string            `json:"method"`       // GET, POST, etc.
+	URL          string            `json:"url"`
+	Status       int               `json:"status"`
+	Headers      map[string]string `json:"headers"`
+	BodySize     int64             `json:"body_size"`
+	Redirects    []string          `json:"redirects,omitempty"`
+	HandshakeMs  float64           `json:"handshake_ms"`
+	TransferMs   float64           `json:"transfer_ms"`
+	ContentTypes []string          `json:"content_types,omitempty"`
+}
+
+func (h *HTTPObservation) Validate() error {
+	if h.Method == "" {
+		return &ValidationError{Field: "method", Message: "required"}
+	}
+	if h.URL == "" {
+		return &ValidationError{Field: "url", Message: "required"}
+	}
+	return nil
+}
+
+// DNSObservation — наблюдение за DNS-запросом
+type DNSObservation struct {
+	Type      string `json:"type"`      // A, AAAA, CNAME, etc.
+	Name      string `json:"name"`      // domain being queried
+	Answer    string `json:"answer"`    // IP or CNAME answer
+	TTL       int    `json:"ttl"`       // in seconds
+	Response  string `json:"response"`  // NOERROR, NXDOMAIN, etc.
+	Resolver  string `json:"resolver"`  // DNS server IP
+	TimingMs  int64  `json:"timing_ms"`
+	Question  []byte `json:"question,omitempty"` // raw DNS question
+	AnswerData []byte `json:"answer_data,omitempty"` // raw DNS answer
+}
+
+func (d *DNSObservation) Validate() error {
+	if d.Type == "" {
+		return &ValidationError{Field: "type", Message: "required"}
+	}
+	if d.Name == "" {
+		return &ValidationError{Field: "name", Message: "required"}
+	}
+	return nil
+}
+
+// UDPObservation — наблюдение за UDP-трафиком
+type UDPObservation struct {
+	Destination    string `json:"destination"` // IP:port
+	PayloadSize    int    `json:"payload_size"`
+	Response       []byte `json:"response,omitempty"`
+	Retransmits    int    `json:"retransmits"`
+	TimingMs       int64  `json:"timing_ms"`
+	Timeout        bool   `json:"timeout,omitempty"`
+	DestinationUnreachable bool `json:"destination_unreachable,omitempty"`
+}
+
+func (u *UDPObservation) Validate() error {
+	if u.Destination == "" {
+		return &ValidationError{Field: "destination", Message: "required"}
+	}
+	return nil
+}
+
+// StreamObservation — наблюдение за потоковой передачей (speed test)
+type StreamObservation struct {
+	URL            string  `json:"url"`
+	ControlURL     string  `json:"control_url,omitempty"`
+	DownloadKiBps  float64 `json:"download_kibps"`
+	ControlKiBps   float64 `json:"control_kibps"`
+	Throttled      bool    `json:"throttled"`
+	BytesDown      int64   `json:"bytes_down"`
+	Reset          bool    `json:"reset"`
+	Retransmission float64 `json:"retransmission"` // percentage
+	DurationMs     int64   `json:"duration_ms"`
+	Protocol       string  `json:"protocol,omitempty"` // HTTP, QUIC, etc.
+}
+
+func (s *StreamObservation) Validate() error {
+	if s.URL == "" {
+		return &ValidationError{Field: "url", Message: "required"}
+	}
+	return nil
+}
+
+// ICMPObservation — наблюдение за ICMP (ping)
+type ICMPObservation struct {
+	Destination string  `json:"destination"`
+	TTL         int     `json:"ttl"`
+	Sequence    int     `json:"sequence"`
+	Bytes       int     `json:"bytes"`
+	ResponseMs  float64 `json:"response_ms"`
+	Timeout     bool    `json:"timeout,omitempty"`
+	HostUnreachable bool `json:"host_unreachable,omitempty"`
+}
+
+func (i *ICMPObservation) Validate() error {
+	if i.Destination == "" {
+		return &ValidationError{Field: "destination", Message: "required"}
+	}
+	return nil
+}
+
 // ============== Результаты проверки ==============
 
 // ProbeResult — результат проверки одного IP
 type ProbeResult struct {
-	IP             string  `json:"ip"`
-	Port           int     `json:"port"`
-	IsAlive        bool    `json:"is_alive"`
-	ErrorType      string  `json:"error_type,omitempty"`
-	ErrorDetail    string  `json:"error_detail,omitempty"`
-	TCPHandshakeMs float64 `json:"tcp_handshake_ms"`
-	TotalMs        float64 `json:"total_ms"`
+	IP             string       `json:"ip"`
+	Port           int          `json:"port"`
+	IsAlive        bool         `json:"is_alive"`
+	ErrorType      string       `json:"error_type,omitempty"`
+	ErrorDetail    string       `json:"error_detail,omitempty"`
+	TCPHandshakeMs float64      `json:"tcp_handshake_ms"`
+	TotalMs        float64      `json:"total_ms"`
 
 	DPI      DPIAnalysis      `json:"dpi_analysis,omitempty"`
 	Throttle ThrottleAnalysis `json:"throttle_analysis,omitempty"`
 
-	ReverseDNS         string     `json:"reverse_dns,omitempty"`
-	Country            string     `json:"country,omitempty"`
-	ASN                uint       `json:"asn,omitempty"`
-	ASNOrg             string     `json:"asn_org,omitempty"`
-	WhoisNetName       string     `json:"whois_net_name,omitempty"`
-	WhoisOrg           string     `json:"whois_org,omitempty"`
-	IsRKNInfra         bool       `json:"is_rkn_infra,omitempty"`
-	ObservedAt         *time.Time `json:"observed_at,omitempty"`
-	MethodologyVersion string     `json:"methodology_version,omitempty"`
-	HTTPStatus         int        `json:"http_status,omitempty"`
-	HTTPBlockPage      bool       `json:"http_block_page,omitempty"`
-	Verdict            string     `json:"verdict,omitempty"`
+	ReverseDNS         string        `json:"reverse_dns,omitempty"`
+	Country            string        `json:"country,omitempty"`
+	ASN                uint          `json:"asn,omitempty"`
+	ASNOrg             string        `json:"asn_org,omitempty"`
+	WhoisNetName       string        `json:"whois_net_name,omitempty"`
+	WhoisOrg           string        `json:"whois_org,omitempty"`
+	IsRKNInfra         bool          `json:"is_rkn_infra,omitempty"`
+	ObservedAt         *time.Time    `json:"observed_at,omitempty"`
+	MethodologyVersion string        `json:"methodology_version,omitempty"`
+	HTTPStatus         int           `json:"http_status,omitempty"`
+	HTTPBlockPage      bool          `json:"http_block_page,omitempty"`
+	Verdict            string        `json:"verdict,omitempty"`
+	Observations       []Observation `json:"observations,omitempty"`
+}
+
+func (p ProbeResult) Validate() error {
+	if p.IP == "" {
+		return &ValidationError{Field: "ip", Message: "required"}
+	}
+	if p.Port < 0 || p.Port > 65535 {
+		return &ValidationError{Field: "port", Message: "must be 0-65535"}
+	}
+	for _, obs := range p.Observations {
+		if err := obs.Validate(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ============== Отчёты ==============
