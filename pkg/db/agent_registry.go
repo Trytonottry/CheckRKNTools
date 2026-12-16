@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -189,9 +190,9 @@ func (s *TSDBStore) RedeemEnrollmentToken(ctx context.Context, rawToken, request
 	}
 	_, err = tx.Exec(ctx, `
 		INSERT INTO agents
-			(id, name, token_hash, hostname, operating_system, architecture, agent_version)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
-	`, agentID, agentName, agentHash[:], metadata.Host, metadata.OS, metadata.Arch, metadata.Version)
+			(id, name, token_hash, hostname, operating_system, architecture, agent_version, capabilities)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
+	`, agentID, agentName, agentHash[:], metadata.Host, metadata.OS, metadata.Arch, metadata.Version, cleanAgentCapabilities(metadata.Capabilities))
 	if err != nil {
 		return nil, fmt.Errorf("create agent: %w", err)
 	}
@@ -239,6 +240,36 @@ func (s *TSDBStore) AuthenticateAgentToken(ctx context.Context, rawToken string)
 	return &agent, nil
 }
 
+// cleanAgentCapabilities normalizes advertised probe kinds: unknown kinds are
+// dropped, duplicates removed, and the result marshaled for JSONB storage. It
+// returns nil when nothing usable was advertised so callers keep the stored
+// value instead of overwriting it with an empty list.
+func cleanAgentCapabilities(kinds []string) any {
+	if len(kinds) == 0 {
+		return nil
+	}
+	cleaned := make([]string, 0, len(kinds))
+	seen := make(map[string]struct{}, len(kinds))
+	for _, kind := range kinds {
+		kind = strings.ToLower(strings.TrimSpace(kind))
+		if !models.IsKnownProbeKind(kind) {
+			continue
+		}
+		if _, dup := seen[kind]; dup {
+			continue
+		}
+		seen[kind] = struct{}{}
+		cleaned = append(cleaned, kind)
+	}
+	if len(cleaned) == 0 {
+		return nil
+	}
+	if data, err := json.Marshal(cleaned); err == nil {
+		return string(data)
+	}
+	return nil
+}
+
 func (s *TSDBStore) RecordAgentHeartbeat(ctx context.Context, agentID string, heartbeat models.AgentHeartbeat) error {
 	meta := heartbeat.Metadata
 	if heartbeat.Network != nil {
@@ -272,6 +303,7 @@ func (s *TSDBStore) RecordAgentHeartbeat(ctx context.Context, agentID string, he
 		provider = bounded(heartbeat.Network.ProviderLabel, 255)
 	}
 
+	capabilities := cleanAgentCapabilities(meta.Capabilities)
 	result, err := tx.Exec(ctx, `
 		UPDATE agents
 		SET last_seen_at = NOW(),
@@ -283,9 +315,10 @@ func (s *TSDBStore) RecordAgentHeartbeat(ctx context.Context, agentID string, he
 		    current_public_ipv6 = CASE WHEN $6::boolean THEN $8::inet ELSE current_public_ipv6 END,
 		    current_asn = CASE WHEN $6::boolean THEN $9::bigint ELSE current_asn END,
 		    current_asn_org = CASE WHEN $6::boolean THEN $10::text ELSE current_asn_org END,
-		    current_provider_label = CASE WHEN $6::boolean THEN $11::text ELSE current_provider_label END
+		    current_provider_label = CASE WHEN $6::boolean THEN $11::text ELSE current_provider_label END,
+		    capabilities = COALESCE($12::jsonb, capabilities)
 		WHERE id = $1 AND status = 'active'
-	`, agentID, bounded(meta.Host, 255), bounded(meta.OS, 80), bounded(meta.Arch, 40), bounded(meta.Version, 80), heartbeat.Network != nil, ipv4, ipv6, asn, asnOrg, provider)
+	`, agentID, bounded(meta.Host, 255), bounded(meta.OS, 80), bounded(meta.Arch, 40), bounded(meta.Version, 80), heartbeat.Network != nil, ipv4, ipv6, asn, asnOrg, provider, capabilities)
 	if err != nil {
 		return fmt.Errorf("update agent heartbeat: %w", err)
 	}

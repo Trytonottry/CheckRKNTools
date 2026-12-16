@@ -22,6 +22,9 @@ var observationsMigration string
 //go:embed migrations/005_run_config.sql
 var runConfigMigration string
 
+//go:embed migrations/006_agent_capabilities.sql
+var agentCapabilitiesMigration string
+
 const schemaMigrationLockKey int64 = 0x43484B524E
 
 type schemaMigration struct {
@@ -45,6 +48,7 @@ func (s *TSDBStore) applyMigrations(ctx context.Context) error {
 		{version: "003_verdicts", sql: verdictsMigration},
 		{version: "004_observations", sql: observationsMigration},
 		{version: "005_run_config", sql: runConfigMigration},
+		{version: "006_agent_capabilities", sql: agentCapabilitiesMigration},
 	}
 	for _, migration := range migrations {
 		if err := s.applyMigration(ctx, migration); err != nil {

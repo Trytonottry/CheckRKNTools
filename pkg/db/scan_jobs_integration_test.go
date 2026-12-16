@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"testing"
@@ -240,5 +241,46 @@ func TestClaimScanJobCanRetryAfterCancelledDatabaseRequest(t *testing.T) {
 	job, err := store.ClaimNextScanJob(context.Background(), agentID)
 	if err != nil || job == nil || job.ID != jobID {
 		t.Fatalf("claim retry = %#v, error = %v", job, err)
+	}
+}
+
+// TestAgentCapabilitiesPersistAndStillClaimTCPTLS verifies that capabilities
+// advertised during enrollment/heartbeat are stored and that an agent that
+// declares tcp_tls still receives tcp_tls jobs. Unknown kinds are dropped at
+// write time, so only supported kinds can ever be leased.
+func TestAgentCapabilitiesPersistAndStillClaimTCPTLS(t *testing.T) {
+	store := newReliabilityTestStore(t)
+	ctx := context.Background()
+	agentID := newReliabilityTestAgent(t, store, "capabilities")
+
+	// Advertise capabilities via heartbeat; unknown kinds must be dropped.
+	err := store.RecordAgentHeartbeat(ctx, agentID, models.AgentHeartbeat{
+		Metadata: models.AgentMetadata{
+			Host: "cap-test", OS: "linux", Arch: "amd64", Version: "test",
+			Capabilities: []string{"tcp_tls", "TCP_TLS", "dns", "bogus"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("record heartbeat with capabilities: %v", err)
+	}
+
+	var stored string
+	if err := store.pool.QueryRow(ctx,
+		`SELECT capabilities::text FROM agents WHERE id = $1`, agentID).Scan(&stored); err != nil {
+		t.Fatalf("read stored capabilities: %v", err)
+	}
+	var kinds []string
+	if err := json.Unmarshal([]byte(stored), &kinds); err != nil {
+		t.Fatalf("stored capabilities are not a JSON array: %v (%s)", err, stored)
+	}
+	if len(kinds) != 1 || kinds[0] != models.ProbeKindTCPTLS {
+		t.Fatalf("stored capabilities = %v, want [tcp_tls]", kinds)
+	}
+
+	// A tcp_tls job must still be leased to this agent.
+	jobID := createReliabilityTestJob(t, store, agentID)
+	job, err := store.ClaimNextScanJob(ctx, agentID)
+	if err != nil || job == nil || job.ID != jobID {
+		t.Fatalf("claim with capabilities = %#v, error = %v", job, err)
 	}
 }

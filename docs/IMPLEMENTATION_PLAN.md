@@ -1,6 +1,6 @@
 # Implementation plan
 
-**Reviewed baseline:** `master` at `438943c982960684b7a3ea35f892bc91fc560750` (2026-12-16).
+**Reviewed baseline:** `ai/typed-observations-persistence` at current commit at `438943c982960684b7a3ea35f892bc91fc560750` (2026-12-16).
 
 ## Current roadmap position
 
@@ -44,7 +44,7 @@ See [Architecture status](ARCHITECTURE_AUDIT.md) and [Module gap analysis](MODUL
 | P1 | Job reliability edge cases | Implemented; CI-verified | DB-backed tests cover duplicate completion, stale attempt fencing, lease expiry/reassignment, exhausted attempts, revoked agents, and retry after cancelled database requests |
 | P1 | Production-like network validation | Exercise enrollment, polling, result delivery, and vantage comparison through TLS reverse proxy from at least two independent networks |
 | P1 | Operational observability | Verify real Prometheus scrape health and useful alerts for stale agents, queue age, lease expiry, spool growth, and failed deliveries |
-| P1 | Typed observation persistence | Not implemented | `models.Observation` is validated as part of each `ProbeResult`, but `pkg/db/tsdb.go` currently persists only the legacy TCP/TLS JSONB envelope. Add storage and backward-compatible migration/read-path tests before adding new probe kinds |
+| P1 | Typed observation persistence | Partial | Scanner emits tcp/http typed observations; `results.observations` JSONB stores them under the `observations` key next to the legacy envelope; round-trip and compatibility tests added. TLS handshake details (version/cipher/ALPN) and remaining protocol payloads still need extraction before new probe kinds |
 | P2 | Dataset provenance and snapshots | Source metadata, immutable snapshot identity, checksums, import history, deterministic export manifest |
 | P2 | DNS probes | Forward DNS measurements across configured resolvers; structured RCODE, answers, TTL, latency, and errors |
 | P2 | TLS/HTTP metadata | Structured TLS version, cipher, certificate, ALPN, HTTP redirect and response metadata |
@@ -63,7 +63,7 @@ Implemented (see [OBSERVATIONS.md](OBSERVATIONS.md)):
 - `LOCAL_DENIED` / `LOCAL_RESOURCE` error types separate failures of the measuring host from network interference; `NET_UNREACH`, `CONN_ABORTED`, `EOF` and `DNS_*` replace former `UNKNOWN`/`SYSCALL_ERROR` cases.
 - The scanner stops on SIGINT/SIGTERM without journaling or reporting interrupted probes, writes no partial report, and exits with status 130. Agent-side cancellation is unchanged (process-group kill).
 
-Still open: persisting typed `ProbeResult.Observations` payloads. The model validates these values, but `buildResultCopyRows`/`rawObservations` currently serialize only the legacy TCP/TLS fields; the typed payload is not stored. Also open: agents declaring supported kinds so the server only leases matching jobs. The latter must land before the first non-`tcp_tls` kind, because an agent that predates `kind` would otherwise run such a job as TCP/TLS.
+Typed `ProbeResult.Observations` are persisted (tcp/http) and capability negotiation is implemented: agents advertise supported kinds, the server stores them and leases only matching jobs. Still open before new probe kinds: extracting TLS handshake details (version, cipher, ALPN) into `tls` observations and emitting the remaining protocol payloads. Old agents that predate `kind`/`capabilities` default to `tcp_tls` and are safe only while that is the sole kind.
 
 Verified by unit tests and a manual scanner run (SIGTERM, exit 130, resume from the journal). The DB-backed reliability tests and `scripts/e2e_resume.sh` are part of CI; the latest reviewed CI run passed. This is CI verification, not a substitute for a live deployment test.
 

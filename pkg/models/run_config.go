@@ -31,6 +31,18 @@ func IsKnownProbeKind(kind string) bool {
 	return ok
 }
 
+// SupportedProbeKinds returns the sorted list of probe kinds this build can
+// execute. Agents advertise it in heartbeat metadata so the server leases only
+// compatible jobs.
+func SupportedProbeKinds() []string {
+	kinds := make([]string, 0, len(knownProbeKinds))
+	for kind := range knownProbeKinds {
+		kinds = append(kinds, kind)
+	}
+	sort.Strings(kinds)
+	return kinds
+}
+
 // EffectiveKind returns the job's probe kind with the legacy default applied.
 func (s ScanJobSpec) EffectiveKind() string {
 	kind := strings.ToLower(strings.TrimSpace(s.Kind))

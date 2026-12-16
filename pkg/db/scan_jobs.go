@@ -105,7 +105,8 @@ func (s *TSDBStore) ClaimNextScanJob(ctx context.Context, agentID string) (*mode
 		return nil, fmt.Errorf("lock agent job claims: %w", err)
 	}
 	var agentStatus string
-	if err := tx.QueryRow(ctx, `SELECT status FROM agents WHERE id = $1`, agentID).Scan(&agentStatus); err != nil {
+	var capabilitiesJSON []byte
+	if err := tx.QueryRow(ctx, `SELECT status, capabilities FROM agents WHERE id = $1`, agentID).Scan(&agentStatus, &capabilitiesJSON); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrAgentNotFound
 		}
@@ -114,6 +115,7 @@ func (s *TSDBStore) ClaimNextScanJob(ctx context.Context, agentID string) (*mode
 	if agentStatus != "active" {
 		return nil, ErrAgentNotFound
 	}
+	supportedKinds := agentSupportedKinds(capabilitiesJSON)
 
 	// An agent runs one job at a time, so one that polls while holding a lease
 	// has restarted: hand the same attempt back so it can resume.
@@ -170,6 +172,7 @@ func (s *TSDBStore) ClaimNextScanJob(ctx context.Context, agentID string) (*mode
 			WHERE scheduled_for <= NOW()
 			  AND attempt_count < max_attempts
 			  AND (target_agent_id IS NULL OR target_agent_id = $1)
+			  AND COALESCE(NULLIF(spec->>'kind', ''), 'tcp_tls') = ANY($3::text[])
 			  AND (
 				status = 'queued'
 				OR (status IN ('leased', 'running') AND lease_expires_at <= NOW())
@@ -187,7 +190,7 @@ func (s *TSDBStore) ClaimNextScanJob(ctx context.Context, agentID string) (*mode
 		FROM candidate
 		WHERE job.id = candidate.id
 		RETURNING job.id::text, job.spec, job.attempt_count, job.lease_expires_at
-	`, agentID, int64(scanJobClaimLeaseDuration.Seconds())).Scan(&job.ID, &specJSON, &job.Attempt, &job.LeaseExpiresAt)
+	`, agentID, int64(scanJobClaimLeaseDuration.Seconds()), supportedKinds).Scan(&job.ID, &specJSON, &job.Attempt, &job.LeaseExpiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if err := tx.Commit(ctx); err != nil {
 			return nil, fmt.Errorf("commit empty scan job claim: %w", err)
@@ -364,4 +367,32 @@ func (s *TSDBStore) ListScanJobs(ctx context.Context, limit int) ([]ScanJobRecor
 		return nil, fmt.Errorf("iterate scan jobs: %w", err)
 	}
 	return jobs, nil
+}
+
+// agentSupportedKinds returns the probe kinds an agent can execute. Agents
+// that never advertised capabilities (NULL or empty JSONB array) are treated
+// as supporting only the legacy tcp_tls kind, matching pre-capability agents.
+func agentSupportedKinds(capabilitiesJSON []byte) []string {
+	kinds := make([]string, 0, 1)
+	if len(capabilitiesJSON) > 0 {
+		var advertised []string
+		if err := json.Unmarshal(capabilitiesJSON, &advertised); err == nil {
+			seen := make(map[string]struct{}, len(advertised))
+			for _, kind := range advertised {
+				kind = strings.ToLower(strings.TrimSpace(kind))
+				if !models.IsKnownProbeKind(kind) {
+					continue
+				}
+				if _, dup := seen[kind]; dup {
+					continue
+				}
+				seen[kind] = struct{}{}
+				kinds = append(kinds, kind)
+			}
+		}
+	}
+	if len(kinds) == 0 {
+		kinds = append(kinds, models.ProbeKindTCPTLS)
+	}
+	return kinds
 }

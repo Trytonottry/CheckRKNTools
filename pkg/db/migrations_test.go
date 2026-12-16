@@ -63,3 +63,19 @@ func TestRunConfigMigrationAddsNullableJSONBColumnOnly(t *testing.T) {
 		t.Errorf("run_config migration must be additive and nullable: %s", statements[0])
 	}
 }
+
+func TestAgentCapabilitiesMigrationIsAdditive(t *testing.T) {
+	statements := splitMigrationStatements(agentCapabilitiesMigration)
+	if len(statements) == 0 {
+		t.Fatal("no migration statements")
+	}
+	statement := strings.ToUpper(statements[0])
+	for _, required := range []string{"ALTER TABLE AGENTS", "ADD COLUMN IF NOT EXISTS CAPABILITIES"} {
+		if !strings.Contains(statement, required) {
+			t.Errorf("agent capabilities migration is missing %q: %s", required, statements[0])
+		}
+	}
+	if strings.Contains(statement, "NOT NULL") {
+		t.Errorf("agent capabilities migration must be nullable for existing agents: %s", statements[0])
+	}
+}

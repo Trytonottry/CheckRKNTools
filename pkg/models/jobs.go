@@ -282,6 +282,9 @@ func (s ScanJobSpec) ValidateResults(results []ProbeResult) error {
 		if result.Throttle.PacketLossPct > 100 {
 			return fmt.Errorf("result %d has packet loss above 100%%", index)
 		}
+		if err := result.Validate(); err != nil {
+			return fmt.Errorf("result %d has invalid observations: %w", index, err)
+		}
 	}
 	return nil
 }

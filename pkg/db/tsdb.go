@@ -258,10 +258,11 @@ func rawObservations(r models.ProbeResult) string {
 		Probe         string                  `json:"probe"`
 		DPI           models.DPIAnalysis      `json:"dpi"`
 		Throttle      models.ThrottleAnalysis `json:"throttle"`
+		Observations  []models.Observation    `json:"observations,omitempty"`
 		HTTPStatus    int                     `json:"http_status,omitempty"`
 		HTTPBlockPage bool                    `json:"http_block_page,omitempty"`
 		ErrorDetail   string                  `json:"error_detail,omitempty"`
-	}{models.ObservationSchemaVersion, models.ProbeKindTCPTLS, r.DPI, r.Throttle, r.HTTPStatus, r.HTTPBlockPage, r.ErrorDetail})
+	}{models.ObservationSchemaVersion, models.ProbeKindTCPTLS, r.DPI, r.Throttle, r.Observations, r.HTTPStatus, r.HTTPBlockPage, r.ErrorDetail})
 	if err != nil {
 		// Only non-finite floats can fail here, and those are rejected earlier.
 		return "{}"
