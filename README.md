@@ -181,6 +181,33 @@ python train_model.py reports/ml_dataset.csv
 
 Training labels are generated from CheckRKNTools verdicts. They are not independent ground truth and must not be interpreted as proof of network blocking. A dedicated database-to-dataset export module is part of the implementation plan.
 
+### External dataset ingestion (Stage 2)
+
+`cmd/dataset-import` imports pinned external network datasets (IP/CIDR/domain
+lists) with full provenance. It always writes file artifacts (`records.tsv`,
+`records.json`, `errors.tsv`, `manifest.json`) and optionally persists the
+snapshot to PostgreSQL when `-db` or `DB_URL` is set:
+
+```bash
+# file-only mode
+go run ./cmd/dataset-import \
+  -source hxehex/russia-mobile-internet-whitelist \
+  -repo https://github.com/hxehex/russia-mobile-internet-whitelist \
+  -commit <pinned-sha> -path whitelist.txt -declared-at 2026-07-24 \
+  -license MIT -url https://raw.githubusercontent.com/<owner>/<repo>/<sha>/<path> \
+  -out /tmp/dataset-out
+
+# with PostgreSQL persistence (DB_URL env or -db flag)
+DB_URL='postgres://user:pass@host:5432/dbname' \
+  go run ./cmd/dataset-import ... -out /tmp/dataset-out
+```
+
+Re-importing byte-identical content for the same source is idempotent
+(`dataset_snapshots` is unique on `(source_id, normalized_sha256)`); a changed
+snapshot is stored as a new version. Malformed input lines are recorded in
+`dataset_import_errors`, never silently dropped. Schema rationale:
+`docs/AI/DATASET-PERSISTENCE.md`.
+
 ## Security and responsible use
 
 - The Telegram bot responds only to users listed in `telegram.admins`.

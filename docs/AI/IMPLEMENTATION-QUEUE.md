@@ -24,10 +24,10 @@
 | Malformed record tracking | Done this increment | `ImportError` list, nothing silently dropped |
 | Import CLI | Done this increment | `cmd/dataset-import`: `-url` or `-file`, writes `records.tsv`, `records.json`, `errors.tsv`, `manifest.json` |
 | Repeatable re-import check | Done (unit test) | `TestImportSnapshotDeterministicAndDedup` |
-| DB persistence of snapshots/records | **Next** | needs schema decision (new tables vs JSONB); do NOT add speculatively — review query needs first |
+| Dataset import + persistence | Done | `pkg/dataset` + migration 007 + `TSDBStore.ImportDatasetSnapshot` + `cmd/dataset-import -db`; schema rationale in `docs/AI/DATASET-PERSISTENCE.md` |
 | Upstream adapters (hxehex, kort0881, zapret2 catalogue) | Not started | adapters only for verified formats; pin commit SHA per snapshot |
 | Change detection between snapshots | Not started | diff manifests |
-| Stage 7 correlation with measurements | Blocked on Stage 2 persistence | |
+| Stage 7 correlation with measurements | Blocked on adapters | records are correlation-ready (exact IP/domain match via `idx_dataset_records_value`); CIDR containment needs a `cidr` column or GiST index — deferred until real query volume justifies it |
 
 ## Stage 3+ — blocked / later
 
@@ -40,5 +40,4 @@
 
 ## Next task
 
-1. **Stage 2 continuation:** decide persistence schema for dataset snapshots/records (query needs: match IP/CIDR/domain against `results.ip`, join to scans by time window), then implement migration + store methods + round-trip tests. Alternatively, if schema review shows JSONB-per-snapshot suffices for Stage 7 correlation, document that choice.
-2. Add one upstream adapter for `hxehex/russia-mobile-internet-whitelist` once its current format is re-verified (last verified 2026-12-15 in `docs/MODULE_GAP_ANALYSIS.md`; re-check before coding).
+1. **Stage 2 continuation:** implement one upstream adapter (start with `hxehex/russia-mobile-internet-whitelist` after re-verifying its current format and pinning a commit SHA), then snapshot diff/change detection between consecutive imports.

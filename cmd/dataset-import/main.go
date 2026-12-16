@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -13,12 +14,14 @@ import (
 	"time"
 
 	"ip_checker/pkg/dataset"
+	"ip_checker/pkg/db"
 )
 
 // dataset-import is the Stage 2 ingestion entry point. It downloads or reads
-// a pinned snapshot, normalizes it, and writes records + manifest + errors to
-// an output directory. It never stores anything in the database: persistence
-// of dataset snapshots is a separate increment pending schema decisions.
+// a pinned snapshot, normalizes it, writes records + manifest + errors to an
+// output directory, and optionally persists the snapshot to PostgreSQL when
+// -db is given (DB_URL env or flag). File output is always produced; -db adds
+// database storage on top.
 func main() {
 	var (
 		sourceID    = flag.String("source", "", "stable source id, e.g. hxehex/russia-mobile-internet-whitelist")
@@ -30,6 +33,7 @@ func main() {
 		inputURL    = flag.String("url", "", "http(s) URL to fetch the snapshot from")
 		inputFile   = flag.String("file", "", "local snapshot file (alternative to -url)")
 		outDir      = flag.String("out", "", "output directory for records/manifest/errors")
+		dbURL       = flag.String("db", "", "PostgreSQL connection string; defaults to DB_URL env; empty disables DB storage")
 	)
 	flag.Parse()
 
@@ -134,4 +138,32 @@ func main() {
 		result.Manifest.DuplicateCount, result.Manifest.ErrorCount)
 	fmt.Printf("snapshot sha256: %s\nraw sha256: %s\n",
 		result.NormalizedSHA256, result.Manifest.RawSHA256)
+
+	dbTarget := strings.TrimSpace(*dbURL)
+	if dbTarget == "" {
+		dbTarget = strings.TrimSpace(os.Getenv("DB_URL"))
+	}
+	if dbTarget == "" {
+		fmt.Println("db storage: disabled (no -db or DB_URL)")
+		return
+	}
+	store, err := db.NewTSDBStore(dbTarget)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "database connect failed: %v\n", err)
+		os.Exit(1)
+	}
+	defer store.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	snap, created, err := store.ImportDatasetSnapshot(ctx, result)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "database import failed: %v\n", err)
+		os.Exit(1)
+	}
+	state := "created"
+	if !created {
+		state = "already present (idempotent)"
+	}
+	fmt.Printf("db snapshot id=%d %s records=%d errors=%d\n",
+		snap.ID, state, snap.RecordCount, snap.ErrorCount)
 }

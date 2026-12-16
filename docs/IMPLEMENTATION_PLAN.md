@@ -45,7 +45,7 @@ See [Architecture status](ARCHITECTURE_AUDIT.md) and [Module gap analysis](MODUL
 | P1 | Production-like network validation | Exercise enrollment, polling, result delivery, and vantage comparison through TLS reverse proxy from at least two independent networks |
 | P1 | Operational observability | Verify real Prometheus scrape health and useful alerts for stale agents, queue age, lease expiry, spool growth, and failed deliveries |
 | P1 | Typed observation persistence and capability negotiation | Implemented; automated tests added | Scanner emits tcp/http typed observations; `results.observations` JSONB stores them under the `observations` key next to the legacy envelope; round-trip and compatibility tests added. TLS handshake details (version/cipher/ALPN) and remaining protocol payloads still need extraction before new probe kinds |
-| P2 | Dataset provenance and snapshots | Partial — import pipeline + manifest done (`pkg/dataset`, `cmd/dataset-import`); DB persistence of snapshots/records pending schema decision |
+| P2 | Dataset provenance and snapshots | Implemented — snapshot/record/error tables, transactional idempotent import, retrieval APIs; upstream adapters and diff pending |
 | P2 | DNS probes | Forward DNS measurements across configured resolvers; structured RCODE, answers, TTL, latency, and errors |
 | P2 | TLS/HTTP metadata | Structured TLS version, cipher, certificate, ALPN, HTTP redirect and response metadata |
 | P3 | UDP and QUIC | Separate bounded probes with explicit configuration, capability detection, timeouts, and tests |
