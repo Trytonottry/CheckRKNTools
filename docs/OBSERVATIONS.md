@@ -6,10 +6,10 @@ What is stored with each measurement, and how readers should treat it so that it
 
 | Layer | Where | Used for |
 |---|---|---|
-| `results.observations` (JSONB), schema 1 | database, per result | raw data of the existing TCP/TLS checks, kept apart from the verdict |
-| `models.Observation` (typed) | `ProbeResult.Observations` | protocol-neutral envelope; validated by the report model, but not currently populated by the scanner or persisted by the database writer |
+| `results.observations` (JSONB), schema 1 | database, per result | legacy TCP/TLS envelope **plus** the typed `ProbeResult.Observations` payload when the agent sends one |
+| `models.Observation` (typed) | `ProbeResult.Observations` | protocol-neutral envelope; validated by the report model and persisted inside the same JSONB object under the `observations` key |
 
-They do not replace each other. The first describes the legacy TCP/TLS data currently written by the scanner and database layer. The typed model defines a future protocol-neutral representation, but it is not yet wired through scanner output and database persistence. Persisting it must preserve existing `results.observations` rows and readers.
+They do not replace each other. The legacy keys (`schema`, `probe`, `dpi`, `throttle`, `http_status`, `http_block_page`, `error_detail`) keep their meaning for older readers. The typed payload is stored as an additional `observations` array inside the same envelope; readers must ignore keys they do not know, so older code reading the legacy keys is unaffected.
 
 ## `results.observations`, legacy schema 1
 
@@ -20,12 +20,13 @@ They do not replace each other. The first describes the legacy TCP/TLS data curr
 | `dpi`, `throttle` | TLS attempt outcomes and latency measurements |
 | `http_status`, `http_block_page` | HTTP response, when probed |
 | `error_detail` | connection error details |
+| `observations` | optional array of typed `models.Observation` payloads (tcp/http today); absent in rows written before typed persistence |
 
 Readers must ignore unknown keys: adding a key does not change `schema`.
 
-## Typed observation model: current implementation boundary
+## Typed observation model: current implementation
 
-`models.Observation` is nested in `models.ProbeResult.Observations` and validated by `ProbeResult.Validate`. It supports TCP, TLS, HTTP, DNS, UDP, stream, and ICMP payload structures, with exactly one protocol payload per observation. This is a model contract only: current scanner code does not emit these typed observations, and `pkg/db/tsdb.go` does not serialize them. The database writer instead constructs the legacy schema-1 TCP/TLS object in `rawObservations`. Do not describe DNS/UDP/QUIC measurement support as implemented on the basis of these model structs.
+`models.Observation` is nested in `models.ProbeResult.Observations`, validated by `ProbeResult.Validate`, emitted by the scanner for the measurements it already performs, and persisted by `rawObservations` inside the same `results.observations` JSONB envelope. The scanner currently emits `tcp` (always, on the connect attempt) and `http` (when the HTTP probe ran and returned a status) observations. TLS handshake details (version, cipher, ALPN) are not yet extracted, so no `tls` typed observation is emitted yet; the DPI outcome strings remain the TLS evidence. DNS/UDP/stream/ICMP payload structs exist in the model but no probe produces them — do not describe those protocols as measured.
 
 ## `scans.run_config` (JSONB, may be NULL)
 
@@ -56,9 +57,16 @@ truncates), so describing a run can never cost the measurements. The server vali
 `ScanJobSpec.kind`. Empty means `tcp_tls` and is **not serialized**: agents that do not know the field receive the
 job exactly as before. An agent rejects a kind it does not know (`unsupported probe kind`).
 
-Known limitation: an agent released before the field existed ignores `kind` and would run any job as TCP/TLS.
-This is harmless while there is one kind. **Before the first non-`tcp_tls` job can be issued, agents must declare
-the kinds they support and the server must lease only matching jobs.**
+Capability negotiation is implemented: agents advertise `AgentMetadata.capabilities` (a sorted list from
+`models.SupportedProbeKinds()`) in every heartbeat and at enrollment. The server stores them in `agents.capabilities`
+(JSONB), drops kinds this build does not know, and leases a job only when its effective kind is in the agent's set.
+Agents that never advertised capabilities — and agents whose stored list is empty — are treated as supporting only
+`tcp_tls`, so older agents keep receiving jobs exactly as before. A job's effective kind is `spec.kind` with the
+legacy default `tcp_tls` applied to an absent or empty value, matching the agent-side `EffectiveKind()`.
+
+Residual limitation: an agent released before the `kind` field existed ignores `kind` and would run any job as
+TCP/TLS. This is harmless while there is one kind. Before the first non-`tcp_tls` job can be issued, every deployed
+agent must be new enough to send `capabilities` and reject unknown kinds.
 
 ## Error types (`results.error_type`)
 

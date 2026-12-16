@@ -22,6 +22,8 @@ import (
 
 	"github.com/likexian/whois"
 	"github.com/likexian/whois-parser"
+
+	"ip_checker/pkg/models"
 )
 
 var (
@@ -80,18 +82,19 @@ type ProbeResult struct {
 	Throttle ThrottleAnalysis `json:"throttle_analysis,omitempty"`
 	DPI      DPIAnalysis      `json:"dpi_analysis,omitempty"`
 
-	ReverseDNS         string     `json:"reverse_dns,omitempty"`
-	Country            string     `json:"country,omitempty"`
-	ASN                uint       `json:"asn,omitempty"`
-	ASNOrg             string     `json:"asn_org,omitempty"`
-	WhoisNetName       string     `json:"whois_net_name,omitempty"`
-	WhoisOrg           string     `json:"whois_org,omitempty"`
-	IsRKNInfra         bool       `json:"is_rkn_infra,omitempty"`
-	ObservedAt         *time.Time `json:"observed_at,omitempty"`
-	MethodologyVersion string     `json:"methodology_version,omitempty"`
-	HTTPStatus         int        `json:"http_status,omitempty"`
-	HTTPBlockPage      bool       `json:"http_block_page,omitempty"`
-	Verdict            string     `json:"verdict,omitempty"`
+	ReverseDNS         string               `json:"reverse_dns,omitempty"`
+	Country            string               `json:"country,omitempty"`
+	ASN                uint                 `json:"asn,omitempty"`
+	ASNOrg             string               `json:"asn_org,omitempty"`
+	WhoisNetName       string               `json:"whois_net_name,omitempty"`
+	WhoisOrg           string               `json:"whois_org,omitempty"`
+	IsRKNInfra         bool                 `json:"is_rkn_infra,omitempty"`
+	ObservedAt         *time.Time           `json:"observed_at,omitempty"`
+	MethodologyVersion string               `json:"methodology_version,omitempty"`
+	HTTPStatus         int                  `json:"http_status,omitempty"`
+	HTTPBlockPage      bool                 `json:"http_block_page,omitempty"`
+	Verdict            string               `json:"verdict,omitempty"`
+	Observations       []models.Observation `json:"observations,omitempty"`
 }
 
 // ============== ДИАГНОСТИКА ОШИБОК ==============
@@ -445,11 +448,49 @@ func probeIP(ip string, port int, cfg probeConfig) ProbeResult {
 	}
 	wg.Wait()
 
+	res.Observations = buildProbeObservations(res, ip, port)
 	res.Verdict = overallVerdict(res)
 	observed := time.Now().UTC()
 	res.ObservedAt, res.MethodologyVersion = &observed, methodologyVersion
 	res.TotalMs = float64(time.Since(totalStart).Microseconds()) / 1000.0
 	return res
+}
+
+// buildProbeObservations converts the measurements probeIP already performed
+// into typed, protocol-specific observations. Only protocols that were actually
+// exercised produce an observation; a TCP connect attempt always yields one.
+func buildProbeObservations(res ProbeResult, ip string, port int) []models.Observation {
+	started := time.Now().UTC()
+	var observations []models.Observation
+
+	// TCP connect was always attempted.
+	tcp := &models.TCPObservation{
+		Destination: net.JoinHostPort(ip, strconv.Itoa(port)),
+		Success:     res.IsAlive,
+		ConnectMs:   res.TCPHandshakeMs,
+	}
+	if !res.IsAlive && res.ErrorDetail != "" {
+		tcp.Error = res.ErrorType
+	}
+	observations = append(observations, models.Observation{
+		Protocol: "tcp", Direction: "outbound", StartedAt: started,
+		TCP: tcp,
+	})
+
+	// HTTP was probed only for port 80/443 when DPI testing was enabled; the
+	// result fields are zero when the request failed before a response.
+	if res.HTTPStatus != 0 || res.HTTPBlockPage {
+		observations = append(observations, models.Observation{
+			Protocol: "http", Direction: "outbound", StartedAt: started,
+			HTTP: &models.HTTPObservation{
+				Method:  http.MethodGet,
+				URL:     "http://" + httpAddress(ip),
+				Status:  res.HTTPStatus,
+				Headers: map[string]string{},
+			},
+		})
+	}
+	return observations
 }
 
 // ProbeTarget describes one IP and an optional per-target port.

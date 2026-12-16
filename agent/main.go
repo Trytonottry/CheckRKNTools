@@ -201,6 +201,7 @@ func newAgentRuntime(ctx context.Context, cfg agentConfig) (*agentRuntime, error
 	}
 	metadata := models.AgentMetadata{
 		Name: name, Host: hostname, OS: runtime.GOOS, Arch: runtime.GOARCH, Version: agentVersion,
+		Capabilities: models.SupportedProbeKinds(),
 	}
 	return &agentRuntime{
 		cfg:   cfg,

@@ -62,3 +62,71 @@ func TestRunConfigJSONIsNullWhenNothingWasReported(t *testing.T) {
 		t.Fatalf("config JSON = %#v", text)
 	}
 }
+
+func TestRawObservationsPersistTypedProbeResults(t *testing.T) {
+	observed := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	result := models.ProbeResult{
+		IP: "203.0.113.10", Port: 443, IsAlive: true,
+		TCPHandshakeMs: 12.5, TotalMs: 30.0,
+		Observations: []models.Observation{
+			{
+				Protocol: "tcp", Direction: "outbound", StartedAt: observed,
+				TCP: &models.TCPObservation{
+					Destination: "203.0.113.10:443", Success: true, ConnectMs: 12.5,
+				},
+			},
+			{
+				Protocol: "http", Direction: "outbound", StartedAt: observed,
+				HTTP: &models.HTTPObservation{
+					Method: "GET", URL: "http://203.0.113.10:80/", Status: 200,
+					Headers: map[string]string{},
+				},
+			},
+		},
+	}
+	rows := buildResultCopyRows(7, observed, []models.ProbeResult{result})
+	if len(rows) != 1 {
+		t.Fatalf("got %d rows, want 1", len(rows))
+	}
+	raw, ok := rows[0][30].(string)
+	if !ok {
+		t.Fatalf("observations column is %T, want string", rows[0][30])
+	}
+	var decoded struct {
+		Schema       int                  `json:"schema"`
+		Probe        string               `json:"probe"`
+		Observations []models.Observation `json:"observations"`
+		HTTPStatus   int                  `json:"http_status"`
+	}
+	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
+		t.Fatalf("stored observations are not valid JSON: %v", err)
+	}
+	if decoded.Schema != models.ObservationSchemaVersion || decoded.Probe != models.ProbeKindTCPTLS {
+		t.Fatalf("schema/probe lost in stored envelope: %+v", decoded)
+	}
+	if len(decoded.Observations) != 2 {
+		t.Fatalf("typed observations were dropped: got %d", len(decoded.Observations))
+	}
+	if decoded.Observations[0].TCP == nil || !decoded.Observations[0].TCP.Success || decoded.Observations[0].TCP.ConnectMs != 12.5 {
+		t.Fatalf("tcp observation did not round-trip: %+v", decoded.Observations[0])
+	}
+	if decoded.Observations[1].HTTP == nil || decoded.Observations[1].HTTP.Status != 200 {
+		t.Fatalf("http observation did not round-trip: %+v", decoded.Observations[1])
+	}
+}
+
+func TestRawObservationsWithoutTypedPayloadStayCompatible(t *testing.T) {
+	// Reports from older agents carry no typed observations; the envelope must
+	// still serialize with the legacy keys and no "observations" member.
+	raw := rawObservations(models.ProbeResult{DPI: models.DPIAnalysis{UTLSSuccess: true}})
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
+		t.Fatalf("legacy envelope is not valid JSON: %v", err)
+	}
+	if _, present := decoded["observations"]; present {
+		t.Fatalf("legacy report gained an observations key: %v", decoded)
+	}
+	if decoded["schema"] != float64(models.ObservationSchemaVersion) {
+		t.Fatalf("schema missing from legacy envelope: %v", decoded)
+	}
+}

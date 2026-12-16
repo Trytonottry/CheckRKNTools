@@ -9,6 +9,9 @@ type AgentMetadata struct {
 	OS      string `json:"os"`
 	Arch    string `json:"arch"`
 	Version string `json:"version"`
+	// Capabilities lists the probe kinds this agent can execute. Agents that
+	// predate the field send none; the server treats that as tcp_tls only.
+	Capabilities []string `json:"capabilities,omitempty"`
 }
 
 // NetworkObservation is a point-in-time view of the network used by an agent.
