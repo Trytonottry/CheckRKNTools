@@ -1,0 +1,405 @@
+# CheckRKNTools — roadmap
+
+**Status baseline:** `master` at `438943c982960684b7a3ea35f892bc91fc560750` (2026-12-16)  
+**Purpose:** strategic roadmap for the existing CheckRKNTools project. This document describes the intended product direction and ordered work; it does not claim that unchecked items are implemented.
+
+## 1. Product mission
+
+CheckRKNTools is a distributed platform for measuring internet-resource availability, diagnosing network behavior, and researching possible traffic filtering, throttling, and other forms of network interference.
+
+The platform collects comparable observations from independent networks, regions, and providers. It preserves measurement context and raw evidence so that results can be reproduced and re-evaluated. Analytical classifications are hypotheses derived from observations, not ground truth.
+
+The system is intended to answer three different questions:
+
+1. **What happened?** Which connection stages, protocols, destinations, and measurements succeeded or failed?
+2. **Where did the behavior change?** At which point along the observed path does reachability, latency, or packet behavior become anomalous?
+3. **How consistent is the evidence?** Can the result be reproduced across time, agents, providers, address families, and control measurements?
+
+A single timeout, traceroute hop, dataset match, or scanner verdict is not proof of intentional filtering.
+
+## 2. Existing architecture and constraints
+
+The project is an existing Go codebase. Extend it; do not replace it.
+
+- **Control Plane / Server:** agent registry, API, job lifecycle, scheduler, target snapshots and metrics.
+- **Agents:** outbound-only communication, enrollment, heartbeat, job polling, execution, local journal/spool and result delivery.
+- **Scanner:** existing TCP/TLS/HTTP-oriented measurements and classification.
+- **Persistence:** PostgreSQL + TimescaleDB as the source of truth.
+- **Operations:** Docker Compose, Prometheus, Grafana, systemd units, GitHub Actions CI and tagged release packaging.
+- **Telegram bot:** currently uses its local scanner/reporting path; it is separate from distributed job execution.
+
+Engineering constraints:
+
+- Preserve the current Controller/Agent pull model, job lifecycle, leases/fencing, JSONL recovery, idempotent delivery and atomic result persistence.
+- Keep PostgreSQL + TimescaleDB. Do not introduce Kafka, Redis, ClickHouse, Kubernetes or another infrastructure dependency without measured need.
+- Keep raw observations separate from derived verdicts.
+- Preserve backward compatibility for existing agents, job payloads and stored observations, or provide an explicit migration/compatibility plan.
+- Do not add a distributed probe kind until typed observation persistence and agent capability negotiation are implemented and tested.
+- Do not create a separate database table for every protocol by default. Choose storage based on actual query patterns and compatibility needs.
+- All active measurements must be limited to systems and networks owned by the operator or explicitly authorized for testing.
+- No unrestricted discovery or scanning of third-party networks.
+
+## 3. Current implementation baseline
+
+The following is based on the bounded static review recorded in `docs/AI/PROJECT-STATE.md` and `docs/AI/IMPLEMENTATION-STATUS.md`. Re-check source and tests before relying on it for implementation decisions.
+
+### Implemented foundation
+
+- Go scanner with TCP/TLS/HTTP-oriented checks, verdict classification and throughput heuristic.
+- Control Plane API, agent enrollment, credentials, heartbeat and revocation.
+- Server-side job queue, scheduler, bounded target batches, leases and attempt fencing.
+- Agent pull model, JSONL journal/spool, resume, retry and result redelivery.
+- Atomic persistence of scan results and job completion.
+- PostgreSQL + TimescaleDB storage and existing TCP/TLS JSONB observations.
+- Effective run configuration persisted in `scans.run_config`.
+- Basic cross-vantage comparison.
+- Baseline Prometheus/Grafana monitoring.
+- CI, E2E/recovery scenarios and tagged release packaging.
+- Linux scanner process-group cancellation and parent-death cleanup.
+
+### Incomplete or not production-verified
+
+- Clean-host installation of the actual Server and Agent release archives.
+- Upgrade compatibility from a representative previous-release database.
+- Sustained operation with agents deployed in at least two independent networks through the intended TLS reverse-proxy topology.
+- Operational validation of alerts and metrics under real failure conditions.
+- End-to-end persistence of typed `ProbeResult.Observations`: typed models and validation exist, but the current DB writer still stores the legacy TCP/TLS observation envelope.
+- Agent probe capability negotiation and server-side filtering of jobs by supported kinds.
+- Strict server configuration decoding; agent YAML decoding is stricter than server decoding.
+- Dataset provenance, immutable snapshots and import history.
+- Forward DNS measurements and structured richer TLS/HTTP metadata.
+- UDP/QUIC, richer analytics, target policy, retention, backup/restore drills and SLOs.
+
+### Important status rule
+
+CI passing is not equivalent to production acceptance. Do not mark installation, database upgrade, real multi-vantage operation, alerting or backup/restore as complete without executing and recording the corresponding acceptance test.
+
+## 4. Roadmap overview
+
+| Stage | Workstream | Priority | Exit condition |
+|---|---|---:|---|
+| 0 | Production acceptance of the existing platform | P0 | Clean install, previous-schema upgrade and authorized end-to-end scan are demonstrated |
+| 1 | Observation persistence and probe capability contract | P0/P1 | Typed observations survive scanner → agent → API → database → read path; mixed-version behavior is tested |
+| 2 | Dataset ingestion and provenance | P2 | Immutable, reproducible dataset snapshots can be imported and compared |
+| 3 | Network probe expansion | P2 | DNS and richer TLS/HTTP measurements are persisted and usable |
+| 4 | Protocol analysis | P2 | Repeatable protocol comparison scenarios produce evidence-linked findings |
+| 5 | Controlled stream measurements | P2 | Bounded tests against project-owned endpoints produce reproducible transfer observations |
+| 6 | DNS analysis | P2 | Resolver and transport differences are measured and analyzed without false certainty |
+| 7 | Allowlist analysis | P2 | Dataset membership is correlated with measured availability and confidence |
+| 8 | Research analytics | P2/P3 | Cross-vantage and temporal analysis links every finding to source observations |
+| 9 | Path diagnostics and intervention localization | P3 | Traceroute observations are correlated with existing measurements and express uncertainty |
+| 10 | Authorized hop/service inspection | P3, gated | Optional Nmap checks run only against explicitly authorized targets and their results are linked to path evidence |
+| 11 | Operations maturity | P1/P3, continuous | Retention, backup/restore, SLOs and recovery procedures are tested and documented |
+
+Stages may be split into small releases. Do not start a downstream stage while its data-contract or safety prerequisites are missing.
+
+## 5. Stage 0 — Production acceptance of the existing platform
+
+**Goal:** prove that the current product can be installed, upgraded and operated, rather than adding new features before the existing system is accepted.
+
+Tasks:
+
+1. Install the actual Server and Agent release archives on clean supported Linux hosts.
+2. Verify archive contents, ownership, file modes, configuration paths and systemd units.
+3. Start services, enroll an agent and complete one authorized scan.
+4. Upgrade a representative database created by the previous released schema.
+5. Verify existing scans, results, agent records, jobs and dashboards remain usable after migration.
+6. Deploy at least two agents from independent networks through the intended TLS reverse proxy.
+7. Exercise enrollment, polling, lease renewal/expiry, result delivery, server restart and agent recovery during a sustained run.
+8. Verify Prometheus scrape health and actionable alerts for stale agents, queue age, lease expiry, spool growth and failed delivery.
+9. Record the tested release/tag, database version, configuration, commands, results and unresolved issues.
+
+**Exit criteria:**
+
+- Clean-host install and service startup are reproducible from documented instructions.
+- A real authorized scan completes and its result is visible in storage.
+- Previous-release database upgrade succeeds without data loss or broken readers.
+- Two independent vantage points produce comparable records.
+- Failure and recovery scenarios are observed, not merely inferred from unit tests.
+- Operator documentation describes tested behavior and rollback/recovery limits.
+
+## 6. Stage 1 — Observation persistence and probe capability contract
+
+**Goal:** finish the data path before introducing new distributed probe kinds.
+
+### 1.1 Typed observation persistence
+
+Trace and test the complete path:
+
+`scanner → ProbeResult → agent journal/spool → API validation → DB write → DB read/analysis`
+
+Tasks:
+
+- Define the versioned protocol-neutral observation envelope and protocol-specific payload contracts.
+- Persist `ProbeResult.Observations` rather than silently dropping the typed payload in the legacy `rawObservations` writer.
+- Preserve existing `results.observations` JSONB rows and current readers.
+- Add migration only if required by the chosen representation; avoid duplicate storage without a demonstrated need.
+- Add round-trip tests, legacy-row compatibility tests, malformed-payload tests and report replay/idempotency tests.
+- Ensure timestamps, agent identity, job/scan identity, target, measurement context and methodology version remain available.
+- Keep verdicts derived and independently versionable.
+
+### 1.2 Agent capability negotiation
+
+Tasks:
+
+- Define how an agent advertises supported job/probe kinds and protocol version.
+- Define behavior for old agents that do not send capabilities.
+- Ensure the server leases only jobs compatible with the selected agent.
+- Reject unsupported kinds explicitly; never silently execute an unknown kind as another probe.
+- Test rolling upgrades, stale capability records, revoked agents and mixed-version deployments.
+
+**Exit criteria:** typed observations are stored and readable end-to-end; old data remains readable; capability negotiation is tested across supported version combinations. Until then, distributed work remains limited to the existing `tcp_tls` kind.
+
+## 7. Stage 2 — Dataset ingestion and provenance
+
+**Goal:** import external network datasets reproducibly, without confusing list membership with measured reachability.
+
+Candidate sources from the original roadmap:
+
+- `hxehex/russia-mobile-internet-whitelist`
+- `kort0881/russia-whitelist`
+- `bol-van/zapret2` — treat this as a software/research source, not automatically as a whitelist dataset. Identify concrete files and their licenses before writing an adapter.
+
+Tasks:
+
+- Implement source adapters only for verified, relevant upstream formats.
+- Fetch and preserve immutable raw snapshots.
+- Record upstream repository, commit/revision, file path, retrieval time, source-declared date, license and SHA256.
+- Normalize and validate IP, CIDR and domain records.
+- Deduplicate while preserving source provenance and original values.
+- Detect changes between snapshots and produce deterministic manifests.
+- Track parse errors and unsupported records; do not silently discard them.
+- Make imports repeatable and safe to rerun.
+
+Logical entities may include sources, snapshots and records. Choose the physical schema after reviewing current tables and query needs. Do not add tables speculatively.
+
+**Exit criteria:** a dataset can be re-imported from a pinned snapshot and produce the same normalized output and manifest; source/license/provenance are visible for each record.
+
+## 8. Stage 3 — Network probe expansion
+
+**Goal:** add structured measurements through the existing scanner and distributed job architecture.
+
+Implement in this order:
+
+1. **DNS:** A/AAAA/CNAME, resolver identity, RCODE, answers, TTL, latency, timeout and transport.
+2. **TCP:** connect outcome, duration, destination address, address family, timeout, refused/reset and local/network error distinction. Reuse existing TCP measurement behavior where possible.
+3. **TLS:** negotiated version, cipher suite, certificate metadata, SNI, ALPN, handshake timing and typed error.
+4. **HTTP:** status, selected safe response metadata, content length/size, timing, redirect chain and transport errors.
+5. **IPv4/IPv6 comparison:** controlled comparison of the same logical target, with resolved addresses and context preserved.
+6. **UDP:** only for clearly specified bounded protocols or controlled endpoints; generic UDP silence must not be interpreted as filtering.
+7. **QUIC/HTTP3:** only after UDP foundations, capability negotiation and typed persistence are stable.
+
+Each probe must:
+
+- Have bounded timeouts, concurrency, payload sizes and retry behavior.
+- Return a structured observation, not a free-form verdict.
+- Support context cancellation.
+- Preserve resolver, destination, protocol and measurement configuration.
+- Distinguish remote behavior from local host/resource failures.
+- Have unit and integration tests, including negative and timeout cases.
+
+**Exit criteria:** each enabled kind has persisted typed results, compatibility tests, bounded resource usage and documented interpretation limits.
+
+## 9. Stage 4 — Protocol analysis
+
+**Goal:** compare controlled protocol variants and identify reproducible differences.
+
+Research dimensions:
+
+- TLS 1.2 versus TLS 1.3.
+- SNI-present versus controlled SNI-absent cases where technically valid.
+- ALPN negotiation.
+- HTTP/1.1 versus HTTP/2.
+- HTTP/3/QUIC when Stage 3 supports it.
+- IPv4 versus IPv6.
+- TCP versus UDP where a meaningful equivalent test exists.
+
+Tasks:
+
+- Define repeatable scenarios with control measurements.
+- Keep destination, time window, vantage point and other variables as comparable as possible.
+- Record raw handshake and transport observations.
+- Compare repeated samples and report confidence/limitations.
+- Avoid attributing a difference to DPI without independent evidence and controls.
+
+**Exit criteria:** scenario outputs are reproducible and every analytical result links to its source observations and methodology version.
+
+## 10. Stage 5 — Controlled stream measurement
+
+**Goal:** investigate transfer degradation and possible size/rate thresholds against project-owned or explicitly authorized endpoints.
+
+Initial bounded transfer sizes from the original design:
+
+- 1 MiB
+- 4 MiB
+- 8 MiB
+- 16 MiB
+- 20 MiB
+- 32 MiB
+- 64 MiB
+
+Tasks:
+
+- Use a project-controlled endpoint and explicit test authorization.
+- Record bytes sent/received, duration, throughput, timeout, reset and endpoint identity.
+- Record transport/application context and test configuration.
+- Collect TCP retransmission information only where supported and permissions allow.
+- Keep test rate, concurrency and total bytes bounded.
+- Compare against a control endpoint and repeated runs.
+- Treat MTU/MSS, PMTUD, TCP window, retransmission, TLS record boundaries, endpoint limits and network filters as competing hypotheses.
+
+Do not infer DPI from a transfer threshold or TLS record-size correlation alone.
+
+**Exit criteria:** repeatable bounded measurements with control comparisons, structured observations and documented limits.
+
+## 11. Stage 6 — DNS analysis
+
+**Goal:** identify persistent DNS response differences across resolvers, transports and vantage points.
+
+Tasks:
+
+- Compare configured resolvers, not arbitrary open resolvers by default.
+- Compare UDP and TCP DNS where supported.
+- Compare A, AAAA and CNAME answers, RCODE, TTL and response timing.
+- Preserve full relevant response data and resolver identity.
+- Repeat measurements over time and from multiple agents.
+- Account for GeoDNS, CDN, anycast, resolver location, cache state and DNSSEC behavior where applicable.
+- Report anomalous differences as observations/hypotheses, not confirmed DNS injection without corroboration.
+
+**Exit criteria:** DNS findings are reproducible, time-aware and linked to raw resolver observations.
+
+## 12. Stage 7 — Allowlist analysis
+
+**Goal:** correlate dataset records with actual measurements without treating either as ground truth.
+
+Tasks:
+
+- Match IP, CIDR and domain records using canonical normalization.
+- Preserve source snapshot and record provenance.
+- Correlate matches with measurements from comparable time windows.
+- Detect stale records and changes between dataset snapshots.
+- Report separate dimensions:
+  - Dataset Match
+  - Network Availability
+  - Measurement Confidence
+- Define false-positive/false-negative metrics only relative to a documented dataset and measurement methodology.
+
+**Exit criteria:** every match identifies its source snapshot and every availability claim links to measured observations.
+
+## 13. Stage 8 — Research analytics
+
+**Goal:** provide statistically defensible comparison across agents, networks, providers and time.
+
+Tasks:
+
+- Compare observations by agent and measurement point.
+- Associate provider/ASN only when the source and observation timestamp are known; distinguish agent's access provider from destination network ownership.
+- Calculate sample count, success/failure/timeout rates, median and p95 latency where sample sizes support them.
+- Show freshness, missing vantage points and insufficient sample warnings.
+- Correlate measurements with dataset snapshots and path diagnostics.
+- Link every finding to the underlying observations and methodology version.
+- Export reproducible reports.
+
+Do not add ML or complex scoring until sufficient quality-controlled data exists. Model output must not replace source observations or imply ground truth.
+
+**Exit criteria:** analytics are explainable, reproducible and explicit about sample size, freshness and uncertainty.
+
+## 14. Stage 9 — Path diagnostics and intervention localization
+
+**Goal:** determine where along a measured route network behavior begins to differ and correlate that evidence with prior scan observations.
+
+### 9.1 Traceroute measurements
+
+- Implement bounded IPv4/IPv6 path measurements, with explicit probe method and timeout limits.
+- Record each hop's TTL, responding address, RTT samples, response type and timeout.
+- Preserve the raw path observation and the measurement timestamp.
+- Repeat measurements and compare routes across agents and time.
+- Associate hop addresses with ASN/provider metadata using timestamped, provenance-aware enrichment.
+- Link path runs to the originating agent, job, target and relevant scan/observation IDs.
+
+### 9.2 Interpretation
+
+- A non-responding hop is not proof of packet loss or filtering; routers may rate-limit or suppress TTL-expired responses.
+- Routes can be asymmetric; ECMP, MPLS, tunnels, NAT and anycast can hide or change the apparent path.
+- A traceroute identifies observed path behavior, not necessarily the physical or administrative device responsible.
+- Provider attribution is a hypothesis unless supported by reliable, timestamped routing/ASN evidence.
+- A suspected intervention location requires repeated measurements, control destinations and corroboration from independent vantage points.
+
+### 9.3 Data model and correlation
+
+Prefer a path-run entity linked to the existing scan/job and its observations. Store hop observations as structured child data or JSONB according to query needs. Avoid duplicating the original scan result or creating an unrelated measurement database.
+
+**Exit criteria:** a path diagnostic can be reproduced and correlated with the exact earlier scan observations, with uncertainty and attribution provenance visible.
+
+## 15. Stage 10 — Authorized hop/service inspection
+
+**Goal:** optionally inspect services on a suspected hop only when the operator has explicit authorization for that address.
+
+Nmap is not a default follow-up for every traceroute hop. Intermediate routers and provider infrastructure are third-party systems unless proven otherwise.
+
+Requirements:
+
+- Require an explicit allowlist of owned or authorized target addresses and documented authorization.
+- Never automatically scan every hop discovered by traceroute.
+- Keep scans narrow, rate-limited, timeout-bounded and limited to the minimum approved ports/probes.
+- Record tool version, exact scan profile, authorization reference, start/end time and raw result provenance.
+- Do not store or expose unnecessary service/banner data.
+- Link inspection results to the path run and relevant scan records.
+- Provide a dry-run/plan mode and auditable operator confirmation before execution.
+
+**Exit criteria:** authorized inspection is opt-in, auditable, bounded and cannot be triggered by an untrusted target or traceroute result alone.
+
+## 16. Stage 11 — Operations maturity (continuous)
+
+- Define retention and TimescaleDB compression policies based on measured volume and query requirements.
+- Document and execute PostgreSQL backup and restore drills.
+- Verify agent spool disk limits, cleanup and recovery under prolonged server outage.
+- Define SLOs for server API availability, job completion latency, agent freshness and result-delivery delay.
+- Alert on actionable conditions and test alert delivery.
+- Document upgrade, rollback, credential rotation and disaster-recovery procedures.
+- Review resource limits and security boundaries before enabling new probe kinds.
+
+## 17. Module delivery lifecycle
+
+Every module follows the same delivery sequence:
+
+1. Verify current source, tests, interfaces and data model.
+2. State the problem, scope and explicit non-goals.
+3. Define observation schema and compatibility behavior.
+4. Define resource, security and authorization limits.
+5. Specify unit, integration, migration and E2E tests.
+6. Implement the smallest coherent increment.
+7. Run targeted tests, then relevant full checks.
+8. Inspect the diff and verify no unrelated changes.
+9. Update user and operator documentation.
+10. Record evidence, limitations and the next task in `docs/AI/IMPLEMENTATION-STATUS.md`.
+
+A module is done only when the behavior is implemented, persisted where required, tested, documented and demonstrated in a working scenario. Compilation alone is insufficient.
+
+## 18. Immediate execution queue
+
+Based on the 2026-12-16 state snapshot:
+
+1. **P0:** clean-host installation of actual Server and Agent release archives.
+2. **P0:** database upgrade test from the previous released schema.
+3. **P1:** correct and close any remaining reliability-test gaps using the current source as evidence; do not duplicate already passing DB-backed tests.
+4. **P1:** run a sustained two-agent test from independent networks through the intended TLS reverse proxy.
+5. **P1:** validate Prometheus scrape health and actionable alerts under controlled failure conditions.
+6. **P1:** implement typed observation persistence with backward-compatible round-trip tests.
+7. **P1 prerequisite:** implement and test agent capability negotiation before enabling any new distributed probe kind.
+8. **P2:** implement Dataset Ingestion as the first research module.
+9. **P2:** add DNS and richer TLS/HTTP probes in small increments.
+10. Continue with protocol analysis, stream measurement, DNS analysis, allowlist analysis and research analytics.
+11. **P3:** implement traceroute correlation after the observation and target-policy foundations are stable.
+12. **P3 gated:** add opt-in Nmap inspection only for explicitly authorized targets.
+
+Do not start all workstreams in parallel. Finish and verify one dependency chain before expanding scope.
+
+## 19. Source documents and status maintenance
+
+- `docs/AI/PROJECT-STATE.md` — bounded architectural facts and audit limitations.
+- `docs/AI/IMPLEMENTATION-STATUS.md` — current implementation and acceptance matrix.
+- `docs/IMPLEMENTATION_PLAN.md` — detailed near-term implementation and acceptance plan.
+- This file — strategic product roadmap.
+
+When these documents disagree with source code, current source and tests take precedence. Update the status baseline and evidence whenever implementation changes materially. Historical audit statements must remain clearly labeled as historical.
