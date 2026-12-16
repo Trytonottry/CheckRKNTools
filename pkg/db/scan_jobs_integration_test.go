@@ -284,3 +284,86 @@ func TestAgentCapabilitiesPersistAndStillClaimTCPTLS(t *testing.T) {
 		t.Fatalf("claim with capabilities = %#v, error = %v", job, err)
 	}
 }
+
+
+// TestClaimNextScanJobSkipsUnsupportedProbeKind verifies that an agent only
+// receives jobs matching its advertised capabilities, even when an older
+// queued job of another kind is ahead of a supported job.
+func TestClaimNextScanJobSkipsUnsupportedProbeKind(t *testing.T) {
+	store := newReliabilityTestStore(t)
+	ctx := context.Background()
+	agentID := newReliabilityTestAgent(t, store, "unsupported-kind")
+
+	if err := store.RecordAgentHeartbeat(ctx, agentID, models.AgentHeartbeat{
+		Metadata: models.AgentMetadata{
+			Host: "cap-test", OS: "linux", Arch: "amd64", Version: "test",
+			Capabilities: []string{models.ProbeKindTCPTLS},
+		},
+	}); err != nil {
+		t.Fatalf("record heartbeat: %v", err)
+	}
+
+	unsupportedID := createReliabilityTestJob(t, store, "")
+	if _, err := store.pool.Exec(ctx,
+		`UPDATE scan_jobs SET spec = jsonb_set(spec, '{kind}', '"dns"'::jsonb) WHERE id = $1`,
+		unsupportedID); err != nil {
+		t.Fatalf("mark first job as unsupported kind: %v", err)
+	}
+	supportedID := createReliabilityTestJob(t, store, "")
+
+	job, err := store.ClaimNextScanJob(ctx, agentID)
+	if err != nil {
+		t.Fatalf("claim supported job: %v", err)
+	}
+	if job == nil {
+		t.Fatal("claim returned no job; expected supported tcp_tls job")
+	}
+	if job.ID != supportedID {
+		t.Fatalf("claimed job %s, want supported job %s (unsupported job %s must remain queued)", job.ID, supportedID, unsupportedID)
+	}
+
+	var unsupportedStatus string
+	if err := store.pool.QueryRow(ctx,
+		`SELECT status FROM scan_jobs WHERE id = $1`, unsupportedID).Scan(&unsupportedStatus); err != nil {
+		t.Fatalf("read unsupported job status: %v", err)
+	}
+	if unsupportedStatus != "queued" {
+		t.Fatalf("unsupported job status = %q, want queued", unsupportedStatus)
+	}
+}
+
+// An omitted or empty capabilities list is treated as "no capability update",
+// not as a request to erase previously advertised capabilities. This keeps
+// older agents (which omit the field) from accidentally downgrading registry
+// state after a newer agent version has advertised its capabilities.
+func TestHeartbeatWithEmptyCapabilitiesPreservesStoredCapabilities(t *testing.T) {
+	store := newReliabilityTestStore(t)
+	ctx := context.Background()
+	agentID := newReliabilityTestAgent(t, store, "empty-capabilities")
+
+	if _, err := store.pool.Exec(ctx,
+		`UPDATE agents SET capabilities = '["tcp_tls"]'::jsonb WHERE id = $1`, agentID); err != nil {
+		t.Fatalf("seed capabilities: %v", err)
+	}
+	if err := store.RecordAgentHeartbeat(ctx, agentID, models.AgentHeartbeat{
+		Metadata: models.AgentMetadata{
+			Host: "cap-test", OS: "linux", Arch: "amd64", Version: "test",
+			Capabilities: []string{},
+		},
+	}); err != nil {
+		t.Fatalf("record empty-capabilities heartbeat: %v", err)
+	}
+
+	var stored string
+	if err := store.pool.QueryRow(ctx,
+		`SELECT capabilities::text FROM agents WHERE id = $1`, agentID).Scan(&stored); err != nil {
+		t.Fatalf("read stored capabilities: %v", err)
+	}
+	var kinds []string
+	if err := json.Unmarshal([]byte(stored), &kinds); err != nil {
+		t.Fatalf("decode stored capabilities %q: %v", stored, err)
+	}
+	if len(kinds) != 1 || kinds[0] != models.ProbeKindTCPTLS {
+		t.Fatalf("stored capabilities = %v, want [tcp_tls]", kinds)
+	}
+}
