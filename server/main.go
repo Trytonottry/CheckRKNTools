@@ -378,7 +378,7 @@ func runAdminCommand(args []string) error {
 	case "jobs":
 		return runJobsAdminCommand(store, args[1:], configPath)
 	case "allowlist":
-		return runAllowlistAdminCommand(store, args[1:])
+		return runAllowlistAdminCommand(store, args[1:], configPath)
 	default:
 		return errors.New("usage: checkrkn-server enroll create|agents list|agents revoke|jobs create|jobs list|allowlist add|list|remove")
 	}
@@ -971,7 +971,7 @@ func convertToReport(p models.ReportPayload) *models.Report {
 //	checkrkn-server allowlist add --kind ip|cidr|domain --value V --action allow|deny [--list NAME] [--note TEXT] [--by WHO] [--provenance SRC]
 //	checkrkn-server allowlist list [--list NAME] [--all]
 //	checkrkn-server allowlist remove --id N
-func runAllowlistAdminCommand(store *db.TSDBStore, args []string) error {
+func runAllowlistAdminCommand(store *db.TSDBStore, args []string, configPath string) error {
 	if len(args) == 0 {
 		return errors.New("usage: checkrkn-server allowlist add|list|remove")
 	}
@@ -986,6 +986,7 @@ func runAllowlistAdminCommand(store *db.TSDBStore, args []string) error {
 		note := fs.String("note", "", "Free-text note")
 		by := fs.String("by", "", "Operator identity confirming the rule")
 		prov := fs.String("provenance", "", "Where the target authorization came from")
+		_ = fs.String("config", configPath, "Path to config.yaml")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -1006,6 +1007,7 @@ func runAllowlistAdminCommand(store *db.TSDBStore, args []string) error {
 		fs := flag.NewFlagSet("allowlist list", flag.ContinueOnError)
 		list := fs.String("list", "", "Filter by list name (empty = all)")
 		all := fs.Bool("all", false, "Include inactive rules")
+		_ = fs.String("config", configPath, "Path to config.yaml")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -1025,6 +1027,7 @@ func runAllowlistAdminCommand(store *db.TSDBStore, args []string) error {
 	case "remove":
 		fs := flag.NewFlagSet("allowlist remove", flag.ContinueOnError)
 		id := fs.Int64("id", 0, "Rule ID to deactivate")
+		_ = fs.String("config", configPath, "Path to config.yaml")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}

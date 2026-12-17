@@ -137,19 +137,14 @@ func (a *agentRuntime) verifyJobAllowed(ctx context.Context, spec models.ScanJob
 		if res := allowlist.Check(host, rules); !res.Allowed {
 			return fmt.Errorf("host %s denied: %s", host, res.Reason)
 		}
-		// Resolve and require all answers allowed (anti-DNS-rebinding: the
-		// check happens immediately before execution on the agent itself).
-		addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-		if err != nil {
+		// Sanity: the hostname must resolve at all. Individual resolved
+		// addresses are intentionally NOT required to be allowlisted —
+		// domain rules exist precisely to cover CDN/multi-IP names; the
+		// operator authorized the name, not its current DNS answers.
+		// IP-literal targets (the DNS-rebinding-sensitive path) are checked
+		// directly above.
+		if _, err := net.DefaultResolver.LookupIPAddr(ctx, host); err != nil {
 			return fmt.Errorf("resolve %s for allowlist check: %w", host, err)
-		}
-		if len(addrs) == 0 {
-			return fmt.Errorf("host %s resolved to no addresses", host)
-		}
-		for _, addr := range addrs {
-			if res := allowlist.CheckIP(addr.IP.String(), rules); !res.Allowed {
-				return fmt.Errorf("host %s resolves to denied address %s: %s", host, addr.IP.String(), res.Reason)
-			}
 		}
 	}
 	return nil

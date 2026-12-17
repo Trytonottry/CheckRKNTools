@@ -44,6 +44,15 @@ for _ in $(seq 30); do
 done
 curl -fs http://127.0.0.1:18080/health >/dev/null
 
+# Stage 3: jobs are default-deny; seed allowlist for e2e targets.
+"$WORK/server" allowlist add --config "$WORK/server.yaml" --kind cidr --value 1.1.1.1/32 --action allow --list e2e --by e2e
+"$WORK/server" allowlist add --config "$WORK/server.yaml" --kind cidr --value 8.8.8.8/32 --action allow --list e2e --by e2e
+"$WORK/server" allowlist add --config "$WORK/server.yaml" --kind cidr --value 9.9.9.9/32 --action allow --list e2e --by e2e
+"$WORK/server" allowlist add --config "$WORK/server.yaml" --kind domain --value speed.cloudflare.com --action allow --list e2e --by e2e
+"$WORK/server" allowlist add --config "$WORK/server.yaml" --kind domain --value one.one.one.one --action allow --list e2e --by e2e
+"$WORK/server" allowlist add --config "$WORK/server.yaml" --kind domain --value example.com --action allow --list e2e --by e2e
+"$WORK/server" allowlist add --config "$WORK/server.yaml" --kind domain --value youtube.com --action allow --list e2e --by e2e
+
 (umask 077; "$WORK/server" enroll create --config "$WORK/server.yaml" --name "e2e-$$" \
   | grep '^enr_' > "$WORK/enrollment.token")
 cat > "$WORK/agent.yaml" <<EOF
@@ -67,7 +76,11 @@ for _ in $(seq 30); do
   sleep 1
 done
 
-"$WORK/server" jobs create --config "$WORK/server.yaml" --ips 1.1.1.1,8.8.8.8 \
+# Target only this run's agent: stale agents from previous runs stay
+# 'active' for 24h and would otherwise receive jobs that never complete.
+AGENT_ID="$(psql "$TEST_DB_URL" -tAc "SELECT id FROM agents WHERE name = 'e2e-$$' ORDER BY created_at DESC LIMIT 1")"
+
+"$WORK/server" jobs create --config "$WORK/server.yaml" --agent-id "$AGENT_ID" --ips 1.1.1.1,8.8.8.8 \
   --profile standard --domain one.one.one.one \
   --speed-url 'https://speed.cloudflare.com/__down?bytes=1000000' \
   --speed-control-url 'https://speed.cloudflare.com/__down?bytes=1000000'

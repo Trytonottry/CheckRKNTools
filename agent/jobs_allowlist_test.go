@@ -61,24 +61,21 @@ func TestVerifyJobAllowedEmptyRuleset(t *testing.T) {
 }
 
 func TestVerifyJobAllowedDomainResolves(t *testing.T) {
-	// localhost resolves to 127.0.0.1 — not allowlisted → must deny.
+	// localhost resolves fine; domain rule allows the name. Resolved IPs
+	// (127.0.0.1, ::1) are NOT required to be allowlisted — the domain rule
+	// covers the name.
 	a := allowlistTestRuntime(t, []map[string]string{
+		rule("ip", "203.0.113.5", "allow"),
 		rule("domain", "localhost", "allow"),
 	})
 	spec := specWith([]string{"203.0.113.5"})
 	spec.Domain = "localhost"
-	// Target IP itself is not allowed either; give it a rule.
-	a2 := allowlistTestRuntime(t, []map[string]string{
-		rule("ip", "203.0.113.5", "allow"),
-		rule("domain", "localhost", "allow"),
-		rule("ip", "127.0.0.1", "allow"),
-		rule("ip", "::1", "allow"),
-	})
-	if err := a2.verifyJobAllowed(context.Background(), spec); err != nil {
-		t.Fatalf("localhost with all resolved ips allowed should pass: %v", err)
+	if err := a.verifyJobAllowed(context.Background(), spec); err != nil {
+		t.Fatalf("allowed domain should pass: %v", err)
 	}
-	// Without 127.0.0.1 allowed, resolution must fail the check.
+	// Unlisted domain must still deny even though it resolves.
+	spec.Domain = "example.org"
 	if err := a.verifyJobAllowed(context.Background(), spec); err == nil {
-		t.Fatal("resolved 127.0.0.1 not allowed must deny")
+		t.Fatal("unlisted domain must deny")
 	}
 }

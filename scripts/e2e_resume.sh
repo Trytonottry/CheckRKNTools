@@ -40,6 +40,9 @@ start_server() {
 }
 start_server
 
+# Stage 3: jobs are default-deny; seed allowlist for the RFC 5737 test range.
+"$WORK/server" allowlist add --config "$WORK/server.yaml" --kind cidr --value 203.0.113.0/24 --action allow --list e2e --by e2e
+
 agent_config() { # name
   (umask 077; "$WORK/server" enroll create --config "$WORK/server.yaml" --name "resume-$1-$$" \
     | grep '^enr_' > "$WORK/$1.token")
