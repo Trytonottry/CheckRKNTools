@@ -1,6 +1,9 @@
-# Production readiness report
+# Historical production-readiness report — superseded
 
-**Report date:** 2026-12-16  
+> Historical snapshot from 2026-12-16. This report predates the v0.2.0 release, Stage 3 allowlist implementation, PostgreSQL 15 CI fixes and final release verification. Do not use its status tables or next-step list as the current project state. The authoritative current status is in [IMPLEMENTATION-STATUS.md](IMPLEMENTATION-STATUS.md) and [../RELEASE-READINESS.md](../RELEASE-READINESS.md).
+
+
+**Historical report date:** 2026-12-16  
 **Code baseline:** `ai/typed-observations-persistence` at current commit (typed observation persistence + capability negotiation)  
 **Project:** CheckRKNTools distributed network measurement platform
 

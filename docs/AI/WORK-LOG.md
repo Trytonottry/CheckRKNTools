@@ -12,7 +12,7 @@ Changed (branch ai/dataset-ingest-foundation, merged to master as f841b72):
 - Migration 007: dataset_snapshots/dataset_records/dataset_import_errors; TSDBStore.ImportDatasetSnapshot (transactional, idempotent on source_id+normalized_sha256).
 - Migration 008: dataset_refresh_state; server refresh loop (dataset_refresh config), per-source failure isolation.
 - Registry adapters: hxehex + kort0881 pinned commits; snapshot diff via SQL EXCEPT/INTERSECT.
-- Migration 009: scan_target_rules; pkg/allowlist matcher; CreateScanJob allowlist gate; agent verifyJobAllowed with DNS resolution of all answers; admin CLI allowlist add|list|remove; GET /api/v1/agents/allowlist.
+- Migration 009: scan_target_rules; pkg/allowlist matcher; CreateScanJob allowlist gate; agent verifyJobAllowed with hostname resolution during validation; admin CLI allowlist add|list|remove; GET /api/v1/agents/allowlist. Domain rules authorize the hostname and do not require each CDN-resolved IP to have a separate IP rule.
 
 Tests run (TEST_DB_URL against real PostgreSQL 18 + TimescaleDB 2.32.3):
 - go test -race ./... — all packages pass on master f841b72.

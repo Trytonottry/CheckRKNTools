@@ -1,52 +1,62 @@
 # Implementation queue
 
-**Baseline:** `master` at `56a2fdb` (merge of `ai/typed-observations-persistence`).  
-**Source of truth for order:** `docs/ROADMAP.md` §18 and `docs/IMPLEMENTATION_PLAN.md`.  
-**Rule:** one dependency chain at a time; an item leaves the queue only with implementation + tests + doc evidence, or an explicit "Not verified" record.
+**Baseline:** `master` at `4eaaf63c34351acacb6a0f11930fb9b6989110fc`; release `v0.2.0` at `9bf4b5840e91ca48b74f1a3ff64706c079aa527f`.  
+**Status source:** [`IMPLEMENTATION-STATUS.md`](IMPLEMENTATION-STATUS.md) and [`../IMPLEMENTATION_PLAN.md`](../IMPLEMENTATION_PLAN.md).  
+**Rule:** one dependency chain at a time; no reopening completed work without new evidence.
 
-## Stage 0–1 status (P0/P1)
+## Completed: platform foundation
 
-| Item | Status | Evidence / gap |
+- Server/Agent registry, enrollment, heartbeat and revocation.
+- Polling jobs, scheduler, bounded batches, leases, fencing, retries and idempotent completion.
+- Agent JSONL journal/spool, resume and redelivery.
+- Linux process-group cancellation and parent-death cleanup.
+- Run configuration persistence.
+- Typed TCP/HTTP observation emission and persistence.
+- Agent capability negotiation; only `tcp_tls` is registered.
+- Dataset ingestion, pinned adapters, provenance, PostgreSQL snapshots, automatic refresh and diff (Stages 2; migrations 007–008).
+- Target allowlist (Stage 3): `pkg/allowlist`, migration 009, server and agent enforcement, CLI and tests.
+- v0.2.0 release published; tag CI passed; five assets verified.
+
+## Stage 7 — dataset ↔ measurement correlation
+
+**Status:** Not implemented. Dataset ingestion and snapshot diff are prerequisites already complete.
+
+Scope for the next implementation:
+1. Define the correlation identity for IP, domain and CIDR records; explicitly decide CIDR containment semantics.
+2. Define time semantics: which snapshot is applicable to a measurement and how stale/undated records are represented.
+3. Return matches with source ID, snapshot ID, record ID/value, source revision and measurement references.
+4. Keep dataset match, network availability and measurement confidence as separate fields.
+5. Do not treat dataset membership as scan authorization or as ground truth.
+6. Add DB integration tests for exact IP/domain matches, CIDR boundaries, multiple sources, stale snapshots, no match and duplicate records.
+7. Add bounded query/index strategy based on real expected data volume; do not add another database or analytics subsystem.
+
+**Exit criteria:** every correlation result is reproducible and links to the exact dataset snapshot/record and scan observation; no-match and stale-data cases are explicit.
+
+## Operational acceptance (requires operator infrastructure)
+
+| Item | Status | Required evidence |
 |---|---|---|
-| Typed observation persistence (`ProbeResult.Observations` → `results.observations`) | Implemented, automated tests | tcp/http emitted; tls handshake fields not yet extracted; DNS/UDP/stream/ICMP payloads model-only |
-| Agent capability negotiation | Implemented | `pkg/db/agent_registry.go`, `scan_jobs.go` claim filtering; tests incl. capability-filtered claims |
-| Clean-host Server/Agent install | Not verified | needs real hosts + release archives |
-| DB upgrade from previous release schema | Not verified | needs representative old DB |
-| Two-network sustained run via TLS proxy | Not verified | needs deployment |
-| Prometheus/Grafana alert validation | Partial | metrics exist; alert firing not exercised |
+| Clean-VM install from release archives | Not verified | Clean Linux Server/Agent hosts, systemd startup and completed scan |
+| Independent-network validation | Not verified | Two agents behind intended TLS proxy on distinct networks |
+| Sustained-load alerting | Partial | Trigger and verify actionable alerts |
+| WAL/PITR | Not configured | RPO/RTO, WAL archive and restore drill |
 
-## Stage 2 — Dataset ingestion and provenance
+Local v0.2.0 verification already completed: unit/race tests, E2E/recovery E2E, v0.1.6 database upgrade, logical backup/restore, archive checksums/contents and packaged server startup on a clean DB. See `docs/RELEASE-READINESS.md`.
 
-| Item | Status | Notes |
-|---|---|---|
-| Normalization of IP/CIDR/domain records | Done this increment | `pkg/dataset`: `NormalizeRecord`, `ParsePortList`, `IsPublicIP` |
-| Deterministic import + manifest | Done this increment | `ImportSnapshot` produces `Manifest` (source id/repo/commit/path, retrieval time, declared date, license, raw + normalized SHA256, per-kind counts, duplicates, errors) |
-| Malformed record tracking | Done this increment | `ImportError` list, nothing silently dropped |
-| Import CLI | Done this increment | `cmd/dataset-import`: `-url` or `-file`, writes `records.tsv`, `records.json`, `errors.tsv`, `manifest.json` |
-| Repeatable re-import check | Done (unit test) | `TestImportSnapshotDeterministicAndDedup` |
-| Dataset import + persistence | Done | `pkg/dataset` + migration 007 + `TSDBStore.ImportDatasetSnapshot` + `cmd/dataset-import -db`; schema rationale in `docs/AI/DATASET-PERSISTENCE.md` |
-| Dataset adapters (hxehex, kort0881) | Done | `pkg/dataset/registry.go` VerifiedSources with pinned commits + per-file Transform; `FetchSourceFile`; `dataset-import -preset/-path-in-repo/-all-files` |
-| Upstream adapters (zapret2 catalogue etc.) | Not started | add sources only after format + license verification |
-| Automatic refresh scheduler | Done | migration 008 `dataset_refresh_state`; `server/dataset_refresh.go` tick loop honoring `next_run_at`; `dataset_refresh` config block; per-source failure isolation; integration test with stubbed fetcher |
-| Snapshot diff/change detection | Done | `DiffDatasetSnapshots` + `ListDatasetDiffValues` (SQL EXCEPT/INTERSECT, paginated); integration test covers added/removed/unchanged, empty snapshot, self-diff, missing snapshot |
-| Stage 7 correlation with measurements | Blocked on adapters+diff | records correlation-ready; CIDR containment deferred |
+## Later, gated work
 
-## Stage 3 — target allowlists / Nmap authorization
+- TLS typed handshake metadata.
+- Forward DNS, then separately scoped UDP/QUIC probes.
+- Richer vantage analytics.
+- Traceroute/path diagnostics.
+- Nmap service inspection only for explicitly authorized targets, with narrow scope and auditable operator confirmation.
 
-- [ ] Allowlist schema and matching engine — Done: `pkg/allowlist` (ip/cidr/domain rules, canonicalization defeats IPv4-mapped-IPv6 bypass, deny-wins, default-deny) + migration 009 `scan_target_rules` + `TSDBStore` CRUD
-- [ ] Server-side enforcement — Done: `CreateScanJob` rejects any spec whose targets/hostnames aren't covered (`CheckScanJobAllowed`); admin CLI `allowlist add|list|remove`; agent endpoint `GET /api/v1/agents/allowlist`
-- [ ] Agent-side re-check — Done: `verifyJobAllowed` fetches active rules per job, checks targets + resolves every hostname and requires ALL resolved IPs allowed (DNS-rebinding protection)
-- [ ] Integration tests — Done: unit (matcher bypass/case/subdomain), DB (CRUD, deny-beats-allow, domain fields, empty-deny), agent (httptest allowlist endpoint, resolved-IP check)
-- [ ] Nmap probe kind — Not started; requires allowlist + capability negotiation first
-- [ ] Measurement-target allowlist distinct from research datasets — enforced by design (separate table, never auto-populated from datasets)
+## Explicit non-goals for the next increment
 
-- Stage 3 probe expansion: DNS first; requires typed persistence (done for tcp/http) + capability negotiation (done). TLS observation extraction still open.
-- Stage 10 Nmap inspection: gated P3; requires Stage 9 path diagnostics first.
+- No new database, queue, cache or orchestration platform.
+- No Kubernetes migration.
+- No generic unrestricted port scanning.
+- No ML-based verdict replacement.
+- No expansion into DNS/UDP/QUIC while Stage 7 is in progress.
+- No broad refactor of the scanner or job lifecycle unless a concrete defect blocks Stage 7.
 
-## Nmap / allowlist audit result
-
-- **No Nmap code or allowlist exists in the repo.** References are documentation-only (`docs/ROADMAP.md`, `docs/IMPLEMENTATION_PLAN.md`, README). The only "allowlist" is the Telegram admin whitelist in `bot/config.go` and the implicit public-IP check in `ParseScanTarget` (`pkg/models/jobs.go:108`). There is no target-authorization allowlist for measurements — that is Stage 3/P3 work ("Target policy and allowlists", IMPLEMENTATION_PLAN.md).
-
-## Next task
-
-1. **Stage 3 — target allowlists** (server-side check before job enqueue + agent-side re-check; separate from dataset permissions), then Nmap probe integration behind capability negotiation. Stage 7 dataset↔measurement correlation follows once allowlists exist.

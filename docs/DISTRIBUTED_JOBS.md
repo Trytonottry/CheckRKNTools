@@ -2,15 +2,33 @@
 
 ## Scope
 
-The first distributed execution increment implements manual job creation, agent polling, execution
-through the existing `ip_checker` binary, local result spooling, and atomic persistence to
-PostgreSQL/TimescaleDB. The optional scheduler can enqueue one job per recently seen active agent
-at configured UTC slots.
+The distributed execution path provides manual and scheduled job creation, agent polling, execution through the existing `ip_checker` binary, local result journaling/spooling, retry/redelivery, and atomic persistence to PostgreSQL/TimescaleDB.
+
+Agents initiate outbound requests to the Control Plane. No inbound agent listener is required.
+
+## Authorization: target allowlist
+
+Jobs are default-deny. Before a job is inserted, the server checks every target against active `scan_target_rules` (migration 009). The agent independently fetches the active rules for each job and repeats the authorization check before executing it.
+
+Supported rule kinds are `ip`, `cidr`, and `domain`. Deny rules override allow rules. Domain rules authorize the hostname; the agent resolves the hostname during validation, but does not require each CDN-resolved address to have a separate IP rule. IP-literal targets are checked directly. Dataset imports never create allowlist rules.
+
+Manage rules with the server CLI:
+
+```bash
+./checkrkn-server allowlist add --config config.yaml \
+  --kind cidr --value 203.0.113.0/24 --action allow \
+  --list lab --by operator --provenance "authorized lab range"
+./checkrkn-server allowlist add --config config.yaml \
+  --kind domain --value example.com --action allow --list lab --by operator
+./checkrkn-server allowlist list --config config.yaml
+./checkrkn-server allowlist remove --config config.yaml --id RULE_ID
+```
+
+Only add targets for which the operator has explicit authorization. A domain rule is an authorization decision for the name, not a DNS pinning guarantee.
 
 ## Server configuration
 
-`config.yaml` uses the `job_scheduler` block (separate from the Telegram bot's existing `scheduler`
-block):
+The scheduler uses the `job_scheduler` block (separate from the Telegram bot's `scheduler` block):
 
 ```yaml
 job_scheduler:
@@ -27,118 +45,74 @@ job_scheduler:
   run_timeout: "30m"
 ```
 
-The scheduler is disabled unless `enabled: true`. It creates jobs only for agents whose status is
-active and whose heartbeat was received within the previous 24 hours. A queued scheduled job that no agent picks up within 12 hours is cancelled instead of piling up. A scheduled slot is
-eligible for a 10-minute catch-up window after its UTC time. A unique database key prevents a
-repeated scheduler tick or server restart from creating duplicate jobs for the same agent/slot.
+The scheduler is disabled unless `enabled: true`. It creates deterministic bounded batches for eligible active agents. A unique database key prevents duplicate jobs for the same agent/slot. A queued scheduled job that is not claimed within the configured expiry window is cancelled rather than accumulating indefinitely. Check the current scheduler implementation/configuration before changing production scheduling policy.
 
 ## Manual jobs
 
-From the control-plane host:
-
 ```bash
-# One job per active agent (each agent checks every target, so networks can be compared).
+# One job per eligible active agent (each independently checks the target set).
 ./checkrkn-server jobs create --config config.yaml \
   --file ips.txt --profile quick --ports 443 --timeout 3s --workers 20
 
-# Give the job to any single agent instead of each: add --any.
-
-# Pin the job to one registered agent.
+# Assign to one specific agent.
 ./checkrkn-server jobs create --config config.yaml \
   --file ips.txt --agent-id AGENT_UUID --profile standard \
-  --ports 443 --domain youtube.com
+  --ports 443 --domain example.com
+
+# Assign one job to any single eligible agent with --any.
+./checkrkn-server jobs create --config config.yaml \
+  --file ips.txt --any --profile quick --ports 443
 
 ./checkrkn-server jobs list --config config.yaml --limit 50
 ```
 
-Targets are IP literals and may include a per-target port (`IP PORT`, `IPv4:PORT`, or
-`[IPv6]:PORT`). When a target has an explicit port, it overrides the job-wide port list for that IP.
-The API/model validation rejects private, loopback, link-local and multicast targets, duplicate
-target/port pairs, invalid ports, and oversized jobs. Only an authenticated
-agent can claim work; agent credentials do not grant database access.
+Without `--agent-id` or `--any`, a separate job is created for each eligible active agent. `--agent-id` pins a job to one registered agent; `--any` assigns it to one eligible agent.
+
+Targets are validated by the job model and allowlist. Target and per-job size limits are enforced. The scanner is not an unrestricted port scanner.
 
 Profiles:
-
 - `quick`: TCP checks only.
 - `standard`: TCP plus TLS/DPI comparison.
-- `full`: standard plus throttle, reverse DNS, and Whois.
+- `full`: standard plus throughput, reverse DNS and WHOIS enrichment.
 
-The agent must have the `ip_checker` binary installed and configured using an absolute
-`agent.checker_binary` path in production (for example `/usr/local/bin/ip_checker`).
+## Delivery, leases and retries
 
-## Delivery and retries
+1. The agent claims one job through the authenticated polling API.
+2. The server issues a lease and attempt number; attempt numbers fence stale workers.
+3. The agent revalidates the job against the current allowlist before scanner execution.
+4. On Linux, scanner cancellation kills the dedicated process group; parent-death signaling covers abrupt agent termination. Non-Linux fallback does not provide the same descendant-process guarantee.
+5. The scanner writes completed probes to a JSONL journal. The agent writes a completed report to its spool before upload.
+6. The server validates that results match the immutable job and atomically persists scan/results and job completion.
+7. The agent deletes the spool item only after server acknowledgement. Failed delivery is retried.
 
-1. `GET /api/v1/agents/jobs` atomically leases one job to one authenticated agent.
-2. The agent acknowledges start and executes the job with `exec.CommandContext`; on Linux the checker is
-   placed in its own process group and cancellation kills that group. The agent never invokes a shell or
-   accepts arbitrary command strings from the server.
-3. While the checker runs it appends each finished probe to `<spool>/<job>.partial.jsonl`. When the run ends, the report is written atomically to the spool directory with mode `0600` before upload and the journal is removed. Journals of abandoned jobs are deleted after 48 hours.
-4. The server verifies that every reported IP/port pair belongs to the immutable job and rejects
-   missing, extra, duplicate or malformed measurements.
-5. The server stores `scans` and `results` and marks the job complete in one database transaction.
-   Hypertable time uses server receive time; the client-reported scan start is stored separately
-   in `scans.client_timestamp`. The source-network snapshot time is stored in
-   `scans.source_network_observed_at`, allowing analysts to distinguish fresh and cached
-   provider/IP observations.
-6. If the agent restarts mid-job, its next poll returns the same leased/running job and attempt; the checker skips probes already in the journal (a line truncated by a crash is dropped). If the final report is already spooled, the agent only delivers it. On Linux, the checker runs in a dedicated process group and has `Pdeathsig=SIGKILL`; agent cancellation kills the process group, and an abrupt parent death also signals the checker. The non-Linux fallback uses standard `exec.CommandContext` cancellation and does not guarantee cleanup of descendants.
-7. The agent removes the attempt-specific spool file only after an acknowledgement. On a network
-   error, it retries delivery after restart/next poll.
+Completion is idempotent. Lease expiry permits reassignment; fencing prevents a stale attempt from completing a newer attempt. The implementation currently processes one job at a time per agent.
 
-Each lease has an attempt number used as a fencing token. Start, failure, and completion operations
-must present the current attempt, so a stale process cannot overwrite the result of a reissued job.
-Completion is idempotent: if the server committed but the HTTP response was lost, retry returns an
-accepted duplicate response without inserting a second scan.
+## Capability negotiation
 
-A job claim has a 2-minute lease so a client that disappears before acknowledging start does not
-block the queue for long. Once start is acknowledged, the run lease is extended to 60 minutes; the
-configured maximum run time is capped at 45 minutes. A failed attempt is requeued with backoff until
-`max_attempts` is reached. The API currently issues one job at a time per agent.
+Agents advertise supported probe kinds during enrollment and heartbeat. The server persists normalized capabilities and only leases jobs whose effective kind is supported. A missing/empty capability list for a legacy agent falls back to `tcp_tls`.
+
+Only `tcp_tls` is currently registered. Typed observation model structs for DNS, UDP, QUIC or other protocols do not imply those probes are executable. Do not enqueue a new kind until its scanner implementation, persisted observation payload, capability registration and tests are complete.
 
 ## API endpoints
 
-- `GET /api/v1/agents/jobs` — claim one job (bearer agent credential).
-- `POST /api/v1/agents/jobs/{jobID}/start` — acknowledge current attempt.
-- `POST /api/v1/agents/jobs/{jobID}/complete` — submit report and commit it atomically.
+- `GET /api/v1/agents/jobs` — claim one job.
+- `POST /api/v1/agents/jobs/{jobID}/start` — acknowledge attempt start.
+- `POST /api/v1/agents/jobs/{jobID}/complete` — submit and persist report.
 - `POST /api/v1/agents/jobs/{jobID}/fail` — report failure and schedule retry.
+- `GET /api/v1/agents/allowlist` — fetch active target rules for agent-side validation.
 
-The API should be exposed to remote agents only over HTTPS. Plain HTTP is permitted solely for
-isolated LAN development when `agent.allow_insecure_http: true` is explicitly set on the agent.
-
-## Current limitations
-
-- The agent does not advertise supported measurement kinds. Keep jobs at the legacy `tcp_tls` kind until capability negotiation and server-side filtering are implemented; older agents ignore unknown JSON fields and would otherwise execute an unsupported kind as TCP/TLS.
-
-- The first version executes one job at a time per agent.
-- The scheduler reads one target file from the server; versioned target-set distribution is a
-  separate follow-up.
-- The agent still uses the existing network-discovery implementation; local GeoLite2 integration
-  is a separate follow-up.
-- Central JSONL dataset export is not part of this increment; completed scan data is persisted in
-  TimescaleDB and the agent keeps an attempt-specific local spool only until server acknowledgement.
-- Network discovery still uses the existing external provider; local GeoLite2 is a separate follow-up.
+Expose remote-agent API access only over HTTPS. Plain HTTP is permitted only for isolated LAN development when explicitly enabled in agent configuration.
 
 ## First manual end-to-end test
 
-1. Keep `job_scheduler.enabled: false` for the first test.
-2. Install both `checkrkn-agent` and `ip_checker` on the test-agent host. Configure
-   `agent.checker_binary` with the absolute path to `ip_checker`.
-3. Create a small target file containing only public IPs and ports you are authorized to test.
-4. Create an agent-pinned job from the server:
+1. Keep `job_scheduler.enabled: false`.
+2. Install `checkrkn-agent` and `ip_checker`; configure the absolute scanner path.
+3. Add explicit allowlist rules for the test targets.
+4. Create a small job assigned to one test agent.
+5. Confirm the job reaches completed state and inspect `scan_jobs`, `scans` and `results`.
+6. Only after manual execution is stable, enable scheduled jobs.
 
-   ```bash
-   ./checkrkn-server jobs create --config config.yaml \
-     --file /opt/CheckRKNTools/test-targets.txt \
-     --agent-id AGENT_UUID --profile quick --ports 443 \
-     --timeout 3s --workers 10 --run-timeout 5m
-   ```
-
-5. Check `./checkrkn-server jobs list --config config.yaml` until the job is completed.
-6. Inspect `scan_jobs`, `scans`, and `results` in TimescaleDB. The report is committed atomically.
-7. After manual jobs are stable, set `job_scheduler.enabled: true`. If the server config lives
-   under `/etc`, use an absolute `job_scheduler.target_file` path or place the target file beside
-   the config file.
-
-Example SQL checks:
+Example SQL:
 
 ```sql
 SELECT id, status, attempt_count, assigned_agent_id, scan_id, created_at, completed_at

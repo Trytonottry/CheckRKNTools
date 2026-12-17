@@ -2,9 +2,28 @@
 
 All notable changes to CheckRKNTools are documented in this file.
 
-The changelog is curated from the Git commit history. Release sections describe changes included in the corresponding tagged source revision; unreleased changes are listed separately.
+The changelog is curated from the Git commit history and release verification. Release sections describe changes included in the corresponding tagged source revision; unreleased changes are listed separately. v0.2.0 release and validation details are recorded in `docs/RELEASE-READINESS.md`.
 
 ## [Unreleased]
+
+No application-code changes are currently recorded after v0.2.0.
+
+## [0.2.0] - 2026-12-17
+
+### Added
+- Added provenance-preserving dataset ingestion with pinned upstream adapters, PostgreSQL snapshot persistence, automatic refresh state and snapshot diff.
+- Added default-deny target allowlists for IP, CIDR and domain rules, with deny precedence, server-side job-creation enforcement, agent-side per-job revalidation and administrative CLI commands.
+- Added typed TCP/HTTP observation persistence and agent capability negotiation; `tcp_tls` remains the only registered distributed probe kind.
+
+### Fixed
+- Fixed PostgreSQL 15 compatibility in dataset diff SQL by aliasing the derived table used by the `EXCEPT` query.
+- Isolated integration-test database state from E2E jobs by cleaning up queued test jobs and adding E2E-side cleanup.
+- Adjusted agent-side hostname authorization so an allowed domain does not require separate allowlist entries for every resolved CDN address.
+
+### Build and release
+- Published Server and Agent archives for Linux amd64 and arm64, plus `SHA256SUMS`.
+- Gated release publication on successful CI and validated archive contents and checksums.
+
 
 ### Documentation
 - Aligned the README, distributed-job guide, architecture audit, observation notes, and implementation plan with the current process-supervision and observation-persistence boundaries.
