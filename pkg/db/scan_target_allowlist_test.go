@@ -20,6 +20,13 @@ func allowlistTestStore(t *testing.T) *TSDBStore {
 		t.Fatal(err)
 	}
 	t.Cleanup(store.Close)
+	// Jobs created with created_by='test' have no target agent and would
+	// otherwise stay 'queued' forever, leaking into e2e runs that share
+	// TEST_DB_URL. Cancel them when the test finishes.
+	t.Cleanup(func() {
+		_, _ = store.pool.Exec(context.Background(),
+			"UPDATE scan_jobs SET status='cancelled', completed_at=NOW() WHERE created_by='test' AND status IN ('queued','leased','running')")
+	})
 	return store
 }
 

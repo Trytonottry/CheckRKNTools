@@ -40,6 +40,9 @@ start_server() {
 }
 start_server
 
+# Isolate from jobs left queued by earlier test runs sharing TEST_DB_URL.
+psql "$TEST_DB_URL" -c "UPDATE scan_jobs SET status='cancelled', completed_at=NOW() WHERE status IN ('queued','leased','running')" >/dev/null
+
 # Stage 3: jobs are default-deny; seed allowlist for the RFC 5737 test range.
 "$WORK/server" allowlist add --config "$WORK/server.yaml" --kind cidr --value 203.0.113.0/24 --action allow --list e2e --by e2e
 

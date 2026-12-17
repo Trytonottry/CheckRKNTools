@@ -44,6 +44,9 @@ for _ in $(seq 30); do
 done
 curl -fs http://127.0.0.1:18080/health >/dev/null
 
+# Isolate from jobs left queued by earlier test runs sharing TEST_DB_URL.
+psql "$TEST_DB_URL" -c "UPDATE scan_jobs SET status='cancelled', completed_at=NOW() WHERE status IN ('queued','leased','running')" >/dev/null
+
 # Stage 3: jobs are default-deny; seed allowlist for e2e targets.
 "$WORK/server" allowlist add --config "$WORK/server.yaml" --kind cidr --value 1.1.1.1/32 --action allow --list e2e --by e2e
 "$WORK/server" allowlist add --config "$WORK/server.yaml" --kind cidr --value 8.8.8.8/32 --action allow --list e2e --by e2e
