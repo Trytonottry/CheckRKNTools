@@ -153,6 +153,15 @@ func (a *agentRuntime) verifyJobAllowed(ctx context.Context, spec models.ScanJob
 // specHostnamesForCheck mirrors pkg/db's specHostnames for the agent side.
 func specHostnamesForCheck(spec models.ScanJobSpec) []string {
 	var out []string
+	if spec.EffectiveKind() == models.ProbeKindDNS {
+		// The DNS query name is the measurement target; the resolver is
+		// infrastructure and is intentionally not allowlist-checked (see
+		// docs/DISTRIBUTED_JOBS.md — resolver authorization decision).
+		if h := strings.TrimSpace(spec.DNSQueryName); h != "" {
+			out = append(out, h)
+		}
+		return out
+	}
 	if h := strings.TrimSpace(spec.Domain); h != "" {
 		out = append(out, h)
 	}
@@ -243,6 +252,12 @@ func (a *agentRuntime) executeScanJob(parent context.Context, job models.ScanJob
 	}
 	ctx, cancel := context.WithTimeout(parent, runTimeout)
 	defer cancel()
+
+	// DNS jobs are self-contained: they query a single resolver directly and
+	// do not go through the ip_checker subprocess used for TCP/TLS scans.
+	if job.Spec.EffectiveKind() == models.ProbeKindDNS {
+		return a.executeDNSJob(ctx, job, network)
+	}
 
 	tempDir, err := os.MkdirTemp("", "checkrkntools-job-")
 	if err != nil {

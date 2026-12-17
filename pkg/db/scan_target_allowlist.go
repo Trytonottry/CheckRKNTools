@@ -54,6 +54,17 @@ func checkSpecAgainstRules(spec models.ScanJobSpec, rules []allowlist.Rule) erro
 // specHostnames extracts hostname fields that agents will connect to.
 func specHostnames(spec models.ScanJobSpec) []string {
 	var out []string
+	if spec.EffectiveKind() == models.ProbeKindDNS {
+		// The DNS query name is the measured domain. The resolver is
+		// infrastructure (like the agent's own network), recorded in the spec
+		// for provenance but not subject to target allowlisting — the same
+		// semantics as hostname jobs, where the operator authorizes the name,
+		// not every infrastructure endpoint the agent happens to use.
+		if h := strings.TrimSpace(spec.DNSQueryName); h != "" {
+			out = append(out, h)
+		}
+		return out
+	}
 	if h := strings.TrimSpace(spec.Domain); h != "" {
 		out = append(out, h)
 	}

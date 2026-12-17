@@ -17,8 +17,8 @@ func TestAgentSupportedKindsDefaultsToTCPTLS(t *testing.T) {
 
 func TestAgentSupportedKindsFiltersAndDedupes(t *testing.T) {
 	kinds := agentSupportedKinds([]byte(`["tcp_tls","TCP_TLS","dns","bogus","http"]`))
-	// dns/http/bogus are unknown to this build and dropped; tcp_tls deduped.
-	if len(kinds) != 1 || kinds[0] != models.ProbeKindTCPTLS {
-		t.Fatalf("kinds = %v, want [tcp_tls]", kinds)
+	// dns is now implemented and advertised; bogus/http are unknown and dropped.
+	if len(kinds) != 2 || kinds[0] != models.ProbeKindTCPTLS || kinds[1] != models.ProbeKindDNS {
+		t.Fatalf("kinds = %v, want [tcp_tls dns]", kinds)
 	}
 }

@@ -195,17 +195,26 @@ func (h *HTTPObservation) Validate() error {
 	return nil
 }
 
+type DNSAnswer struct {
+	Name  string `json:"name"`
+	Type  string `json:"type"`
+	Value string `json:"value"`
+	TTL   int    `json:"ttl"`
+}
+
 // DNSObservation — наблюдение за DNS-запросом
 type DNSObservation struct {
-	Type       string `json:"type"`     // A, AAAA, CNAME, etc.
-	Name       string `json:"name"`     // domain being queried
-	Answer     string `json:"answer"`   // IP or CNAME answer
-	TTL        int    `json:"ttl"`      // in seconds
-	Response   string `json:"response"` // NOERROR, NXDOMAIN, etc.
-	Resolver   string `json:"resolver"` // DNS server IP
-	TimingMs   int64  `json:"timing_ms"`
-	Question   []byte `json:"question,omitempty"`    // raw DNS question
-	AnswerData []byte `json:"answer_data,omitempty"` // raw DNS answer
+	Type        string       `json:"type"`     // A, AAAA, CNAME, etc.
+	Name        string       `json:"name"`     // domain being queried
+	Answers     []DNSAnswer  `json:"answers,omitempty"`
+	ResponseCode string      `json:"response_code"` // NOERROR, NXDOMAIN, etc.
+	Resolver    string       `json:"resolver"` // DNS server IP
+	Transport   string       `json:"transport,omitempty"` // udp or tcp
+	TimingMs    int64        `json:"timing_ms"`
+	Question    []byte       `json:"question,omitempty"`
+	AnswerData  []byte       `json:"answer_data,omitempty"`
+	Error       string       `json:"error,omitempty"`
+	ErrorDetail string       `json:"error_detail,omitempty"`
 }
 
 func (d *DNSObservation) Validate() error {
@@ -214,6 +223,14 @@ func (d *DNSObservation) Validate() error {
 	}
 	if d.Name == "" {
 		return &ValidationError{Field: "name", Message: "required"}
+	}
+	if d.Resolver == "" {
+		return &ValidationError{Field: "resolver", Message: "required"}
+	}
+	for _, a := range d.Answers {
+		if a.Name == "" || a.Value == "" || a.TTL < 0 {
+			return &ValidationError{Field: "answers", Message: "each answer requires name, value and non-negative TTL"}
+		}
 	}
 	return nil
 }

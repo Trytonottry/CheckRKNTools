@@ -284,8 +284,16 @@ func TestAgentCapabilitiesPersistAndStillClaimTCPTLS(t *testing.T) {
 	if err := json.Unmarshal([]byte(stored), &kinds); err != nil {
 		t.Fatalf("stored capabilities are not a JSON array: %v (%s)", err, stored)
 	}
-	if len(kinds) != 1 || kinds[0] != models.ProbeKindTCPTLS {
-		t.Fatalf("stored capabilities = %v, want [tcp_tls]", kinds)
+	// tcp_tls and dns are implemented; the dedupe keeps one tcp_tls entry and
+	// bogus is dropped.
+	want := map[string]bool{models.ProbeKindTCPTLS: true, models.ProbeKindDNS: true}
+	if len(kinds) != len(want) {
+		t.Fatalf("stored capabilities = %v, want %v", kinds, want)
+	}
+	for _, kind := range kinds {
+		if !want[kind] {
+			t.Fatalf("stored capabilities = %v, want %v", kinds, want)
+		}
 	}
 
 	// A tcp_tls job must still be leased to this agent.
@@ -298,7 +306,9 @@ func TestAgentCapabilitiesPersistAndStillClaimTCPTLS(t *testing.T) {
 
 // TestClaimNextScanJobSkipsUnsupportedProbeKind verifies that an agent only
 // receives jobs matching its advertised capabilities, even when an older
-// queued job of another kind is ahead of a supported job.
+// queued job of another kind is ahead of a supported job. "dns" was unknown
+// when this test was written; now that both builds know it, use a genuinely
+// unknown kind for the unsupported job.
 func TestClaimNextScanJobSkipsUnsupportedProbeKind(t *testing.T) {
 	store := newReliabilityTestStore(t)
 	ctx := context.Background()
@@ -315,7 +325,7 @@ func TestClaimNextScanJobSkipsUnsupportedProbeKind(t *testing.T) {
 
 	unsupportedID := createReliabilityTestJob(t, store, "")
 	if _, err := store.pool.Exec(ctx,
-		`UPDATE scan_jobs SET spec = jsonb_set(spec, '{kind}', '"dns"'::jsonb) WHERE id = $1`,
+		`UPDATE scan_jobs SET spec = jsonb_set(spec, '{kind}', '"bogus_probe"'::jsonb) WHERE id = $1`,
 		unsupportedID); err != nil {
 		t.Fatalf("mark first job as unsupported kind: %v", err)
 	}
