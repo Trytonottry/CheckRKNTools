@@ -1,82 +1,59 @@
-# Release readiness — v0.2.0
+# Release readiness — v0.2.1
 
-**Release date:** 2026-12-17  
-**Tag commit:** `9bf4b5840e91ca48b74f1a3ff64706c079aa527f`  
-**Reviewed master:** `4eaaf63c34351acacb6a0f11930fb9b6989110fc`
+**Release candidate source baseline:** master at 8302745010c5b3475190edcb3b83ca8dce3e715d, before documentation reconciliation.  
+**Previous published release:** https://github.com/Trytonottry/CheckRKNTools/releases/tag/v0.2.0  
+**Intended next tag:** v0.2.1.
 
-## Release contents
+This document tracks the v0.2.1 release gate. After publication, record the final tag commit, workflow run and published asset list. Do not treat a planned version as published.
 
-GitHub Release: https://github.com/Trytonottry/CheckRKNTools/releases/tag/v0.2.0
+## Changes intended for v0.2.1
 
-Five assets:
-- Server Linux amd64 archive
-- Server Linux arm64 archive
-- Agent Linux amd64 archive
-- Agent Linux arm64 archive
-- `SHA256SUMS`
+- Distributed DNS job kind: DNS query name/type and resolver configuration; UDP/TCP transport; UDP truncation fallback to TCP; typed DNS observation; job-specific result validation; CLI and scheduler integration.
+- DNS observations use the existing ProbeResult.Observations and results.observations JSONB path. No new database migration or table is required.
+- DNS query names are checked through the existing target allowlist. The configured resolver is treated as measurement infrastructure, not as the queried target.
+- Grafana Compose startup-race fix: automatic updates of preinstalled Grafana plugins are disabled to prevent a datasource health check from racing plugin registration.
 
-The Server archive includes the server binary, server config example, license/readme and systemd unit. The Agent archive includes agent and scanner binaries, agent config example, license/readme and systemd unit.
+## Build and publication
 
-## Changes since v0.1.6
+The release workflow is tag-triggered and performs:
+1. Semver tag validation and verifies the tag commit is an ancestor of origin/master.
+2. Full CI gate.
+3. Builds Server and Agent archives for Linux amd64 and arm64.
+4. Validates ELF architecture, required binaries, config examples and systemd units.
+5. Generates and verifies SHA256SUMS.
+6. Publishes the GitHub Release with four archives and SHA256SUMS.
 
-- Dataset ingestion pipeline: normalization, provenance manifest, checksums, pinned upstream adapters, PostgreSQL snapshots (migration 007), automatic refresh state (migration 008), snapshot diff.
-- Target allowlist: `pkg/allowlist`, `scan_target_rules` (migration 009), IP/CIDR/domain rules, deny-wins/default-deny matching, server-side job-creation enforcement, agent-side per-job re-check, CLI and API endpoint.
-- Breaking behavior change: jobs are default-deny. Operators must seed allowlist rules before creating jobs.
-- Typed TCP/HTTP observation persistence and agent capability negotiation.
-- Reliability and E2E isolation fixes described below.
+Expected assets:
+- checkrntools_0.2.1_server_linux_amd64.tar.gz
+- checkrntools_0.2.1_server_linux_arm64.tar.gz
+- checkrntools_0.2.1_agent_linux_amd64.tar.gz
+- checkrntools_0.2.1_agent_linux_arm64.tar.gz
+- SHA256SUMS
 
-## CI issues found and fixed
+## Current verification evidence
 
-1. **PostgreSQL 15 SQL compatibility:** a subquery in `FROM` lacked an alias in dataset diff SQL. Local PostgreSQL 18 did not expose the same failure; CI TimescaleDB uses PostgreSQL 15. Added the required alias.
-2. **Integration-test database contamination:** DB integration tests left queued jobs in the shared test database. The E2E agent could claim those jobs instead of the intended E2E job. Added cleanup/isolation in tests and E2E scripts.
-3. **Agent-side allowlist/CDN behavior:** hostname authorization no longer requires every resolved CDN IP to have an individual IP rule. The domain rule authorizes the hostname; IP literals remain checked directly.
+- PR #21 (DNS measurements) merged into master.
+- PR #22 (Grafana plugin startup race) merged into master.
+- The master CI run after these merges passed, including Go checks, database integration/E2E scenarios and Compose deployment-stack validation.
+- The published v0.2.0 assets predate the DNS and Grafana changes and must not be used as evidence for v0.2.1 contents.
 
-## Verified
+## Operator acceptance still outstanding
 
-| Check | Result | Evidence |
-|---|---|---|
-| Tag CI | Pass | Release workflow completed successfully on v0.2.0 |
-| Master CI | Pass | Run 50011504314 on master commit 4eaaf63 |
-| Unit/race tests | Pass | Local operator run and CI |
-| DB integration tests | Pass | CI TimescaleDB/PostgreSQL 15; local PostgreSQL 18 |
-| E2E | Pass | `scripts/e2e.sh` |
-| Recovery E2E | Pass | `scripts/e2e_resume.sh` |
-| Upgrade v0.1.6 → v0.2.0 | Pass locally | Migrations 005–009 applied; seeded rows preserved |
-| Logical backup/restore | Pass locally | pg_dump/pg_restore to fresh DB; row counts checked |
-| Release checksums | Pass | All published assets match SHA256SUMS |
-| Archive contents | Pass | Four role/architecture archives inspected |
-| Packaged server clean-DB smoke test | Pass locally | Server started and applied all nine migrations; allowlist exercised |
+- Dedicated DNS acceptance on a real PostgreSQL database: create job, execute via agent, persist and retrieve typed DNS observation; test UDP, forced TCP, allowlist behavior and failure classification.
+- Clean-VM installation of the actual v0.2.1 archives.
+- Multi-network operation with at least two agents on independent networks behind the intended TLS reverse proxy.
+- Sustained-load monitoring and alert delivery.
+- WAL/PITR configuration and point-in-time restore drill.
 
-The local clean-database smoke test is not the same as a clean-VM installation of the complete Server and Agent services.
+CI validates code and deployment-stack behavior; it does not establish these operator/environment acceptance items.
 
-## Not yet verified — requires operator infrastructure
+## Release checklist
 
-- Clean-VM installation of actual GitHub Release archives, including service ownership, permissions, systemd startup and a full agent scan.
-- Multi-network production run with agents on at least two independent networks behind the intended TLS reverse proxy.
-- Sustained-load observability and alert delivery under controlled failures.
-- WAL archiving/PITR and point-in-time restore. Only logical backup/restore was exercised.
-
-## Known limitations
-
-- Dataset-to-measurement correlation (Stage 7) is not implemented.
-- Nmap service inspection is not implemented and remains gated.
-- Forward DNS, UDP and QUIC/HTTP3 distributed probes are not implemented.
-- Typed TLS handshake metadata (version, cipher, certificate and ALPN) is not yet emitted.
-- Only `tcp_tls` is registered as a distributed probe kind.
-- Domain allowlist rules authorize the hostname. Resolved CDN addresses are not each required to have separate IP allow rules. DNS answers are not pinned through the subsequent connection.
-- Linux process-group cancellation and parent-death cleanup are implemented; the non-Linux fallback does not provide the same process-group guarantee.
-- The Telegram bot uses a local scanner path and does not dispatch through remote agents.
-
-## Release gate status
-
-- [x] Unit/race tests and CI
-- [x] DB integration tests on CI PostgreSQL 15
-- [x] E2E and recovery E2E
-- [x] v0.1.6 → v0.2.0 schema upgrade (local)
-- [x] Logical backup/restore drill (local)
-- [x] Release archives published; checksums and contents verified
-- [x] Packaged server starts on clean DB; all nine migrations applied
-- [ ] Clean-VM install of Server and Agent release archives
-- [ ] Multi-network production validation
-- [ ] Sustained-load alert validation
-- [ ] WAL/PITR configuration and restore drill
+- [x] PR #21 DNS changes merged to master.
+- [x] PR #22 Grafana startup fix merged to master.
+- [x] Current master CI passed after both merges.
+- [ ] Documentation reconciliation committed to master.
+- [ ] v0.2.1 tag created on the CI-green master commit.
+- [ ] Tag-triggered release workflow passed.
+- [ ] Four role/architecture archives and SHA256SUMS published and verified.
+- [ ] Clean-VM installation and lab acceptance recorded.

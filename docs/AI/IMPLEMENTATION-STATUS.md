@@ -1,11 +1,11 @@
 # CheckRKNTools — implementation and acceptance status
 
 **Status snapshot:** 2026-12-17  
-**Code baseline:** `master` at `4eaaf63c34351acacb6a0f11930fb9b6989110fc`  
-**Release:** `v0.2.0` at `9bf4b5840e91ca48b74f1a3ff64706c079aa527f`  
-**Related plan:** [`../IMPLEMENTATION_PLAN.md`](../IMPLEMENTATION_PLAN.md)  
-**Architecture facts:** [`PROJECT-STATE.md`](PROJECT-STATE.md)  
-**Release acceptance:** [`../RELEASE-READINESS.md`](../RELEASE-READINESS.md)
+**Code baseline:** master at 8302745010c5b3475190edcb3b83ca8dce3e715d  
+**Latest published release:** v0.2.0 at 9bf4b5840e91ca48b74f1a3ff64706c079aa527f  
+**Related plan:** ../IMPLEMENTATION_PLAN.md  
+**Architecture facts:** PROJECT-STATE.md  
+**Release acceptance:** ../RELEASE-READINESS.md
 
 Status labels:
 - **Implemented** — present in current source; automated coverage exists where stated.
@@ -18,51 +18,55 @@ Status labels:
 | Component | Status | Evidence / qualification |
 |---|---|---|
 | TCP/TLS/HTTP scanner | Implemented | Root scanner; repeated probes, verdicts, throughput heuristic and JSONL journal |
+| Distributed DNS jobs | Implemented in source; operator acceptance pending | DNS executor, UDP/TCP transport, TC fallback, typed DNS observation, job validation, CLI and scheduler integration |
 | Telegram bot | Implemented | Local scanner/reporting path; separate from distributed queue |
 | Control Plane API | Implemented | Health, enrollment, heartbeat, job lifecycle, report and allowlist endpoints |
 | Agent registry | Implemented | One-time enrollment, permanent credentials, heartbeat and revocation |
 | Distributed jobs | Implemented | Polling, scheduler, bounded batches, leases, attempt fencing, retries |
 | Result delivery | Implemented | JSONL journal/spool, resume/redelivery, atomic DB completion |
 | Linux process supervision | Implemented | Dedicated process group, cancellation and parent-death signal; unit/E2E coverage |
-| Run configuration | Implemented | Migration 005, sanitized agent metadata and `scans.run_config` |
+| Run configuration | Implemented | Sanitized agent metadata and scans.run_config persistence |
 | Agent capability negotiation | Implemented | Enrollment/heartbeat capabilities and server-side claim filtering |
-| Typed observation persistence | Implemented for TCP/HTTP | Scanner emits TCP and conditional HTTP observations; persisted under legacy JSONB envelope |
+| Typed observation persistence | Implemented for TCP/HTTP/DNS | Typed observations stored in the existing result JSONB envelope; TLS handshake metadata remains incomplete |
 | Dataset ingestion | Implemented | Pinned adapters, normalization, manifests and export |
 | Dataset persistence/refresh/diff | Implemented | Migrations 007–008, idempotent imports, refresh state and snapshot diff |
 | Target allowlists | Implemented | Migration 009, IP/CIDR/domain rules, default-deny, deny-wins, server and agent enforcement |
-| Monitoring baseline | Implemented, basic | Prometheus metrics and Grafana dashboards; alert acceptance remains |
+| Monitoring baseline | Implemented, basic | Prometheus metrics, Grafana dashboards and Compose startup validation; alert acceptance remains |
 | CI/release | Implemented | GitHub Actions CI and release workflow; v0.2.0 published with five assets |
 
-Only `tcp_tls` is currently registered as a distributed probe kind. TLS handshake version/cipher/ALPN is not yet emitted as a typed TLS observation. DNS, UDP and QUIC/HTTP3 probes are not implemented as distributed job kinds.
+DNS job behavior:
+- Job kind: dns; one query name, query type and explicit resolver IP.
+- Query types accepted by job validation: A, AAAA, CNAME, NS, MX, TXT, SOA.
+- UDP is the default transport; TCP can be selected. A truncated UDP reply triggers TCP fallback.
+- DNS query name is checked against the target allowlist. The resolver is treated as measurement infrastructure, not as the queried target.
+- Result validation checks resolver:53, query name/type, response/error and answer bounds.
+- DNS observations use the existing ProbeResult.Observations → results.observations JSONB persistence path. No new table/migration was introduced.
+- DNS is not a liveness probe; IsAlive remains false. Do not infer blocking from timeout, NXDOMAIN or RCODE alone.
 
-## B. Release v0.2.0 verification
+## B. Current CI and release state
 
 | Check | Status | Evidence |
 |---|---|---|
-| Release publication | Verified | GitHub Release v0.2.0; Server/Agent × amd64/arm64 plus SHA256SUMS |
-| Tag CI | Passed | Release workflow completed successfully |
-| Master CI | Passed | Run 50011504314 on master commit 4eaaf63 |
-| Unit/race tests | Passed | CI and operator local run |
-| E2E and recovery E2E | Passed | `scripts/e2e.sh`, `scripts/e2e_resume.sh` |
-| PostgreSQL 15 compatibility | Passed for CI suite | CI TimescaleDB service is PostgreSQL 15; prior SQL alias failure fixed |
-| v0.1.6 → v0.2.0 upgrade | Verified locally | Migrations 005–009 applied; seeded rows preserved |
-| Logical backup/restore | Verified locally | pg_dump/pg_restore to fresh DB; row counts checked |
-| Release checksums/archive contents | Verified locally | SHA256SUMS matched; five assets and role-specific archive contents checked |
-| Packaged server clean-DB smoke test | Verified locally | Server booted and applied all nine migrations; allowlist exercised |
+| Current master CI | Passed | Latest successful run after PR #21 (DNS) and PR #22 (Grafana startup fix) |
+| Go formatting, vet, unit/race tests and builds | Passed | Included in master CI |
+| DB integration and E2E/recovery scenarios | Passed | Included in master CI |
+| Compose/deployment-stack validation | Passed | Grafana datasource readiness passed after auto-update was disabled |
+| Latest published release | v0.2.0 | Does not include DNS and Grafana changes merged after its tag |
+| v0.2.1 | Planned | Must be tagged from the updated, CI-green master; not yet published at this snapshot |
 
-The above does not establish production acceptance or compatibility with every PostgreSQL/TimescaleDB major version.
+CI success validates the automated workflow, not clean-VM installation or production operation.
 
 ## C. Remaining acceptance and engineering work
 
 | Priority | Area | Status | Required evidence |
 |---|---|---|---|
-| P0 | Clean-VM installation | Not verified | Install actual GitHub Release archives on clean Linux hosts; validate ownership, permissions, systemd and a completed scan |
+| P0 | DNS operator acceptance | Not verified | Real DB path: create DNS job → agent execution → persisted observation → retrieval; verify UDP/TCP and allowlist |
+| P0 | Clean-VM installation | Not verified | Install actual release archives on clean Linux hosts; validate ownership, permissions, systemd and completed scan |
 | P1 | Independent-network operation | Not verified | At least two agents on independent networks through intended TLS reverse proxy; sustained enrollment, jobs and result delivery |
 | P1 | Sustained-load alerting | Partial | Exercise stale-agent, queue-age, lease-expiry, spool-growth and delivery-failure alerts |
 | P1 | WAL/PITR | Not configured | Define RPO/RTO, configure WAL archiving, perform point-in-time restore drill |
-| P2 / Stage 7 | Dataset↔measurement correlation | Not implemented | Match by canonical IP/domain and defined CIDR/time-window semantics; preserve snapshot/record provenance |
+| P2 / Stage 7 | Dataset↔measurement correlation | Not implemented | Match canonical IP/domain and defined CIDR/time-window semantics; preserve snapshot/record provenance |
 | P2 | Typed TLS metadata | Partial | Extract version, cipher, certificate and ALPN into persisted typed observations |
-| P2 | DNS probes | Not implemented | Forward DNS probes with resolver identity, RCODE, answers, TTL, latency and errors |
 | P3 | UDP/QUIC | Not implemented | Bounded protocol-specific probes and typed observations |
 | P3 | Vantage analytics | Partial | Sample sufficiency, freshness, percentiles and raw-observation drill-down |
 | Gated | Nmap inspection | Not implemented | Only after explicit authorization workflow, narrow profiles, auditability and operator confirmation |
@@ -73,18 +77,19 @@ The above does not establish production acceptance or compatibility with every P
 - Policy: default-deny; explicit deny overrides allow.
 - Server checks the complete job specification before enqueue.
 - Agent fetches active rules per job and re-checks before executing.
-- Domain rules authorize the hostname. CDN-resolved IPs do not each require separate IP rules.
-- DNS answers are resolved during verification but are not pinned through the subsequent connection; do not claim DNS-rebinding protection.
+- DNS jobs authorize the queried DNS name; resolver IP is measurement infrastructure and is not itself allowlist-checked.
+- Domain rules authorize the hostname. Resolved CDN addresses are not each required to have separate IP rules; DNS answers are not pinned through subsequent connection establishment.
 - Dataset membership never grants scan permission.
 
 ## E. Current execution order
 
-1. Stage 7 dataset↔measurement correlation — bounded implementation and integration tests.
-2. Clean-VM installation of v0.2.0 Server and Agent archives.
-3. Independent-network validation through the intended TLS proxy.
-4. Sustained-load monitoring/alert validation and SLO definition.
-5. WAL/PITR design and drill when operator infrastructure is available.
-6. Only then evaluate further probe expansion. Keep Nmap gated.
+1. Record a dedicated DNS operator acceptance run on the operator's lab hardware.
+2. Stage 7 dataset↔measurement correlation — bounded implementation and integration tests.
+3. Clean-VM installation of the v0.2.1 Server and Agent archives.
+4. Independent-network validation through the intended TLS proxy.
+5. Sustained-load monitoring/alert validation and SLO definition.
+6. WAL/PITR design and drill when operator infrastructure is available.
+7. Only then evaluate further probe expansion. Keep Nmap gated.
 
 ## F. Maintenance rules
 

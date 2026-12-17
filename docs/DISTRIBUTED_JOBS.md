@@ -91,7 +91,7 @@ Completion is idempotent. Lease expiry permits reassignment; fencing prevents a 
 
 Agents advertise supported probe kinds during enrollment and heartbeat. The server persists normalized capabilities and only leases jobs whose effective kind is supported. A missing/empty capability list for a legacy agent falls back to `tcp_tls`.
 
-Only `tcp_tls` is currently registered. Typed observation model structs for DNS, UDP, QUIC or other protocols do not imply those probes are executable. Do not enqueue a new kind until its scanner implementation, persisted observation payload, capability registration and tests are complete.
+Distributed probe kinds include `tcp_tls` and `dns`. DNS jobs execute directly in the agent without launching the ip_checker subprocess. The executor sends one query to the configured resolver over UDP by default or TCP when requested; a truncated UDP response is retried over TCP. It emits a typed DNS observation and validates that the report matches the assigned query and resolver. UDP and QUIC/HTTP3 remain unimplemented as distributed job kinds.
 
 ## API endpoints
 

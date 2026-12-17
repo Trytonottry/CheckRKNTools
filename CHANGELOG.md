@@ -6,7 +6,20 @@ The changelog is curated from the Git commit history and release verification. R
 
 ## [Unreleased]
 
-No application-code changes are currently recorded after v0.2.0.
+Documentation reconciliation for DNS and Grafana changes merged after v0.2.0; current operator acceptance tasks and v0.2.1 release preparation.
+
+## [0.2.1] - Unreleased
+
+### Added
+- Distributed DNS jobs with explicit query name/type and resolver, UDP/TCP transport, TCP fallback for truncated UDP responses, typed DNS observations, result validation, CLI and scheduler integration.
+
+### Fixed
+- Disabled automatic updates of Grafana preinstalled plugins in Compose to prevent datasource readiness checks racing plugin registration.
+
+### Notes
+- DNS observations use the existing result JSONB persistence envelope; no new database migration was introduced.
+- DNS query names are checked by the target allowlist. The configured resolver is treated as measurement infrastructure.
+- v0.2.1 is not published until the release tag workflow succeeds.
 
 ## [0.2.0] - 2026-12-17
 

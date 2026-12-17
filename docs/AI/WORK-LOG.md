@@ -1,5 +1,14 @@
 # Work Log — production-readiness push
 
+## 2026-12-17 — DNS and Grafana integration
+
+- Merged PR #21 (distributed DNS measurements) into master at 91a489a.
+- Merged PR #22 (disable Grafana preinstalled plugin auto-updates) into master at 8302745.
+- The master CI run after both merges passed, including Go checks, database integration/E2E scenarios and Compose/deployment-stack validation.
+- DNS executor is integrated into the agent job path; DNS observations use the existing report and JSONB persistence model. Dedicated operator DB-path acceptance remains outstanding.
+- Documentation reconciliation is being prepared for current master. Latest published release remains v0.2.0; v0.2.1 is the intended next release and must pass tag CI.
+
+
 ## 2026-12-16 — Baseline + Stage 2/3 integration
 
 Checked:

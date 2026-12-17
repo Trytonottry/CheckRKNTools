@@ -14,13 +14,14 @@ A single timeout, verdict, or dataset match is not proof of intentional blocking
 ## Current capabilities
 
 - **TCP/TLS/HTTP measurements** with connection-stage diagnostics, SNI checks, block-page detection, and comparisons between Go's `crypto/tls` and uTLS ClientHello profiles.
+- **Distributed DNS measurements** with explicit resolver selection, UDP/TCP transport, truncated-response fallback, RCODE and answer/TTL capture.
 - **Repeated measurements and heuristic verdicts** to reduce dependence on a single connection attempt.
 - **Controlled throughput measurements** against configured test and control endpoints.
 - **Network context enrichment**, including reverse DNS, GeoIP, WHOIS, and ASN information.
 - **Distributed measurement architecture** with a central Control Plane and agents deployed in independent networks.
 - **Reliable job execution** with agent enrollment, capability negotiation, leases, attempt fencing, bounded batches, retries, and result delivery.
 - **Crash/restart recovery** through the agent's local JSONL journal and spool.
-- **PostgreSQL and TimescaleDB persistence**, typed TCP/HTTP observations, and basic cross-vantage comparison.
+- **PostgreSQL and TimescaleDB persistence**, typed TCP/HTTP/DNS observations, dataset snapshots and basic cross-vantage comparison.
 - **Prometheus/Grafana monitoring** and a Telegram bot for checks, reports, and comparisons.
 
 ## Architecture
@@ -112,7 +113,7 @@ For installation, service management, credential handling, and enrollment detail
 
 ### Creating scan jobs
 
-Only submit targets belonging to systems and networks you own or are explicitly authorized to measure. **Jobs are default-deny**: every target IP and hostname must be covered by an active allowlist rule or job creation fails. Manage rules with `checkrkn-server allowlist add|list|remove` (see [Installation](docs/INSTALL.md#scan-target-allowlist-required-before-any-job-runs)). Importing a research dataset never grants scan permission.
+Only submit targets belonging to systems and networks you own or are explicitly authorized to measure. **Jobs are default-deny**: every target IP and hostname must be covered by an active allowlist rule or job creation fails. For DNS jobs, the queried DNS name is the allowlist target; the configured resolver is treated as measurement infrastructure. Manage rules with `checkrkn-server allowlist add|list|remove` (see [Installation](docs/INSTALL.md#scan-target-allowlist-required-before-any-job-runs)). Importing a research dataset never grants scan permission.
 
 To create one job for each active agent:
 

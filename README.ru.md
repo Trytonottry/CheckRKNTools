@@ -12,11 +12,12 @@
 ## Возможности
 
 - TCP-, TLS- и HTTP-измерения, включая сравнение `crypto/tls` и uTLS с профилем Chrome 120.
+- Распределённые DNS-измерения с выбором resolver, UDP/TCP, TCP fallback при усечённом UDP-ответе, сохранением RCODE, ответов и TTL.
 - Вердикты по результатам повторных попыток рукопожатия.
 - Контролируемые замеры пропускной способности для выявления возможного throttling.
 - Сетевой контекст: reverse DNS, GeoIP, WHOIS и ASN.
 - Распределённые измерения через центральный сервер и агентов в независимых сетях.
-- PostgreSQL + TimescaleDB, сравнение точек наблюдения (`vantage_comparison`), Prometheus и Grafana.
+- PostgreSQL + TimescaleDB, типизированные TCP/HTTP/DNS observations, датасеты и сравнение точек наблюдения (`vantage_comparison`), Prometheus и Grafana.
 - Telegram-бот для локальных проверок, отчётов и сравнения точек (`/compare`).
 - Экспериментальный экспорт датасета и обучение модели.
 
@@ -125,7 +126,7 @@ chmod 600 config.yaml
 ./checkrkn-server jobs list --config config.yaml --limit 50
 ```
 
-Подробнее: [Distributed Scan Jobs](docs/DISTRIBUTED_JOBS.md).
+DNS-задание создаётся через `jobs create --kind dns --query-name example.com --query-type A --resolver 1.1.1.1`. Имя запроса должно быть разрешено действующим target allowlist. Resolver рассматривается как инфраструктура измерения, а не как целевой hostname. Подробности: [Distributed Scan Jobs](docs/DISTRIBUTED_JOBS.md).
 
 ## Docker Compose
 
@@ -214,9 +215,9 @@ go vet -mod=readonly ./...
 - Telegram-бот запускает сканер локально и не использует распределённую очередь.
 - В Linux агент запускает сканер в отдельной process group и использует parent-death signal: при завершении или принудительном убийстве агента дочерний сканер также завершается. На non-Linux используется стандартная отмена дочернего процесса без эквивалентной гарантии для всей process group.
 - Allowlist поддерживает IP, CIDR и доменные правила; политика default-deny применяется на сервере при создании задания и повторно агентом перед запуском. Domain rule разрешает hostname; отдельное разрешение каждого IP за CDN не требуется.
-- Capability negotiation реализован: агенты объявляют поддерживаемые типы проб, сервер фильтрует выдачу заданий. Сейчас зарегистрирован только `tcp_tls`.
+- Capability negotiation реализован: агенты объявляют поддерживаемые типы проб, сервер фильтрует выдачу заданий. В распределённом контуре реализованы `tcp_tls` и `dns`; UDP и QUIC/HTTP3 пока не реализованы.
 - Typed TCP/HTTP observations сохраняются; typed TLS handshake metadata пока не реализованы.
-- DNS-, UDP- и QUIC/HTTP3-пробы как распределённые типы заданий ещё не реализованы.
+- DNS реализован как распределённый тип задания; UDP и QUIC/HTTP3 как самостоятельные типы заданий ещё не реализованы.
 - Dataset ingestion, provenance, PostgreSQL snapshots, automatic refresh и diff реализованы; корреляция датасетов с измерениями (Stage 7) ещё не реализована.
 - Обучение ML-модели остаётся экспериментальным; метки, полученные из собственных вердиктов сканера, не являются независимой ground truth.
 

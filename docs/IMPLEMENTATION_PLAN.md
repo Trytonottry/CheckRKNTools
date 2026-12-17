@@ -1,28 +1,43 @@
 # Implementation plan
 
-**Reviewed baseline:** `master` at `4eaaf63c34351acacb6a0f11930fb9b6989110fc` (2026-12-17).  
-**Released baseline:** `v0.2.0` at `9bf4b5840e91ca48b74f1a3ff64706c079aa527f`.
+**Reviewed baseline:** master at 8302745010c5b3475190edcb3b83ca8dce3e715d (2026-12-17).  
+**Latest published release:** v0.2.0. Current master also contains post-v0.2.0 DNS and Grafana fixes; next intended release is v0.2.1.
 
 ## Current position
 
-The initial distributed platform and the v0.2.0 dataset/allowlist milestones are implemented. The next feature milestone is Stage 7 dataset-to-measurement correlation. In parallel, several operational acceptance items remain dependent on operator infrastructure.
+The distributed platform foundation, dataset ingestion/snapshots/diff, target allowlists and distributed DNS job implementation are present in master. The current CI run passed, including Go tests and deployment-stack validation. The next work is operator acceptance on the target lab hardware, then Stage 7 dataset-to-measurement correlation. Several production acceptance items still require clean hosts and independent networks.
 
 | Workstream | Status | Evidence / remaining acceptance |
 |---|---|---|
 | Server/Agent foundation | Implemented | Registry, enrollment, queue, scheduler, leases/fencing, retries, JSONL recovery, atomic result persistence |
 | Linux agent process lifecycle | Implemented; CI-verified | Process-group cancellation and parent-death signal; Linux unit/E2E coverage |
-| Typed observation persistence | Implemented for TCP/HTTP | Scanner emission, validation and JSONB persistence; typed TLS handshake metadata remains |
-| Capability negotiation | Implemented | Agent enrollment/heartbeat capabilities; server claim filtering; only `tcp_tls` registered |
+| Typed observation persistence | Implemented for TCP/HTTP/DNS | Typed observations stored in existing results JSONB envelope; typed TLS handshake metadata remains |
+| Capability negotiation | Implemented | Enrollment/heartbeat capabilities and server claim filtering |
 | Dataset ingestion (Stage 2) | Implemented | Pinned adapters, provenance, PostgreSQL snapshots, refresh state and snapshot diff |
-| Target allowlists (release milestone Stage 3) | Implemented | Migration 009, IP/CIDR/domain rules, default-deny, deny-wins, server and agent enforcement, CLI and tests |
-| v0.2.0 release | Published | Five assets; tag CI passed; checksums/archive contents verified |
-| v0.1.6 → v0.2.0 upgrade | Verified locally | Migrations 005–009 applied; seeded data preserved |
-| Logical backup/restore | Verified locally | pg_dump/pg_restore to fresh DB; row counts checked |
-| Clean-VM release installation | Not verified | Actual release archives need installation on clean Linux hosts |
+| Target allowlists (Stage 3) | Implemented | Migration 009, IP/CIDR/domain rules, default-deny, deny-wins, server and agent enforcement |
+| Distributed DNS jobs | Implemented in source | UDP/TCP, TC fallback, typed DNS result, validation, CLI and scheduler; operator DB-path acceptance pending |
+| Grafana startup readiness | Fixed; CI-verified | Disabled preinstalled plugin auto-updates; datasource health check passes in Compose CI |
+| v0.2.0 release | Published | Server/Agent archives for Linux amd64/arm64 plus SHA256SUMS |
+| v0.2.1 release | Planned | Must be built from current CI-green master after documentation update |
+| Clean-VM release installation | Not verified | Actual v0.2.1 archives need installation on clean Linux hosts |
 | Independent-network operation | Not verified | Needs agents on separate networks through TLS reverse proxy |
 | Sustained-load alerting | Partial | Metrics exist; alert firing/response not validated |
 | WAL/PITR | Not configured | Requires operator RPO/RTO and storage infrastructure |
-| Dataset↔measurement correlation (Stage 7) | Not implemented | Next feature milestone |
+| Dataset↔measurement correlation (Stage 7) | Not implemented | Next feature milestone after lab acceptance |
+
+## Immediate operator acceptance: DNS and release artifacts
+
+Use the current lab to validate the actual release binaries, not only go run or locally built development binaries:
+1. Deploy one server and one agent using the v0.2.1 archives.
+2. Confirm agent enrollment, heartbeat, capability advertisement and job polling.
+3. Create an authorized DNS job and confirm it completes.
+4. Inspect the stored typed DNS observation in PostgreSQL.
+5. Repeat with TCP transport and verify the query/result metadata.
+6. Verify allowlist behavior for the DNS query name; document resolver treatment separately.
+7. Run one existing TCP/TLS job as a regression check.
+8. Capture versions, commit/tag, logs, job IDs, SQL output and resource usage.
+
+Do not expose a production DNS test resolver or scan targets outside explicit authorization.
 
 ## Stage 7 — dataset-to-measurement correlation
 
@@ -42,9 +57,8 @@ Do not add dashboards, ML scoring or a generalized rules engine as part of this 
 
 ## Operational acceptance
 
-These are not blockers to implementing Stage 7, but remain necessary before claiming production acceptance:
-
-1. Install the actual v0.2.0 Server and Agent archives on clean Linux VMs.
+These are necessary before claiming production acceptance:
+1. Install the actual v0.2.1 Server and Agent archives on clean Linux VMs.
 2. Verify service users, ownership, file modes, configuration paths, systemd startup and one authorized end-to-end scan.
 3. Deploy at least two agents on independent networks behind the intended TLS reverse proxy; validate enrollment, polling, result delivery and vantage comparison over time.
 4. Exercise alerts for stale agents, queue age, lease expiry, spool growth and failed delivery.
@@ -53,7 +67,6 @@ These are not blockers to implementing Stage 7, but remain necessary before clai
 ## Later work
 
 - Typed TLS handshake metadata (version, cipher, certificate and ALPN).
-- Forward DNS measurements and resolver comparison.
 - UDP and QUIC/HTTP3 as separately scoped distributed probe kinds.
 - Richer vantage analytics: sample counts, freshness, percentiles and insufficient-data indicators.
 - Traceroute/path diagnostics.
@@ -67,4 +80,3 @@ These are not blockers to implementing Stage 7, but remain necessary before clai
 - No Kafka, Redis, ClickHouse, Kubernetes migration or additional database without measured need.
 - Do not start multiple roadmap workstreams in parallel.
 - A feature is done only when implementation, persistence (where applicable), tests, documentation and a working scenario agree.
-
