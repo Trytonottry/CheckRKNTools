@@ -40,16 +40,16 @@ var dnsRecordTypes = map[string]uint16{
 // dnsResponseCodes maps RCODE values to stored names. Each outcome stays
 // distinct — a timeout or NXDOMAIN is never collapsed into a generic failure.
 var dnsResponseCodes = map[uint8]string{
-	0: "NOERROR",
-	1: "FORMERR",
-	2: "SERVFAIL",
-	3: "NXDOMAIN",
-	4: "NOTIMP",
-	5: "REFUSED",
-	6: "YXDOMAIN",
-	7: "YXRRSET",
-	8: "NXRRSET",
-	9: "NOTAUTH",
+	0:  "NOERROR",
+	1:  "FORMERR",
+	2:  "SERVFAIL",
+	3:  "NXDOMAIN",
+	4:  "NOTIMP",
+	5:  "REFUSED",
+	6:  "YXDOMAIN",
+	7:  "YXRRSET",
+	8:  "NXRRSET",
+	9:  "NOTAUTH",
 	10: "NOTZONE",
 }
 
