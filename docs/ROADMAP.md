@@ -177,7 +177,7 @@ Logical entities may include sources, snapshots and records. Choose the physical
 
 **Exit criteria:** a dataset can be re-imported from a pinned snapshot and produce the same normalized output and manifest; source/license/provenance are visible for each record.
 
-## 8. Stage 3 — Network probe expansion
+## 8. Stage 3 — Target authorization and network probe expansion
 
 **Goal:** maintain explicit target authorization while adding structured measurements through the existing scanner and distributed job architecture.
 
