@@ -38,27 +38,27 @@ type serverConfig struct {
 		PublicURL   string `yaml:"public_url"`
 		MetricsAddr string `yaml:"metrics_listen_addr"`
 	} `yaml:"server"`
-		Scheduler struct {
-			Enabled          bool     `yaml:"enabled"`
-			TargetFile       string   `yaml:"target_file"`
-			TimesUTC         []string `yaml:"times_utc"`
-			Profile          string   `yaml:"profile"`
-			Ports            []int    `yaml:"ports"`
-			Domain           string   `yaml:"domain"`
-			ControlDomain    string   `yaml:"control_domain"`
-			SpeedURL         string   `yaml:"speed_url"`
-			SpeedControlURL  string   `yaml:"speed_control_url"`
-			Timeout          string   `yaml:"timeout"`
-			Workers          int      `yaml:"workers"`
-			ThrottleSamples  int      `yaml:"throttle_samples"`
-			ThrottleInterval string   `yaml:"throttle_interval"`
-			RunTimeout       string   `yaml:"run_timeout"`
-			Kind             string   `yaml:"kind"`
-			DNSQueryName     string   `yaml:"dns_query_name"`
-			DNSQueryType     string   `yaml:"dns_query_type"`
-			DNSResolver      string   `yaml:"dns_resolver"`
-			DNSTCP           bool     `yaml:"dns_tcp"`
-		} `yaml:"job_scheduler"`
+	Scheduler struct {
+		Enabled          bool     `yaml:"enabled"`
+		TargetFile       string   `yaml:"target_file"`
+		TimesUTC         []string `yaml:"times_utc"`
+		Profile          string   `yaml:"profile"`
+		Ports            []int    `yaml:"ports"`
+		Domain           string   `yaml:"domain"`
+		ControlDomain    string   `yaml:"control_domain"`
+		SpeedURL         string   `yaml:"speed_url"`
+		SpeedControlURL  string   `yaml:"speed_control_url"`
+		Timeout          string   `yaml:"timeout"`
+		Workers          int      `yaml:"workers"`
+		ThrottleSamples  int      `yaml:"throttle_samples"`
+		ThrottleInterval string   `yaml:"throttle_interval"`
+		RunTimeout       string   `yaml:"run_timeout"`
+		Kind             string   `yaml:"kind"`
+		DNSQueryName     string   `yaml:"dns_query_name"`
+		DNSQueryType     string   `yaml:"dns_query_type"`
+		DNSResolver      string   `yaml:"dns_resolver"`
+		DNSTCP           bool     `yaml:"dns_tcp"`
+	} `yaml:"job_scheduler"`
 	DatasetRefresh struct {
 		Enabled  bool     `yaml:"enabled"`
 		Interval string   `yaml:"interval"`
