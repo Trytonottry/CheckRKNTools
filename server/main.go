@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+	"ip_checker/pkg/allowlist"
 	"ip_checker/pkg/db"
 	"ip_checker/pkg/models"
 )
@@ -70,6 +71,7 @@ type registryStore interface {
 	StartScanJob(context.Context, string, string, int) error
 	CompleteScanJob(context.Context, string, string, int, *models.Report, *models.SourceInfo) (bool, error)
 	FailScanJob(context.Context, string, string, int, string) error
+	ActiveAllowlistRules(context.Context) ([]allowlist.Rule, error)
 }
 
 type api struct {
@@ -79,7 +81,7 @@ type api struct {
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
-		case "enroll", "agents", "jobs", "analyze":
+		case "enroll", "agents", "jobs", "analyze", "allowlist":
 			if err := runAdminCommand(os.Args[1:]); err != nil {
 				log.Fatal(err)
 			}
@@ -206,6 +208,7 @@ func runServer(args []string) error {
 	mux.HandleFunc("POST /api/v1/agents/enroll", app.handleEnroll)
 	mux.HandleFunc("POST /api/v1/agents/heartbeat", app.handleHeartbeat)
 	mux.HandleFunc("GET /api/v1/agents/jobs", app.handleJobs)
+	mux.HandleFunc("GET /api/v1/agents/allowlist", app.handleAgentAllowlist)
 	mux.HandleFunc("POST /api/v1/agents/jobs/{jobID}/start", app.handleJobStart)
 	mux.HandleFunc("POST /api/v1/agents/jobs/{jobID}/complete", app.handleJobComplete)
 	mux.HandleFunc("POST /api/v1/agents/jobs/{jobID}/fail", app.handleJobFail)
@@ -374,8 +377,10 @@ func runAdminCommand(args []string) error {
 		return nil
 	case "jobs":
 		return runJobsAdminCommand(store, args[1:], configPath)
+	case "allowlist":
+		return runAllowlistAdminCommand(store, args[1:])
 	default:
-		return errors.New("usage: checkrkn-server enroll create|agents list|agents revoke|jobs create|jobs list")
+		return errors.New("usage: checkrkn-server enroll create|agents list|agents revoke|jobs create|jobs list|allowlist add|list|remove")
 	}
 }
 
@@ -650,6 +655,34 @@ func (a *api) handleJobs(w http.ResponseWriter, r *http.Request) {
 		jobs = append(jobs, *job)
 	}
 	writeJSON(w, http.StatusOK, models.AgentJobsResponse{Jobs: jobs})
+}
+
+// handleAgentAllowlist serves the active scan-target rules so agents can
+// re-verify job targets independently before execution (defense in depth —
+// the server already gates job creation, but the agent must not trust that
+// the delivered spec is still authorized, e.g. rules changed after enqueue).
+func (a *api) handleAgentAllowlist(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodGet) {
+		return
+	}
+	if _, ok := a.authenticate(w, r); !ok {
+		return
+	}
+	rules, err := a.store.ActiveAllowlistRules(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "allowlist_failed", "unable to load allowlist")
+		return
+	}
+	type agentRule struct {
+		Kind   string `json:"kind"`
+		Value  string `json:"value"`
+		Action string `json:"action"`
+	}
+	out := make([]agentRule, 0, len(rules))
+	for _, rule := range rules {
+		out = append(out, agentRule{Kind: rule.Kind, Value: rule.Value, Action: rule.Action})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"rules": out})
 }
 
 func (a *api) handleJobStart(w http.ResponseWriter, r *http.Request) {
@@ -929,5 +962,81 @@ func convertToReport(p models.ReportPayload) *models.Report {
 		},
 		Results:   results,
 		SpeedTest: p.SpeedTest,
+	}
+}
+
+// runAllowlistAdminCommand manages scan-target allowlist rules.
+// Usage:
+//
+//	checkrkn-server allowlist add --kind ip|cidr|domain --value V --action allow|deny [--list NAME] [--note TEXT] [--by WHO] [--provenance SRC]
+//	checkrkn-server allowlist list [--list NAME] [--all]
+//	checkrkn-server allowlist remove --id N
+func runAllowlistAdminCommand(store *db.TSDBStore, args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: checkrkn-server allowlist add|list|remove")
+	}
+	ctx := context.Background()
+	switch args[0] {
+	case "add":
+		fs := flag.NewFlagSet("allowlist add", flag.ContinueOnError)
+		kind := fs.String("kind", "", "Rule kind: ip, cidr or domain")
+		value := fs.String("value", "", "Rule value (canonicalized on insert)")
+		action := fs.String("action", "allow", "allow or deny")
+		list := fs.String("list", "default", "Rule list name")
+		note := fs.String("note", "", "Free-text note")
+		by := fs.String("by", "", "Operator identity confirming the rule")
+		prov := fs.String("provenance", "", "Where the target authorization came from")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *kind == "" || *value == "" {
+			return errors.New("--kind and --value are required")
+		}
+		rule, err := store.CreateScanTargetRule(ctx, db.ScanTargetRule{
+			Kind: *kind, Value: *value, Action: *action, ListName: *list,
+			Note: *note, ConfirmedBy: *by, Provenance: *prov,
+		})
+		if err != nil {
+			return err
+		}
+		fmt.Printf("allowlist rule %d: %s %s %s (list=%s, active=%v)\n",
+			rule.ID, rule.Action, rule.Kind, rule.Value, rule.ListName, rule.Active)
+		return nil
+	case "list":
+		fs := flag.NewFlagSet("allowlist list", flag.ContinueOnError)
+		list := fs.String("list", "", "Filter by list name (empty = all)")
+		all := fs.Bool("all", false, "Include inactive rules")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		rules, err := store.ListScanTargetRules(ctx, *list, !*all)
+		if err != nil {
+			return err
+		}
+		for _, r := range rules {
+			state := "active"
+			if !r.Active {
+				state = "inactive"
+			}
+			fmt.Printf("%6d  %-6s %-5s %-40s list=%-12s %s\n", r.ID, r.Action, r.Kind, r.Value, r.ListName, state)
+		}
+		fmt.Printf("%d rule(s)\n", len(rules))
+		return nil
+	case "remove":
+		fs := flag.NewFlagSet("allowlist remove", flag.ContinueOnError)
+		id := fs.Int64("id", 0, "Rule ID to deactivate")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *id == 0 {
+			return errors.New("--id is required")
+		}
+		if err := store.DeleteScanTargetRule(ctx, *id); err != nil {
+			return err
+		}
+		fmt.Printf("allowlist rule %d deactivated\n", *id)
+		return nil
+	default:
+		return errors.New("usage: checkrkn-server allowlist add|list|remove")
 	}
 }

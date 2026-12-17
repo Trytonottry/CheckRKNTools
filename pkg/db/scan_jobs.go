@@ -40,6 +40,11 @@ func (s *TSDBStore) CreateScanJob(ctx context.Context, spec models.ScanJobSpec, 
 	if err := spec.Validate(); err != nil {
 		return "", false, fmt.Errorf("%w: %v", ErrScanJobInvalid, err)
 	}
+	// Stage 3: every job target and hostname must be covered by the active
+	// allowlist. Default deny — an empty allowlist rejects all jobs.
+	if err := s.CheckScanJobAllowed(ctx, spec); err != nil {
+		return "", false, err
+	}
 	if len(spec.Targets) > models.MaxScanJobTargets {
 		return "", false, ErrScanJobInvalid
 	}

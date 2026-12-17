@@ -31,7 +31,14 @@
 | Snapshot diff/change detection | Done | `DiffDatasetSnapshots` + `ListDatasetDiffValues` (SQL EXCEPT/INTERSECT, paginated); integration test covers added/removed/unchanged, empty snapshot, self-diff, missing snapshot |
 | Stage 7 correlation with measurements | Blocked on adapters+diff | records correlation-ready; CIDR containment deferred |
 
-## Stage 3+ — blocked / later
+## Stage 3 — target allowlists / Nmap authorization
+
+- [ ] Allowlist schema and matching engine — Done: `pkg/allowlist` (ip/cidr/domain rules, canonicalization defeats IPv4-mapped-IPv6 bypass, deny-wins, default-deny) + migration 009 `scan_target_rules` + `TSDBStore` CRUD
+- [ ] Server-side enforcement — Done: `CreateScanJob` rejects any spec whose targets/hostnames aren't covered (`CheckScanJobAllowed`); admin CLI `allowlist add|list|remove`; agent endpoint `GET /api/v1/agents/allowlist`
+- [ ] Agent-side re-check — Done: `verifyJobAllowed` fetches active rules per job, checks targets + resolves every hostname and requires ALL resolved IPs allowed (DNS-rebinding protection)
+- [ ] Integration tests — Done: unit (matcher bypass/case/subdomain), DB (CRUD, deny-beats-allow, domain fields, empty-deny), agent (httptest allowlist endpoint, resolved-IP check)
+- [ ] Nmap probe kind — Not started; requires allowlist + capability negotiation first
+- [ ] Measurement-target allowlist distinct from research datasets — enforced by design (separate table, never auto-populated from datasets)
 
 - Stage 3 probe expansion: DNS first; requires typed persistence (done for tcp/http) + capability negotiation (done). TLS observation extraction still open.
 - Stage 10 Nmap inspection: gated P3; requires Stage 9 path diagnostics first.

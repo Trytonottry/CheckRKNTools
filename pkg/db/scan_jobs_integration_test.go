@@ -68,6 +68,17 @@ func reliabilityTestSpec() models.ScanJobSpec {
 
 func createReliabilityTestJob(t *testing.T, store *TSDBStore, targetAgentID string) string {
 	t.Helper()
+	// Stage 3 allowlist: seed permission for the test target, then remove it
+	// so the rule does not leak into other tests (allowlist is global).
+	rule, err := store.CreateScanTargetRule(context.Background(), ScanTargetRule{
+		Kind: "ip", Value: "1.1.1.1", Action: "allow", ListName: "reliability-test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = store.DeleteScanTargetRule(context.Background(), rule.ID)
+	})
 	id, created, err := store.CreateScanJob(context.Background(), reliabilityTestSpec(), targetAgentID, "", "integration-test")
 	if err != nil {
 		t.Fatalf("create scan job: %v", err)

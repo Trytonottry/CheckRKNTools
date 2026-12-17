@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"ip_checker/pkg/allowlist"
 	"ip_checker/pkg/db"
 	"ip_checker/pkg/models"
 )
@@ -28,6 +29,7 @@ type fakeRegistryStore struct {
 	failedReason      string
 	completeDuplicate bool
 	jobErr            error
+	allowlistRules    []allowlist.Rule
 }
 
 func (f *fakeRegistryStore) Ping(context.Context) error {
@@ -76,6 +78,10 @@ func (f *fakeRegistryStore) CompleteScanJob(_ context.Context, _, _ string, atte
 func (f *fakeRegistryStore) FailScanJob(_ context.Context, _, _ string, attempt int, reason string) error {
 	f.failedAttempt, f.failedReason = attempt, reason
 	return f.jobErr
+}
+
+func (f *fakeRegistryStore) ActiveAllowlistRules(context.Context) ([]allowlist.Rule, error) {
+	return f.allowlistRules, nil
 }
 
 func newTestAPI() (*api, *fakeRegistryStore) {

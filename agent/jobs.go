@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"ip_checker/pkg/allowlist"
 	"ip_checker/pkg/models"
 )
 
@@ -78,7 +81,98 @@ func (a *agentRuntime) pollNextJob(ctx context.Context) (*models.ScanJob, error)
 		_ = a.reportJobFailure(ctx, job.ID, job.Attempt, "agent rejected invalid job spec: "+err.Error())
 		return nil, fmt.Errorf("server returned invalid job %s: %w", job.ID, err)
 	}
+	// Stage 3 defense in depth: re-verify targets against the allowlist the
+	// server currently enforces. Rules may have changed after the job was
+	// enqueued; the agent must not execute an unauthorized target.
+	if err := a.verifyJobAllowed(ctx, job.Spec); err != nil {
+		_ = a.reportJobFailure(ctx, job.ID, job.Attempt, "agent rejected job: "+err.Error())
+		return nil, fmt.Errorf("job %s rejected by agent allowlist: %w", job.ID, err)
+	}
 	return &job, nil
+}
+
+// allowlistRule mirrors the server's agent-facing allowlist payload.
+type allowlistRule struct {
+	Kind   string `json:"kind"`
+	Value  string `json:"value"`
+	Action string `json:"action"`
+}
+
+// fetchAllowlistRules retrieves the active scan-target rules from the server.
+func (a *agentRuntime) fetchAllowlistRules(ctx context.Context) ([]allowlist.Rule, error) {
+	var response struct {
+		Rules []allowlistRule `json:"rules"`
+	}
+	endpoint := a.client.base + "/api/v1/agents/allowlist"
+	if err := getJSON(ctx, a.client.client, endpoint, a.state.AgentToken, &response); err != nil {
+		return nil, err
+	}
+	rules := make([]allowlist.Rule, 0, len(response.Rules))
+	for _, r := range response.Rules {
+		rules = append(rules, allowlist.Rule{Kind: r.Kind, Value: r.Value, Action: r.Action, Active: true})
+	}
+	return rules, nil
+}
+
+// verifyJobAllowed checks every target IP and every hostname field of the spec
+// against the server's active allowlist. For hostnames it additionally
+// resolves DNS and requires EVERY resolved address to be allowed, closing the
+// gap between name-based permission and the actual connection target.
+func (a *agentRuntime) verifyJobAllowed(ctx context.Context, spec models.ScanJobSpec) error {
+	rules, err := a.fetchAllowlistRules(ctx)
+	if err != nil {
+		return fmt.Errorf("fetch allowlist: %w", err)
+	}
+	for _, raw := range spec.Targets {
+		ipText := strings.Fields(raw)[0]
+		ip := net.ParseIP(ipText)
+		if ip == nil {
+			return fmt.Errorf("target %q is not an IP literal", ipText)
+		}
+		if res := allowlist.CheckIP(ip.String(), rules); !res.Allowed {
+			return fmt.Errorf("target %s denied: %s", ip.String(), res.Reason)
+		}
+	}
+	for _, host := range specHostnamesForCheck(spec) {
+		if res := allowlist.Check(host, rules); !res.Allowed {
+			return fmt.Errorf("host %s denied: %s", host, res.Reason)
+		}
+		// Resolve and require all answers allowed (anti-DNS-rebinding: the
+		// check happens immediately before execution on the agent itself).
+		addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		if err != nil {
+			return fmt.Errorf("resolve %s for allowlist check: %w", host, err)
+		}
+		if len(addrs) == 0 {
+			return fmt.Errorf("host %s resolved to no addresses", host)
+		}
+		for _, addr := range addrs {
+			if res := allowlist.CheckIP(addr.IP.String(), rules); !res.Allowed {
+				return fmt.Errorf("host %s resolves to denied address %s: %s", host, addr.IP.String(), res.Reason)
+			}
+		}
+	}
+	return nil
+}
+
+// specHostnamesForCheck mirrors pkg/db's specHostnames for the agent side.
+func specHostnamesForCheck(spec models.ScanJobSpec) []string {
+	var out []string
+	if h := strings.TrimSpace(spec.Domain); h != "" {
+		out = append(out, h)
+	}
+	if h := strings.TrimSpace(spec.ControlDomain); h != "" {
+		out = append(out, h)
+	}
+	for _, raw := range []string{spec.SpeedURL, spec.SpeedControlURL} {
+		if raw == "" {
+			continue
+		}
+		if u, err := url.Parse(raw); err == nil && u.Host != "" {
+			out = append(out, u.Hostname())
+		}
+	}
+	return out
 }
 
 func (a *agentRuntime) processJob(ctx context.Context, job models.ScanJob) {
