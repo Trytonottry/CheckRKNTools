@@ -21,6 +21,8 @@ services:
       - "127.0.0.1:3000:3000"
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?set GRAFANA_PASSWORD in .env}
+      # Avoid replacing the bundled PostgreSQL datasource during startup.
+      GF_PLUGINS_PREINSTALL_AUTO_UPDATE: "false"
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - grafana_data:/var/lib/grafana
