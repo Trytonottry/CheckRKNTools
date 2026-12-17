@@ -1,45 +1,48 @@
 # CheckRKNTools 🛡
 
-**An open-source distributed network measurement and diagnostics platform for investigating connectivity anomalies, network filtering, and possible DPI interference.**
+**An open-source distributed network measurement and diagnostics platform for investigating connectivity anomalies, network filtering, traffic throttling, and possible DPI interference.**
 
-A simple “reachable / unreachable” result is often insufficient. Network restrictions may involve traffic-management systems, allowlists, SNI-based filtering, and TLS fingerprint inspection. CheckRKNTools helps identify the connection stage at which a failure occurs and compare measurements across independent networks. A single measurement is not proof of intentional blocking: conclusions require corroborating observations from multiple vantage points.
+A simple “reachable / unreachable” result is often insufficient. Network restrictions may affect different stages of TCP, TLS, and HTTP communication. CheckRKNTools collects repeatable measurements and compares observations from independent networks and agents.
+
+A single timeout, verdict, or dataset match is not proof of intentional blocking. Findings must remain traceable to raw observations, measurement methodology, time, and vantage point.
 
 [![CI](https://github.com/Trytonottry/CheckRKNTools/actions/workflows/ci.yml/badge.svg)](https://github.com/Trytonottry/CheckRKNTools/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-## Features
+## Current capabilities
 
-- TCP, TLS, and HTTP measurements, including comparisons between Go's `crypto/tls` and uTLS with a Chrome 120 ClientHello profile.
-- Per-target verdicts based on repeated handshake attempts and majority voting.
-- Controlled throughput measurements to identify possible artificial throttling.
-- Network context: reverse DNS, GeoIP, WHOIS, and ASN information.
-- Distributed measurements using a central server and agents deployed in independent networks.
-- PostgreSQL and TimescaleDB storage, vantage-point comparison (`vantage_comparison`), and Prometheus/Grafana monitoring.
-- Telegram bot for checks, reports, and cross-vantage comparison (`/compare`).
-- Experimental dataset export and model-training workflow.
+- **TCP/TLS/HTTP measurements** with connection-stage diagnostics, SNI checks, block-page detection, and comparisons between Go's `crypto/tls` and uTLS ClientHello profiles.
+- **Repeated measurements and heuristic verdicts** to reduce dependence on a single connection attempt.
+- **Controlled throughput measurements** against configured test and control endpoints.
+- **Network context enrichment**, including reverse DNS, GeoIP, WHOIS, and ASN information.
+- **Distributed measurement architecture** with a central Control Plane and agents deployed in independent networks.
+- **Reliable job execution** with agent enrollment, capability negotiation, leases, attempt fencing, bounded batches, retries, and result delivery.
+- **Crash/restart recovery** through the agent's local JSONL journal and spool.
+- **PostgreSQL and TimescaleDB persistence**, typed TCP/HTTP observations, and basic cross-vantage comparison.
+- **Prometheus/Grafana monitoring** and a Telegram bot for checks, reports, and comparisons.
 
 ## Architecture
 
 ```text
-ip_checker.go, diagnose.go, journal.go   Scanner: probes, verdicts, JSONL journal
+ip_checker.go, diagnose.go, journal.go   Scanner: TCP/TLS/HTTP probes, verdicts, JSONL journal
 server/                                  Control Plane: API, agent registry, jobs, scheduler, metrics
-agent/                                   Agent: fetches jobs, runs the scanner, delivers results
-bot/                                     Telegram bot
-pkg/models, pkg/db                       Data models and PostgreSQL/TimescaleDB integration
+agent/                                   Agent: job polling, scanner execution, result delivery
+bot/                                     Telegram bot and local reporting path
+pkg/models, pkg/db                       Data models and PostgreSQL/TimescaleDB persistence
 deploy/                                  Docker Compose, Grafana, Prometheus, systemd units
-scripts/                                 End-to-end tests
-docs/                                    Architecture documentation and implementation plan
+scripts/                                 Integration and end-to-end scenarios
+docs/                                    Architecture, roadmap, and implementation status
 ```
 
 ### Measurement flow
 
 1. The Control Plane creates a scan job.
-2. An agent claims the job using an expiring lease and an attempt number.
-3. The agent runs the scanner. Completed probes are written to a local JSONL journal/spool.
+2. An eligible agent claims it using an expiring lease and attempt number.
+3. The agent runs the scanner. Completed probe results are written to its local JSONL journal/spool.
 4. The agent submits the report to the server.
-5. The server validates the report and stores the scan and its results in a database transaction.
+5. The server validates the report and atomically persists results and job completion.
 
-Each active agent independently measures the full target set assigned to it. This makes it possible to compare observations from different networks. Agents initiate outbound connections to the Control Plane; they do not need publicly accessible inbound ports.
+Agents initiate outbound connections to the Control Plane; they do not need publicly accessible inbound ports. Each assigned agent measures the target set independently, allowing observations from different networks to be compared.
 
 ## Quick start
 
@@ -64,9 +67,9 @@ go build -mod=readonly -o checkrkn-server ./server
 go build -mod=readonly -o checkrkn-agent ./agent
 ```
 
-These direct Go commands avoid the Makefile dependency targets, which run `go mod tidy` and may modify module files.
+These direct Go commands avoid Makefile dependency targets that run `go mod tidy` and may modify module files.
 
-For a local scanner run, prepare an `ips.txt` target file and use:
+For a local scanner run, prepare an `ips.txt` target file and inspect the available options:
 
 ```bash
 ./ip_checker -h
@@ -76,7 +79,7 @@ The Makefile also provides `make run-quick`, `make run-full`, and `make bot`. Re
 
 ## Control Plane and agents
 
-The central server requires a configuration file with a database connection and server settings. Start from [`config.example.yaml`](config.example.yaml), configure the required values, and protect the resulting file:
+Start from [`config.example.yaml`](config.example.yaml), configure the database connection and server settings, and protect the resulting file:
 
 ```bash
 cp config.example.yaml config.yaml
@@ -103,18 +106,18 @@ Configure the agent using [`deploy/agent-config.example.yaml`](deploy/agent-conf
 ./checkrkn-agent -config /etc/checkrkntools-agent/agent.yaml
 ```
 
-For production installation, service management, credential handling, and enrollment details, see [Agent Registry and Enrollment](docs/AGENT_REGISTRY.md).
+For installation, service management, credential handling, and enrollment details, see [Agent Registry and Enrollment](docs/AGENT_REGISTRY.md).
 
 ### Creating scan jobs
 
-Prepare a file containing public IP targets that you are authorized to measure. To create one job for each active agent:
+Only submit targets belonging to systems and networks you own or are explicitly authorized to measure. To create one job for each active agent:
 
 ```bash
 ./checkrkn-server jobs create --config config.yaml \
   --file ips.txt --profile standard --ports 443 --domain youtube.com
 ```
 
-To assign a job to one specific registered agent, add `--agent-id AGENT_UUID`. To assign it to any one eligible agent instead of creating one job per active agent, use `--any`.
+To assign a job to one registered agent, add `--agent-id AGENT_UUID`. To assign it to any one eligible agent instead of creating one job per active agent, use `--any`.
 
 List jobs:
 
@@ -126,7 +129,7 @@ See [Distributed Scan Jobs](docs/DISTRIBUTED_JOBS.md) for job profiles, scheduli
 
 ## Docker Compose
 
-The bundled Compose stack provides TimescaleDB and the monitoring services:
+The bundled Compose stack provides TimescaleDB and monitoring services:
 
 ```bash
 cd deploy
@@ -150,36 +153,42 @@ The default Grafana address is [http://127.0.0.1:3000](http://127.0.0.1:3000). S
 | `OK` | No detected anomaly. |
 | `UNREACHABLE` / `PORT_CLOSED` | TCP connection could not be established / the port actively refused the connection. |
 | `SNI_BLOCK_SUSPECTED` | The connection fails with the target SNI but succeeds without it or with a control value. |
-| `TLS_FINGERPRINT_SUSPECTED` | Only one of the tested ClientHello profiles (Go or Chrome 120) fails. |
+| `TLS_FINGERPRINT_SUSPECTED` | Only one of the tested ClientHello profiles fails. |
 | `TLS_BLOCK_SUSPECTED` | TCP is reachable, but all tested TLS handshakes fail. |
 | `TLS_UNAVAILABLE` | The server responds, but TLS negotiation does not complete. |
 | `HTTP_BLOCKPAGE` | HTTP 451 or a recognized block page is returned. |
 | `UNSTABLE` | Packet loss or high TCP connection jitter is observed. |
 
-Verdicts ending in `_SUSPECTED` are heuristic and should not be treated as proof based on one network. Correlate results from multiple agents using the Telegram bot's `/compare` command, `checkrkn-server analyze vantage`, or Grafana.
+Verdicts ending in `_SUSPECTED` are heuristic. Correlate results from multiple agents using the Telegram bot's `/compare` command, `checkrkn-server analyze vantage`, or Grafana.
 
 SNI checks run on port 443. HTTP block-page checks run on ports 80 and 443.
 
-## Raw observations and methodology
+## Observations and methodology
 
-The `results` records store the agent-side measurement timestamp (`observed_at`), the methodology version (`methodology_version`), and JSONB `observations` containing details such as individual TLS attempt outcomes, HTTP status, and measurement data. Keeping observations separate from derived verdicts makes it possible to reassess results when classification rules change.
+Scan results retain the agent-side measurement timestamp (`observed_at`), methodology version (`methodology_version`), and a JSONB observation envelope. Typed TCP/HTTP observations are persisted alongside the legacy observation data. This separates measured evidence from derived verdicts and allows classifications to be reassessed as methodology evolves.
 
-## Throughput and throttling measurements
+The observation model and agent capability negotiation are implemented. Agents advertise supported probe kinds, and the server only leases jobs compatible with the agent's registered capabilities. The currently registered distributed probe kind is `tcp_tls`; additional protocol probes are not enabled merely because their observation types exist in the model.
+
+## Throughput measurements
 
 Configure both `speed_url` (the test file served through the target domain) and `speed_control_url` (the control endpoint). The current heuristic flags a result when throughput is below 25% of the control measurement and below 10 Mbps. The best of three measurements is used.
 
-A throughput test runs once per scanner invocation, not once per IP. Private-network addresses are not accepted as targets.
+A throughput test runs once per scanner invocation, not once per IP. Private-network addresses are not accepted as scan targets.
 
-## Dataset and model (experimental)
+## Datasets and research workflow
 
-The repository includes an experimental model-training workflow:
+Dataset ingestion is an active development workstream, not yet a released capability of the current `master` branch. The intended workflow is to import reproducible, provenance-preserving snapshots from multiple upstream sources, retain their history, and correlate dataset membership with independently measured availability.
+
+Dataset membership must not be treated as authorization to scan a target. Research datasets and operator-approved target allowlists are separate concepts. Automated refresh, snapshot comparison, target-policy enforcement, and dataset-to-measurement correlation remain under development.
+
+The repository also contains an experimental model-training workflow:
 
 ```bash
 pip install -r requirements-ml.txt
 python train_model.py reports/ml_dataset.csv
 ```
 
-Training labels are generated from CheckRKNTools verdicts. They are not independent ground truth and must not be interpreted as proof of network blocking. A dedicated database-to-dataset export module is part of the implementation plan.
+Training labels are derived from CheckRKNTools verdicts. They are not independent ground truth and must not be interpreted as proof of network blocking.
 
 ### External dataset ingestion (Stage 2)
 
@@ -210,23 +219,25 @@ snapshot is stored as a new version. Malformed input lines are recorded in
 
 ## Security and responsible use
 
-- The Telegram bot responds only to users listed in `telegram.admins`.
-- The scanner invokes subprocesses with `exec.Command` and an argument array; it does not construct shell command strings.
-- Keep `config.yaml` out of version control and restrict its permissions (typically `0600`). Do not expose tokens in logs or reports.
-- Scan targets are restricted to public IP addresses; concurrency and timeouts limit measurement load.
 - Only measure systems and networks you own or are explicitly authorized to test.
+- The Telegram bot responds only to users listed in `telegram.admins`.
+- Scanner subprocesses are invoked with `exec.Command` and an argument array, not constructed shell command strings.
+- Keep `config.yaml` out of version control and restrict its permissions (typically `0600`). Do not expose tokens in logs or reports.
+- Current target validation restricts scan targets to public IP addresses; concurrency and timeouts limit measurement load.
 - Do not submit large target lists or run high-volume measurements without the agent/network owner's consent.
+
+Operator-managed target allowlists and stronger target authorization enforcement are planned. Nmap integration is not currently implemented; any future service inspection must be opt-in, narrowly scoped, auditable, and restricted to explicitly authorized targets. A traceroute result or imported dataset must never automatically authorize scanning.
 
 ## Testing and CI
 
 GitHub Actions runs formatting and static checks, tests with TimescaleDB, builds, and end-to-end scenarios.
 
-The main end-to-end scripts are:
+The main end-to-end scripts include:
 
 - `scripts/e2e.sh` — server, agent, scanner, manual and scheduled jobs, and metrics.
-- `scripts/e2e_resume.sh` — multiple agents, server restart during a job, and agent termination/recovery using the local journal. The test targets use TEST-NET-3 addresses (RFC 5737), which are reserved for documentation.
+- `scripts/e2e_resume.sh` — multiple agents, server restart during a job, and agent termination/recovery using the local journal. Test targets use TEST-NET-3 addresses (RFC 5737), reserved for documentation.
 
-Run the Go test suite locally with:
+Run the Go test suite locally:
 
 ```bash
 go test ./...
@@ -236,27 +247,36 @@ go vet ./...
 
 ## Project status and roadmap
 
-The distributed client/server implementation, agent lifecycle, job reliability controls, TimescaleDB storage, and JSONL recovery are implemented and covered by CI. The typed observation model is present and validated, but its payload is not yet written to the database. Remaining work includes:
+The current `master` branch contains the distributed Server/Agent foundation, reliable job lifecycle, PostgreSQL/TimescaleDB persistence, typed TCP/HTTP observations, and capability negotiation. These capabilities have automated test coverage, but CI success is not equivalent to production acceptance.
 
-- Persisting the typed, protocol-neutral observation envelope end-to-end.
-- Additional DNS, UDP, and QUIC probes.
-- Deeper protocol analysis.
-- Controlled streaming measurements against project-owned endpoints.
-- Target allowlists and expanded analytics.
-- Traceroute-based investigation of possible filtering locations.
+| Workstream | Current status |
+|---|---|
+| Distributed Server/Agent platform | Implemented; production deployment acceptance remains |
+| Typed observation persistence | Implemented for current TCP/HTTP observations |
+| Agent capability negotiation | Implemented; `tcp_tls` is the currently registered distributed probe kind |
+| Dataset ingestion and provenance | In active development; not yet available in `master` |
+| Multi-source automatic dataset refresh and snapshot diff | Planned |
+| DNS and richer TLS/HTTP probes | Planned / partial |
+| UDP and QUIC probes | Planned |
+| Target allowlists and dataset correlation | Planned |
+| Nmap service inspection | Not implemented; gated on explicit authorization controls |
+| Production acceptance, upgrade and backup/restore drills | Not fully verified |
 
-See the [Implementation Plan](docs/IMPLEMENTATION_PLAN.md), [Architecture Audit](docs/ARCHITECTURE_AUDIT.md), and [Module Gap Analysis](docs/MODULE_GAP_ANALYSIS.md) for details and known gaps.
+The strategic roadmap is in [`docs/ROADMAP.md`](docs/ROADMAP.md). The implementation matrix is in [`docs/AI/IMPLEMENTATION-STATUS.md`](docs/AI/IMPLEMENTATION-STATUS.md), and the detailed near-term plan is in [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md).
+
+The roadmap separates dataset-based allowlist analysis from optional Nmap inspection. Nmap is a later, gated capability in the current roadmap and must not run against arbitrary traceroute hops or imported dataset entries.
 
 Current limitations include:
 
 - The Telegram bot runs the scanner locally rather than dispatching measurements through remote agents.
-- Linux agents use process-group cancellation and a parent-death signal to terminate the scanner when the agent is stopped or killed. The non-Linux fallback uses the standard child-process cancellation and does not provide the same process-group guarantee.
-- DNS, UDP, and QUIC probes are not implemented yet.
+- Linux agents use process-group cancellation and a parent-death signal to terminate the scanner when the agent is stopped or killed. The non-Linux fallback uses standard child-process cancellation and does not provide the same process-group guarantee.
+- DNS, UDP, and QUIC probes are not implemented as distributed probe kinds.
+- Target allowlist enforcement and Nmap integration are not implemented.
 
 ## Contributing
 
-Contributions to code, measurement methodology, testing, infrastructure, and documentation are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+Contributions to code, measurement methodology, testing, infrastructure, and documentation are welcome. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) before opening a pull request.
 
 ## License
 
-CheckRKNTools is released under the MIT License. See [LICENSE](LICENSE).
+CheckRKNTools is released under the MIT License. See [`LICENSE`](LICENSE).
