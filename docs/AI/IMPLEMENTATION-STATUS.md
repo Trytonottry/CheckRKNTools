@@ -35,8 +35,8 @@ Status labels:
 
 | Priority | Area | Status | Required acceptance |
 |---|---|---|---|
-| P0 | Clean-host Server/Agent installation | Not verified | Install the actual release archives on clean Linux hosts; verify ownership, permissions, config paths and systemd units; start services, enroll an agent and complete one authorized scan |
-| P0 | Database upgrade compatibility | Not verified | Upgrade a representative database from the previous released schema; verify existing scans/results, agents, jobs and dashboards remain usable |
+| P0 | Clean-host Server/Agent installation | Partially verified | Release archives build and validate in CI; local binary smoke + e2e verified on dev host. Still needs clean-VM run of actual GitHub Release archives |
+| P0 | Database upgrade compatibility | Verified locally | v0.1.6 schema (migrations 001–004) + seeded data → v0.2.0 binary applied 005–009 cleanly; all rows preserved |
 | P1 | Job reliability edge cases | Partial | Add/confirm DB-backed tests for duplicate completion, stale attempt fencing, lease expiry/reassignment, exhausted attempts, revoked agents and transient DB/API failures |
 | P1 | Production-like multi-vantage operation | Not verified | Run at least two agents from independent networks through the intended TLS reverse proxy; validate enrollment, polling, result delivery and comparison over a sustained period |
 | P1 | Operational observability | Partial | Validate real scrape health and actionable alerting for stale agents, queue age, lease expiry, spool growth and failed delivery |
@@ -48,7 +48,7 @@ Status labels:
 | P2 | Rich TLS/HTTP metadata | Partial | Existing handshake and HTTP checks exist; structured TLS version/cipher/certificate/ALPN and HTTP redirect/response metadata remain |
 | P3 | UDP and QUIC/HTTP3 | Not implemented | Separate bounded probes with explicit configuration, capability detection, timeouts and tests |
 | P3 | Vantage analytics | Partial | Add sample counts, median/percentiles, freshness, insufficient/missing vantage indicators and observation drill-down |
-| P3 | Target policy and allowlists | Not implemented | Canonical target model, authorization provenance, DNS pinning where applicable, immutable target snapshots and per-job limits |
+| P3 | Target policy and allowlists | Implemented | `pkg/allowlist` matcher + `scan_target_rules` (migration 009); `CreateScanJob` denies uncovered targets/hostnames; agent re-verifies per job incl. hostname resolution; admin CLI `allowlist add|list|remove`; dataset import never grants scan permission |
 | P3 | Operations lifecycle | Partial / not verified | Define retention/compression, production SLOs and thresholds; document and execute backup/restore drills |
 
 ## C. Important implementation details

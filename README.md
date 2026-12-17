@@ -110,7 +110,9 @@ For installation, service management, credential handling, and enrollment detail
 
 ### Creating scan jobs
 
-Only submit targets belonging to systems and networks you own or are explicitly authorized to measure. To create one job for each active agent:
+Only submit targets belonging to systems and networks you own or are explicitly authorized to measure. **Jobs are default-deny**: every target IP and hostname must be covered by an active allowlist rule or job creation fails. Manage rules with `checkrkn-server allowlist add|list|remove` (see [Installation](docs/INSTALL.md#scan-target-allowlist-required-before-any-job-runs)). Importing a research dataset never grants scan permission.
+
+To create one job for each active agent:
 
 ```bash
 ./checkrkn-server jobs create --config config.yaml \
@@ -177,9 +179,9 @@ A throughput test runs once per scanner invocation, not once per IP. Private-net
 
 ## Datasets and research workflow
 
-Dataset ingestion is an active development workstream, not yet a released capability of the current `master` branch. The intended workflow is to import reproducible, provenance-preserving snapshots from multiple upstream sources, retain their history, and correlate dataset membership with independently measured availability.
+Dataset ingestion is implemented (Stage 2): reproducible, provenance-preserving snapshots from pinned upstream sources, PostgreSQL persistence, automatic refresh, and snapshot diffing. Dataset-to-measurement correlation (Stage 7) is not yet implemented.
 
-Dataset membership must not be treated as authorization to scan a target. Research datasets and operator-approved target allowlists are separate concepts. Automated refresh, snapshot comparison, target-policy enforcement, and dataset-to-measurement correlation remain under development.
+Dataset membership must not be treated as authorization to scan a target. Research datasets and operator-approved target allowlists (`scan_target_rules`, enforced server- and agent-side) are separate concepts.
 
 The repository also contains an experimental model-training workflow:
 
@@ -254,13 +256,14 @@ The current `master` branch contains the distributed Server/Agent foundation, re
 | Distributed Server/Agent platform | Implemented; production deployment acceptance remains |
 | Typed observation persistence | Implemented for current TCP/HTTP observations |
 | Agent capability negotiation | Implemented; `tcp_tls` is the currently registered distributed probe kind |
-| Dataset ingestion and provenance | In active development; not yet available in `master` |
-| Multi-source automatic dataset refresh and snapshot diff | Planned |
+| Dataset ingestion and provenance | Implemented (Stage 2): pinned adapters, PostgreSQL persistence, refresh, diff |
+| Multi-source automatic dataset refresh and snapshot diff | Implemented |
 | DNS and richer TLS/HTTP probes | Planned / partial |
 | UDP and QUIC probes | Planned |
-| Target allowlists and dataset correlation | Planned |
+| Target allowlists | Implemented (server + agent enforcement, default-deny) |
+| Dataset-to-measurement correlation | Planned (Stage 7) |
 | Nmap service inspection | Not implemented; gated on explicit authorization controls |
-| Production acceptance, upgrade and backup/restore drills | Not fully verified |
+| Production acceptance, upgrade and backup/restore drills | Partially verified (see docs/AI/WORK-LOG.md) |
 
 The strategic roadmap is in [`docs/ROADMAP.md`](docs/ROADMAP.md). The implementation matrix is in [`docs/AI/IMPLEMENTATION-STATUS.md`](docs/AI/IMPLEMENTATION-STATUS.md), and the detailed near-term plan is in [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md).
 
@@ -271,7 +274,15 @@ Current limitations include:
 - The Telegram bot runs the scanner locally rather than dispatching measurements through remote agents.
 - Linux agents use process-group cancellation and a parent-death signal to terminate the scanner when the agent is stopped or killed. The non-Linux fallback uses standard child-process cancellation and does not provide the same process-group guarantee.
 - DNS, UDP, and QUIC probes are not implemented as distributed probe kinds.
-- Target allowlist enforcement and Nmap integration are not implemented.
+- Nmap integration is not implemented.
+
+## Operations
+
+- [Installation](docs/INSTALL.md) — release archives, server/agent setup, allowlist
+- [Upgrade](docs/UPGRADE.md) — rolling upgrades, migration behavior, compatibility
+- [Backup and restore](docs/BACKUP-RESTORE.md) — pg_dump procedure, verified restore steps
+- [Agent Registry and Enrollment](docs/AGENT_REGISTRY.md)
+- [Distributed Scan Jobs](docs/DISTRIBUTED_JOBS.md)
 
 ## Contributing
 
