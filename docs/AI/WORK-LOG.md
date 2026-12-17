@@ -43,3 +43,13 @@ Commits on master: f841b72 (merge), 0fa5ac4 (e2e/agent fixes+ops docs), db5342c 
 
 Not done (needs operator infra): clean-VM run of actual GitHub Release, multi-network production validation, sustained-load alerting.
 Next: tag v0.2.0 → release workflow publishes; then Stage 7 correlation or remaining roadmap items.
+
+## 2026-12-17 — v0.2.0 RELEASED
+
+CI failures found and fixed:
+1. pg15 incompatibility: subquery in FROM without alias (datasets.go) — CI uses timescaledb:pg15, local was pg18. Fixed in 1968916.
+2. e2e flake: integration tests (pkg/db) left jobs queued in shared TEST_DB_URL DB; e2e agent claimed/rejected them, starving the scheduled job. Fixed in 9bf4b58: e2e.sh/e2e_resume.sh cancel leftover jobs after server start; allowlist tests clean up created_by='test' jobs.
+
+Final state: master 9bf4b58, tag v0.2.0 → Release published with 5 assets (server/agent × amd64/arm64 + SHA256SUMS). CI green on tag. Release artifacts verified: checksums match, archive contents complete, server from release archive boots against clean DB (9 migrations, allowlist works).
+
+Remaining unverified: clean-VM install of release archives, multi-network production validation behind TLS proxy, sustained-load alerting, WAL/PITR.

@@ -61,5 +61,7 @@ ops documentation, release verification.
 - [x] DB upgrade from previous release
 - [x] Backup/restore drill
 - [x] Docs match code
-- [ ] Clean-host install of release archives (CI builds them; manual VM run pending)
+- [x] CI green on release tag; GitHub Release published (5 assets)
+- [x] Release artifacts verified: checksums, contents, server boots from archive on clean DB
+- [ ] Clean-VM install of release archives (artifacts verified locally; VM run pending)
 - [ ] Multi-vantage production validation (needs operator networks)
