@@ -7,7 +7,7 @@
 Простого результата «доступно / недоступно» часто недостаточно. CheckRKNTools помогает определить этап, на котором нарушается соединение, и сопоставить измерения из независимых сетей. Один неудачный замер не доказывает намеренную блокировку: выводы требуют подтверждения наблюдениями с нескольких точек.
 
 [![CI](https://github.com/Trytonottry/CheckRKNTools/actions/workflows/ci.yml/badge.svg)](https://github.com/Trytonottry/CheckRKNTools/actions/workflows/ci.yml)
-[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/license-PolyForm--Noncommercial-1.0.0-orange.svg)](LICENSE)
 
 ## Возможности
 
@@ -228,4 +228,4 @@ Target allowlist: `docs/INSTALL.md` и `docs/RELEASE-READINESS.md`. Подроб
 
 ## Лицензия
 
-MIT. См. [LICENSE](LICENSE).
+PolyForm Noncommercial License 1.0.0. Коммерческое использование запрещено без отдельной письменной коммерческой лицензии от правообладателя. Лицензия отдельно разрешает определённые виды использования благотворительными, образовательными, публичными исследовательскими, организациями общественной безопасности или здравоохранения, экологическими и государственными учреждениями. Это лицензия на доступный исходный код (source-available), а не одобренная OSI open-source-лицензия. Полный текст: [LICENSE](LICENSE).
