@@ -83,7 +83,7 @@ Importing a research dataset never grants scan permission.
       --action allow --list lab --by operator
     checkrkn-server allowlist list
 
-Kinds: `ip`, `cidr`, `domain`. `deny` rules win over `allow`. Deactivate
+Replace `YOUR_AUTHORIZED_CIDR` with a real range you are authorized to measure. The example is a placeholder, not a scan target. Kinds: `ip`, `cidr`, `domain`. `deny` rules win over `allow`. Deactivate
 with `allowlist remove --id N`. The server enforces the list when a job is
 created; the agent re-fetches the rules and re-checks every job before
 executing it.
