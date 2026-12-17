@@ -151,7 +151,7 @@ Manual job creation without `--agent-id` creates a separate job for each eligibl
 
 The agent writes scanner progress and completed results to its local JSONL journal/spool. After restart, it can resume unfinished work and redeliver persisted results. Result persistence and job completion are committed atomically by the server.
 
-A forced `SIGKILL` of the agent does not guarantee that its child scanner process is terminated; that process may continue briefly and write to the journal. This is a known process-supervision limitation.
+On Linux, the scanner runs in a dedicated process group. Agent cancellation kills that group, and `Pdeathsig=SIGKILL` provides parent-death cleanup if the agent is killed abruptly. This behavior is covered by Linux unit and recovery E2E tests. The non-Linux fallback uses standard child-process cancellation and does not provide the same process-group guarantee.
 
 ## API surface
 
@@ -162,6 +162,7 @@ A forced `SIGKILL` of the agent does not guarantee that its child scanner proces
 - `POST /api/v1/agents/jobs/{jobID}/start` — start a leased attempt;
 - `POST /api/v1/agents/jobs/{jobID}/complete` — submit report and complete the attempt;
 - `POST /api/v1/agents/jobs/{jobID}/fail` — report attempt failure;
-- `POST /api/v1/report` — authenticated report ingestion endpoint.
+- `POST /api/v1/report` — authenticated report ingestion endpoint;
+- `GET /api/v1/agents/allowlist` — authenticated retrieval of active target rules for agent-side job verification.
 
 Agent authentication uses `Authorization: Bearer <agent-token>`. The legacy `X-Agent-Token` header remains accepted for compatibility.
