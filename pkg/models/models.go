@@ -208,7 +208,7 @@ type DNSObservation struct {
 	Name         string      `json:"name"`                // domain being queried
 	Answers      []DNSAnswer `json:"answers,omitempty"`
 	ResponseCode string      `json:"response_code"`       // NOERROR, NXDOMAIN, etc.
-	Resolver     string      `json:"resolver"`             // DNS server IP
+	Resolver     string      `json:"resolver"`            // DNS server IP
 	Transport    string      `json:"transport,omitempty"` // udp or tcp
 	TimingMs     int64       `json:"timing_ms"`
 	Question     []byte      `json:"question,omitempty"`
