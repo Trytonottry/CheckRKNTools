@@ -1,6 +1,6 @@
 # CheckRKNTools — roadmap
 
-**Status baseline:** `master` at `438943c982960684b7a3ea35f892bc91fc560750` (2026-12-16)  
+**Status baseline:** `master` at `4eaaf63c34351acacb6a0f11930fb9b6989110fc` (2026-12-17); release `v0.2.0` at `9bf4b5840e91ca48b74f1a3ff64706c079aa527f`  
 **Purpose:** strategic roadmap for the existing CheckRKNTools project. This document describes the intended product direction and ordered work; it does not claim that unchecked items are implemented.
 
 ## 1. Product mission
@@ -41,6 +41,8 @@ Engineering constraints:
 
 ## 3. Current implementation baseline
 
+The v0.2.0 release completed the Stage 2 dataset-ingestion milestone and the Stage 3 target-allowlist milestone. The Stage 3 workstream below also describes future probe expansion; allowlist implementation itself is complete.
+
 The following is based on the bounded static review recorded in `docs/AI/PROJECT-STATE.md` and `docs/AI/IMPLEMENTATION-STATUS.md`. Re-check source and tests before relying on it for implementation decisions.
 
 ### Implemented foundation
@@ -50,11 +52,11 @@ The following is based on the bounded static review recorded in `docs/AI/PROJECT
 - Server-side job queue, scheduler, bounded target batches, leases and attempt fencing.
 - Agent pull model, JSONL journal/spool, resume, retry and result redelivery.
 - Atomic persistence of scan results and job completion.
-- PostgreSQL + TimescaleDB storage and existing TCP/TLS JSONB observations.
+- PostgreSQL + TimescaleDB storage, legacy observations and persisted typed TCP/HTTP observations.
 - Effective run configuration persisted in `scans.run_config`.
 - Basic cross-vantage comparison.
 - Baseline Prometheus/Grafana monitoring.
-- CI, E2E/recovery scenarios and tagged release packaging.
+- CI, E2E/recovery scenarios and published v0.2.0 Server/Agent release archives.
 - Linux scanner process-group cancellation and parent-death cleanup.
 
 ### Incomplete or not production-verified
@@ -63,12 +65,12 @@ The following is based on the bounded static review recorded in `docs/AI/PROJECT
 - Upgrade compatibility from a representative previous-release database.
 - Sustained operation with agents deployed in at least two independent networks through the intended TLS reverse-proxy topology.
 - Operational validation of alerts and metrics under real failure conditions.
-- End-to-end persistence of typed `ProbeResult.Observations`: typed models and validation exist, but the current DB writer still stores the legacy TCP/TLS observation envelope.
-- Agent probe capability negotiation and server-side filtering of jobs by supported kinds.
-- Strict server configuration decoding; agent YAML decoding is stricter than server decoding.
-- Dataset provenance, immutable snapshots and import history.
-- Forward DNS measurements and structured richer TLS/HTTP metadata.
-- UDP/QUIC, richer analytics, target policy, retention, backup/restore drills and SLOs.
+- Clean-VM installation of the published Server and Agent archives.
+- Independent-network deployment and sustained-load alert validation.
+- WAL/PITR configuration and restore drills.
+- Dataset-to-measurement correlation (Stage 7).
+- Typed TLS handshake metadata and forward DNS measurements; UDP/QUIC remain future probe kinds.
+- Richer vantage analytics, retention/compression and production SLOs.
 
 ### Important status rule
 
@@ -81,11 +83,11 @@ CI passing is not equivalent to production acceptance. Do not mark installation,
 | 0 | Production acceptance of the existing platform | P0 | Clean install, previous-schema upgrade and authorized end-to-end scan are demonstrated |
 | 1 | Observation persistence and probe capability contract | P0/P1 | Typed observations survive scanner → agent → API → database → read path; mixed-version behavior is tested |
 | 2 | Dataset ingestion and provenance | P2 | Immutable, reproducible dataset snapshots can be imported and compared |
-| 3 | Network probe expansion | P2 | DNS and richer TLS/HTTP measurements are persisted and usable |
+| 3 | Target authorization foundation and probe expansion | P2 | Default-deny IP/CIDR/domain allowlist is implemented; later probes require typed persistence and capability tests |
 | 4 | Protocol analysis | P2 | Repeatable protocol comparison scenarios produce evidence-linked findings |
 | 5 | Controlled stream measurements | P2 | Bounded tests against project-owned endpoints produce reproducible transfer observations |
 | 6 | DNS analysis | P2 | Resolver and transport differences are measured and analyzed without false certainty |
-| 7 | Allowlist analysis | P2 | Dataset membership is correlated with measured availability and confidence |
+| 7 | Dataset-to-measurement correlation | P2 | Dataset membership is correlated with measured availability and confidence, with provenance preserved |
 | 8 | Research analytics | P2/P3 | Cross-vantage and temporal analysis links every finding to source observations |
 | 9 | Path diagnostics and intervention localization | P3 | Traceroute observations are correlated with existing measurements and express uncertainty |
 | 10 | Authorized hop/service inspection | P3, gated | Optional Nmap checks run only against explicitly authorized targets and their results are linked to path evidence |
@@ -177,7 +179,11 @@ Logical entities may include sources, snapshots and records. Choose the physical
 
 ## 8. Stage 3 — Network probe expansion
 
-**Goal:** add structured measurements through the existing scanner and distributed job architecture.
+**Goal:** maintain explicit target authorization while adding structured measurements through the existing scanner and distributed job architecture.
+
+**Completed in v0.2.0:** IP/CIDR/domain allowlist rules, default-deny and deny-wins matching, server-side job-creation enforcement, agent-side per-job re-check, CLI and tests. See `docs/INSTALL.md` and `docs/DISTRIBUTED_JOBS.md`.
+
+The remaining work in this stage is probe expansion. Do not treat imported dataset membership as authorization.
 
 Implement in this order:
 
@@ -268,7 +274,7 @@ Tasks:
 
 **Exit criteria:** DNS findings are reproducible, time-aware and linked to raw resolver observations.
 
-## 12. Stage 7 — Allowlist analysis
+## 12. Stage 7 — Dataset-to-measurement correlation
 
 **Goal:** correlate dataset records with actual measurements without treating either as ground truth.
 
@@ -378,20 +384,17 @@ A module is done only when the behavior is implemented, persisted where required
 
 ## 18. Immediate execution queue
 
-Based on the 2026-12-16 state snapshot:
+Updated 2026-12-17 after publication of v0.2.0:
 
-1. **P0:** clean-host installation of actual Server and Agent release archives.
-2. **P0:** database upgrade test from the previous released schema.
-3. **P1:** correct and close any remaining reliability-test gaps using the current source as evidence; do not duplicate already passing DB-backed tests.
-4. **P1:** run a sustained two-agent test from independent networks through the intended TLS reverse proxy.
-5. **P1:** validate Prometheus scrape health and actionable alerts under controlled failure conditions.
-6. **P1:** implement typed observation persistence with backward-compatible round-trip tests.
-7. **P1 prerequisite:** implement and test agent capability negotiation before enabling any new distributed probe kind.
-8. **P2:** implement Dataset Ingestion as the first research module.
-9. **P2:** add DNS and richer TLS/HTTP probes in small increments.
-10. Continue with protocol analysis, stream measurement, DNS analysis, allowlist analysis and research analytics.
-11. **P3:** implement traceroute correlation after the observation and target-policy foundations are stable.
-12. **P3 gated:** add opt-in Nmap inspection only for explicitly authorized targets.
+1. **Next feature:** Stage 7 dataset-to-measurement correlation; ingestion, persistence, refresh and snapshot diff are already implemented.
+2. **P1 operations:** clean-VM installation of the actual release archives.
+3. **P1 operations:** sustained two-agent test from independent networks through the intended TLS reverse proxy.
+4. **P1 operations:** validate Prometheus scrape health and actionable alerts under controlled failure conditions.
+5. **P1 operations:** define RPO/RTO and implement WAL/PITR only when supported by operator infrastructure.
+6. **P2:** typed TLS metadata and forward DNS probes in separate increments.
+7. **P3:** UDP/QUIC and richer vantage analytics after their data contracts are defined.
+8. **P3:** traceroute/path diagnostics.
+9. **P3 gated:** opt-in Nmap inspection only for explicitly authorized targets.
 
 Do not start all workstreams in parallel. Finish and verify one dependency chain before expanding scope.
 
