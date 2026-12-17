@@ -167,9 +167,9 @@ SNI checks run on port 443. HTTP block-page checks run on ports 80 and 443.
 
 ## Observations and methodology
 
-Scan results retain the agent-side measurement timestamp (`observed_at`), methodology version (`methodology_version`), and a JSONB observation envelope. Typed TCP/HTTP observations are persisted alongside the legacy observation data. This separates measured evidence from derived verdicts and allows classifications to be reassessed as methodology evolves.
+Scan results retain the agent-side measurement timestamp (`observed_at`), methodology version (`methodology_version`), and a JSONB observation envelope. Typed TCP and HTTP observations are emitted by the scanner, validated by the report model, and persisted alongside legacy fields. TLS handshake metadata (version, cipher suite, ALPN) is not yet emitted as a typed TLS observation.
 
-The observation model and agent capability negotiation are implemented. Agents advertise supported probe kinds, and the server only leases jobs compatible with the agent's registered capabilities. The currently registered distributed probe kind is `tcp_tls`; additional protocol probes are not enabled merely because their observation types exist in the model.
+Agent capability negotiation is implemented: agents advertise supported probe kinds, the server stores normalized capabilities, and job claims are filtered accordingly. The only currently registered distributed probe kind is `tcp_tls`; model types for other protocols do not mean those probes are implemented.
 
 ## Throughput measurements
 
@@ -179,7 +179,7 @@ A throughput test runs once per scanner invocation, not once per IP. Private-net
 
 ## Datasets and research workflow
 
-Dataset ingestion is implemented (Stage 2): reproducible, provenance-preserving snapshots from pinned upstream sources, PostgreSQL persistence, automatic refresh, and snapshot diffing. Dataset-to-measurement correlation (Stage 7) is not yet implemented.
+Dataset ingestion is implemented (Stage 2): pinned upstream adapters, provenance-preserving snapshots, PostgreSQL persistence, automatic refresh, and snapshot diffing. Dataset-to-measurement correlation (Stage 7) is not yet implemented.
 
 Dataset membership must not be treated as authorization to scan a target. Research datasets and operator-approved target allowlists (`scan_target_rules`, enforced server- and agent-side) are separate concepts.
 
@@ -228,7 +228,7 @@ snapshot is stored as a new version. Malformed input lines are recorded in
 - Current target validation restricts scan targets to public IP addresses; concurrency and timeouts limit measurement load.
 - Do not submit large target lists or run high-volume measurements without the agent/network owner's consent.
 
-Operator-managed target allowlists and stronger target authorization enforcement are planned. Nmap integration is not currently implemented; any future service inspection must be opt-in, narrowly scoped, auditable, and restricted to explicitly authorized targets. A traceroute result or imported dataset must never automatically authorize scanning.
+Target allowlists are implemented and enforced both when the server creates a job and when an agent verifies it before execution. Rules support IP, CIDR, and domain entries; deny rules take precedence and the policy is default-deny. Domain rules authorize the hostname; resolved CDN IPs are not individually required to have separate rules. Imported datasets never grant scan permission. Nmap integration is not currently implemented; any future service inspection must be opt-in, narrowly scoped, auditable, and restricted to explicitly authorized targets. A traceroute result or imported dataset must never automatically authorize scanning.
 
 ## Testing and CI
 
@@ -274,7 +274,9 @@ Current limitations include:
 - The Telegram bot runs the scanner locally rather than dispatching measurements through remote agents.
 - Linux agents use process-group cancellation and a parent-death signal to terminate the scanner when the agent is stopped or killed. The non-Linux fallback uses standard child-process cancellation and does not provide the same process-group guarantee.
 - DNS, UDP, and QUIC probes are not implemented as distributed probe kinds.
+- Dataset-to-measurement correlation (Stage 7) is not implemented.
 - Nmap integration is not implemented.
+- Clean-VM installation from the published archives, multi-network production validation, sustained-load alerting, and WAL/PITR remain operator-infrastructure tasks.
 
 ## Operations
 
