@@ -1,72 +1,97 @@
 # CheckRKNTools: architecture status
 
-**Reviewed revision:** `master` at `438943c982960684b7a3ea35f892bc91fc560750` (2026-12-16).
+**Reviewed baseline:** `master` at [`4eaaf63c34351acacb6a0f11930fb9b6989110fc`](https://github.com/Trytonottry/CheckRKNTools/commit/4eaaf63c34351acacb6a0f11930fb9b6989110fc)  
+**Release baseline:** [`v0.2.0`](https://github.com/Trytonottry/CheckRKNTools/releases/tag/v0.2.0), tag commit `9bf4b5840e91ca48b74f1a3ff64706c079aa527f`  
+**Review date:** 2026-12-17
 
-This document describes the implementation at the reviewed revision. The earlier PHASE 0 audit based on commit `0107157` is historical and must not be used as a description of current behavior.
+This document describes the source state at the reviewed master commit. Deployment acceptance limitations are tracked separately in [RELEASE-READINESS.md](RELEASE-READINESS.md).
 
 ## Components
 
-| Component | Location | Current responsibility |
+| Component | Location | Responsibility |
 |---|---|---|
-| Control Plane | `server/` | HTTP API, agent registry, job queue, scheduler, administrative CLI, metrics |
-| Agent | `agent/` | Enrollment, heartbeat, job polling/execution, scanner invocation, local journal/spool, result delivery |
+| Control Plane | `server/` | HTTP API, agent registry, enrollment, job queue, scheduler, allowlist administration, metrics |
+| Agent | `agent/` | Enrollment, heartbeat, job polling/execution, allowlist re-check, scanner supervision, JSONL journal/spool, result delivery |
 | Scanner | `ip_checker.go`, `diagnose.go`, `journal.go` | TCP/TLS/HTTP measurements, throughput checks, verdicts, network context, journal |
-| Telegram bot | `bot/` | Local scanner execution, reports, and vantage comparison; it is not a distributed queue worker |
-| Persistence | `pkg/db/` | PostgreSQL + TimescaleDB schema, migrations, jobs, reports, and observations |
-| Models | `pkg/models/` | API structures, job specifications, target parsing, validation |
-| Deployment | `deploy/` | Compose stack, monitoring configuration, systemd units |
-| Tests | `scripts/` and Go tests | Unit, database integration, end-to-end, and recovery coverage |
+| Telegram bot | `bot/` | Local scanner execution and reporting; separate from distributed queue |
+| Persistence | `pkg/db/` | PostgreSQL + TimescaleDB schema, migrations, jobs, datasets, allowlists and observations |
+| Dataset pipeline | `pkg/dataset/`, `cmd/dataset-import/` | Normalization, provenance manifests, pinned adapters, import/export and snapshot diff |
+| Policy engine | `pkg/allowlist/` | IP/CIDR/domain matching, canonicalization, deny precedence and default-deny |
+| Deployment | `deploy/` | Compose, Prometheus/Grafana, systemd units and configuration examples |
+| Tests | Go tests, `scripts/` | Unit, DB integration, E2E and recovery scenarios |
 
-## Distributed job flow
+## Distributed execution
 
-1. The server creates manual or scheduled jobs.
-2. Each eligible agent independently receives its own job for the full target set; the scheduler splits large target lists into bounded batches.
-3. An agent claims a job under a lease and attempt number, then reports that the attempt has started.
-4. The scanner records progress and completed results in a local JSONL journal/spool.
-5. The agent submits the report. The server stores scan/results and marks the job complete in one database transaction.
-6. Lease expiry and attempt fencing prevent an older attempt from completing a newer claim. Persisted agent-side work can be retried after restart.
+1. The Control Plane creates a manual or scheduled job.
+2. Job creation validates the requested targets against the active allowlist. Uncovered targets are rejected.
+3. Eligible agents poll over outbound authenticated HTTPS. The server filters jobs by the agent's registered capabilities.
+4. A claim is protected by a lease and attempt number; stale attempts are fenced.
+5. The agent fetches active allowlist rules and re-checks the job before execution.
+6. The scanner records completed work in a local JSONL journal/spool. The agent delivers the report.
+7. The server validates the report and atomically persists scan/results and job completion.
 
-Manual jobs can target one agent with `--agent-id`, or one eligible agent with `--any`; without either option, a separate job is created for each eligible active agent. The scheduler is configurable and disabled by default in the example configuration.
+Manual job semantics:
+- no `--agent-id` or `--any`: create a separate job for each eligible active agent;
+- `--agent-id`: pin the job to one registered agent;
+- `--any`: assign one job to one eligible agent.
+
+Each agent independently measures the full target set assigned to it. This supports comparison across independent networks. The scheduler is disabled in the example configuration.
+
+## Target authorization
+
+Migration 009 adds `scan_target_rules`. The policy is default-deny:
+- supported rule kinds: IP, CIDR and domain;
+- explicit deny rules take precedence over allow rules;
+- server enforcement occurs before job creation;
+- agent enforcement re-fetches rules for each job and validates targets before launching the scanner;
+- domain rules authorize the hostname. Resolved CDN addresses are not each required to have separate IP rules; IP-literal targets are checked directly;
+- dataset membership never grants scan permission.
+
+This is an authorization gate, not a guarantee that a remote hostname will resolve to the same address at connection time. DNS pinning/rebinding resistance is a separate design concern.
 
 ## Storage and observations
 
-The source of truth is PostgreSQL with TimescaleDB. Base `scans` and `results` tables are initialized by code; numbered migrations add registry, job, network-observation, and measurement fields.
+PostgreSQL + TimescaleDB is the source of truth. The v0.2.0 schema includes migrations 001–009, covering the agent/job foundation, run configuration, capabilities, dataset snapshots/refresh state and target rules.
 
-The current result model includes the agent-side observation timestamp, a methodology version, and a legacy JSONB envelope for selected TCP/TLS outcomes (DPI attempts, HTTP status, and throttle metadata). `models.Observation` defines typed protocol payloads and is validated inside `ProbeResult`, but the scanner does not yet emit those payloads and the database writer does not persist them. It is therefore a model foundation, not an end-to-end observation pipeline.
+- `scans.run_config` stores sanitized effective run configuration.
+- `results.observations` stores the legacy schema-1 TCP/TLS envelope and, when present, typed observations under the `observations` key.
+- The scanner currently emits typed TCP observations and HTTP observations when the HTTP probe returns a status.
+- TLS handshake version/cipher/ALPN are not yet emitted as a typed TLS observation.
+- Capability negotiation is implemented. Only `tcp_tls` is currently registered as a distributed probe kind.
+- Dataset snapshots preserve source/provenance metadata and normalized records; refresh state is persisted; snapshot diff is available.
 
-The database also stores agent network observations and supports cross-vantage comparison. A verdict remains a derived classification; a timeout alone is not proof of intentional filtering.
+A verdict is a derived classification, not ground truth. A timeout alone does not prove intentional filtering. Dataset membership is not a measurement and is not authorization.
 
-## Security and deployment
+## Process lifecycle and recovery
 
-- Agents initiate outbound HTTPS connections; no inbound listener is required on an agent.
-- Enrollment tokens are short-lived and one-time; permanent agent credentials are stored server-side as hashes.
-- Agent configuration parsing rejects unknown YAML fields. Server configuration currently uses ordinary YAML unmarshalling and does not provide the same strict-field guarantee.
-- The API defaults to localhost and is intended to be placed behind a TLS reverse proxy.
-- The agent systemd unit runs as a dedicated unprivileged user with a writable state directory.
-- Target parsing currently models IP addresses with an optional port; domain and CIDR target management are not implemented as first-class distributed job targets.
+Agents maintain an in-progress JSONL journal and a spool for completed reports awaiting acknowledgement. Delivery retries after network failure and can resume after agent restart.
 
-## Verification coverage
+On Linux, the scanner runs in a separate process group; cancellation kills the group, and `Pdeathsig=SIGKILL` handles abrupt parent death. Linux unit and E2E tests cover this. The non-Linux fallback uses standard child-process cancellation and does not provide the same process-group guarantee.
 
-The GitHub Actions CI workflow currently performs:
+## Security and deployment boundaries
 
-- Go module download and integrity verification;
-- gofmt check, `go vet`, race-enabled Go tests, and package builds;
-- Compose configuration validation and bot image build;
-- model-training smoke test using generated sample data;
-- `scripts/e2e.sh` and `scripts/e2e_resume.sh`;
-- Compose stack startup and readiness checks for Grafana and Prometheus.
+- Agents initiate outbound connections; they need no inbound public listener.
+- Enrollment tokens are one-time and short-lived; permanent credentials are stored server-side as hashes and locally in restricted agent state.
+- HTTPS is required by default; insecure HTTP is intended only for isolated development/testing.
+- Keep the API on loopback behind a TLS reverse proxy.
+- Restrict server configuration, agent state, enrollment tokens and spool permissions.
+- Only measure systems/networks for which the operator has authorization.
+- Nmap and unrestricted third-party discovery are not implemented.
 
-The recovery E2E scenario uses two agents and exercises server restart and agent termination/recovery. On Linux, the scanner is launched in a separate process group with a parent-death signal; unit and E2E coverage verify that cancellation or hard agent termination does not leave the scanner running. This guarantee is Linux-specific; the non-Linux fallback retains standard child-process cancellation.
+## CI and release verification
 
-CI currently uses TimescaleDB based on PostgreSQL 15. Compatibility with other PostgreSQL/TimescaleDB versions must be validated separately; the CI database version alone is not a compatibility guarantee.
+GitHub Actions validates formatting, vet, race-enabled tests, builds, database-backed tests, Compose configuration, bot image build, ML smoke test, E2E/recovery scripts and monitoring-stack readiness. The release workflow gates publication on CI, builds Linux amd64/arm64 Server and Agent archives, validates archive contents and publishes SHA256SUMS.
 
-## Known limitations and next engineering work
+For v0.2.0, CI passed on the release tag. The CI database baseline is TimescaleDB on PostgreSQL 15; local validation also used PostgreSQL 18. Compatibility with other major versions must be tested separately.
 
-1. **Release installation validation:** archives now include role-specific configuration templates and systemd units, and the release workflow validates their presence. A clean-host install and service startup are still required.
-2. **Observation persistence:** the typed envelope is modeled and validated, but not yet emitted by the scanner or persisted by the database writer. Complete this path with backward-compatible storage and tests before adding more protocols.
-4. **Target model and policy:** current distributed target parsing is IP-oriented. Domain/CIDR datasets, allowlists, provenance, and authorization policy need a deliberate design.
-5. **Dataset lifecycle:** export/training exists experimentally; source provenance, immutable/versioned snapshots, ingestion history, and reproducible dataset lifecycle are incomplete.
-6. **Protocol coverage:** DNS, UDP, QUIC/HTTP3 and deeper TLS/HTTP metadata are not implemented as a coherent probe set.
-7. **Operations:** retention/compression policy, backup/restore drills, and production alerting/operational SLOs need deployment-specific decisions.
+## Remaining gaps
 
-The Telegram bot currently runs the scanner locally rather than dispatching through remote agents. This is a separate execution path, not evidence that the distributed agent pipeline is missing.
+1. Clean-VM installation and service startup from the actual published archives.
+2. Multi-network validation with agents behind the intended TLS reverse proxy.
+3. Sustained-load alerting and operational SLO validation.
+4. WAL archiving/PITR configuration and restore drills.
+5. Dataset-to-measurement correlation (Stage 7).
+6. TLS typed handshake metadata; DNS, UDP and QUIC distributed probes.
+7. Richer vantage analytics and retention/compression policy.
+
+See [RELEASE-READINESS.md](RELEASE-READINESS.md), [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) and [AI/IMPLEMENTATION-STATUS.md](AI/IMPLEMENTATION-STATUS.md) for acceptance details.
