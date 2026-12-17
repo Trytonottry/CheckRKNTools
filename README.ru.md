@@ -99,11 +99,11 @@ chmod 600 config.yaml
 
 ### Создание заданий
 
-Подготовьте файл с IP-целями, которые разрешено измерять. Политика заданий — default-deny: перед созданием задания добавьте allowlist-правила для всех IP/доменов, которые должны быть разрешены. Пример для лабораторного диапазона:
+Подготовьте файл с IP-целями, которые разрешено измерять. Политика заданий — default-deny: перед созданием задания добавьте allowlist-правила для всех IP/доменов, которые должны быть разрешены. Пример синтаксиса (замените значение на реальный диапазон, на измерение которого у вас есть разрешение):
 
 ```bash
 ./checkrkn-server allowlist add --config config.yaml \
-  --kind cidr --value 203.0.113.0/24 --action allow \
+  --kind cidr --value YOUR_AUTHORIZED_CIDR --action allow \
   --list lab --by operator --provenance "authorized lab range"
 ./checkrkn-server allowlist list --config config.yaml
 ```
