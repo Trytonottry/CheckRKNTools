@@ -63,9 +63,9 @@ type dnsExchangeResult struct {
 	Question     []byte
 	QuestionSize int
 	ResponseSize int
-	Transport    string        // "udp" or "tcp"
+	Transport    string // "udp" or "tcp"
 	Duration     time.Duration
-	Truncated    bool          // TC bit was set in the response
+	Truncated    bool // TC bit was set in the response
 }
 
 // executeDNSJob performs the single DNS query described by a kind=dns job
