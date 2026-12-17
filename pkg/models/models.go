@@ -204,17 +204,17 @@ type DNSAnswer struct {
 
 // DNSObservation — наблюдение за DNS-запросом
 type DNSObservation struct {
-	Type        string       `json:"type"`     // A, AAAA, CNAME, etc.
-	Name        string       `json:"name"`     // domain being queried
-	Answers     []DNSAnswer  `json:"answers,omitempty"`
-	ResponseCode string      `json:"response_code"` // NOERROR, NXDOMAIN, etc.
-	Resolver    string       `json:"resolver"` // DNS server IP
-	Transport   string       `json:"transport,omitempty"` // udp or tcp
-	TimingMs    int64        `json:"timing_ms"`
-	Question    []byte       `json:"question,omitempty"`
-	AnswerData  []byte       `json:"answer_data,omitempty"`
-	Error       string       `json:"error,omitempty"`
-	ErrorDetail string       `json:"error_detail,omitempty"`
+	Type         string      `json:"type"`                // A, AAAA, CNAME, etc.
+	Name         string      `json:"name"`                // domain being queried
+	Answers      []DNSAnswer `json:"answers,omitempty"`
+	ResponseCode string      `json:"response_code"`       // NOERROR, NXDOMAIN, etc.
+	Resolver     string      `json:"resolver"`             // DNS server IP
+	Transport    string      `json:"transport,omitempty"` // udp or tcp
+	TimingMs     int64       `json:"timing_ms"`
+	Question     []byte      `json:"question,omitempty"`
+	AnswerData   []byte      `json:"answer_data,omitempty"`
+	Error        string      `json:"error,omitempty"`
+	ErrorDetail  string      `json:"error_detail,omitempty"`
 }
 
 func (d *DNSObservation) Validate() error {
