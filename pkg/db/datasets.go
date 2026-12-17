@@ -352,9 +352,9 @@ func (s *TSDBStore) ListDatasetDiffValues(ctx context.Context, fromID, toID int6
 		     b AS (SELECT kind, value FROM dataset_records WHERE snapshot_id = $2)
 		SELECT kind, value FROM `
 	if direction == "added" {
-		query += `(SELECT kind, value FROM b EXCEPT SELECT kind, value FROM a)`
+		query += `(SELECT kind, value FROM b EXCEPT SELECT kind, value FROM a) d`
 	} else {
-		query += `(SELECT kind, value FROM a EXCEPT SELECT kind, value FROM b)`
+		query += `(SELECT kind, value FROM a EXCEPT SELECT kind, value FROM b) d`
 	}
 	query += ` ORDER BY kind, value LIMIT $3 OFFSET $4`
 	rows, err := s.pool.Query(ctx, query, fromID, toID, limit, offset)
