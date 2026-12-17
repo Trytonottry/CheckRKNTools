@@ -28,3 +28,18 @@ Remaining:
 - docs/RELEASE-READINESS.md + ops docs (install/upgrade/backup/troubleshooting).
 - Tag v0.2.0 → release workflow publishes archives.
 - Production-like multi-network validation — requires operator infrastructure; document procedure.
+
+## 2026-12-17 — Verification results
+
+Done:
+- e2e.sh PASS (2 jobs completed, metrics verified); e2e_resume.sh PASS (SIGKILL resume + server restart).
+- DB upgrade v0.1.6→v0.2.0 PASS: migrations 005–009 applied, all seed rows preserved.
+- Backup/restore PASS: pg_dump -Fc → fresh DB → pg_restore, counts match.
+- Clean-install simulation PASS: packaged amd64 binaries (server+agent+ip_checker), fresh DB, auto-migrations, enroll, allowlist, job create→claim→execute→complete, verdict OK in DB.
+- Release archives: all 6 binaries (server/agent/ip_checker × amd64/arm64) build; arm64 ELF aarch64 verified; tar structure + SHA256SUMS flow matches release.yml.
+- Fixed: agent hostname allowlist check no longer requires each resolved IP allowlisted (CDN names); e2e scripts seed allowlist + target own agent.
+
+Commits on master: f841b72 (merge), 0fa5ac4 (e2e/agent fixes+ops docs), db5342c (README/status/RELEASE-READINESS).
+
+Not done (needs operator infra): clean-VM run of actual GitHub Release, multi-network production validation, sustained-load alerting.
+Next: tag v0.2.0 → release workflow publishes; then Stage 7 correlation or remaining roadmap items.
