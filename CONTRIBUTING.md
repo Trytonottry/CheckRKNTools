@@ -2,7 +2,7 @@
 
 Thank you for your interest in contributing to CheckRKNTools!
 
-CheckRKNTools is an open-source distributed network measurement and diagnostics platform. It helps investigate connectivity anomalies, network filtering, DPI interference, and differences between network vantage points.
+CheckRKNTools is a source-available distributed network measurement and diagnostics platform. It helps investigate connectivity anomalies, network filtering, DPI interference, and differences between network vantage points.
 
 The project is under active development. Contributions in software engineering, network measurement, testing, documentation, infrastructure, and research are welcome.
 
@@ -254,6 +254,8 @@ Check the project roadmap and open Issues for current priorities.
 
 ## License
 
-By contributing to CheckRKNTools, you agree that your contributions will be distributed under the project's MIT License.
+CheckRKNTools is source-available under the PolyForm Noncommercial License 1.0.0. Commercial use is not permitted without a separate written commercial license from the copyright holder. The license contains specific permitted-use categories for certain noncommercial organizations; read the full [LICENSE](LICENSE) before using or contributing. This is not an OSI-approved open-source license.
+
+By submitting a contribution, you confirm that you have the right to contribute it and agree to license that contribution under the project's PolyForm Noncommercial License 1.0.0. You retain copyright in your contribution. If you cannot agree to these terms, do not submit the contribution. The project maintainer may offer separate commercial licenses only for material for which the maintainer holds sufficient licensing rights.
 
 Thank you for helping improve CheckRKNTools!
