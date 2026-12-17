@@ -1,5 +1,7 @@
 # CheckRKNTools 🛡
 
+[English](README.md) · [Русский](README.ru.md)
+
 **An open-source distributed network measurement and diagnostics platform for investigating connectivity anomalies, network filtering, traffic throttling, and possible DPI interference.**
 
 A simple “reachable / unreachable” result is often insufficient. Network restrictions may affect different stages of TCP, TLS, and HTTP communication. CheckRKNTools collects repeatable measurements and compares observations from independent networks and agents.
@@ -263,11 +265,11 @@ The current `master` branch contains the distributed Server/Agent foundation, re
 | Target allowlists | Implemented (server + agent enforcement, default-deny) |
 | Dataset-to-measurement correlation | Planned (Stage 7) |
 | Nmap service inspection | Not implemented; gated on explicit authorization controls |
-| Production acceptance, upgrade and backup/restore drills | Partially verified (see docs/AI/WORK-LOG.md) |
+| v0.2.0 release, upgrade and logical backup/restore | Verified locally and in CI where applicable; production acceptance remains |
 
 The strategic roadmap is in [`docs/ROADMAP.md`](docs/ROADMAP.md). The implementation matrix is in [`docs/AI/IMPLEMENTATION-STATUS.md`](docs/AI/IMPLEMENTATION-STATUS.md), and the detailed near-term plan is in [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md).
 
-The roadmap separates dataset-based allowlist analysis from optional Nmap inspection. Nmap is a later, gated capability in the current roadmap and must not run against arbitrary traceroute hops or imported dataset entries.
+The roadmap separates dataset-to-measurement correlation from optional Nmap inspection. Nmap is a later, gated capability in the current roadmap and must not run against arbitrary traceroute hops or imported dataset entries.
 
 Current limitations include:
 
