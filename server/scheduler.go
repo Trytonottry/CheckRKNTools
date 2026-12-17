@@ -134,6 +134,17 @@ func enqueueDueScheduledJobs(ctx context.Context, store *db.TSDBStore, cfg serve
 }
 
 func scheduledBatchSpec(cfg serverConfig, targets []string) models.ScanJobSpec {
+	if strings.EqualFold(cfg.Scheduler.Kind, models.ProbeKindDNS) {
+		spec := dnsJobSpec(
+			cfg.Scheduler.Domain,
+			cfg.Scheduler.DNSQueryType,
+			cfg.Scheduler.DNSResolver,
+			cfg.Scheduler.Timeout,
+			cfg.Scheduler.RunTimeout,
+			cfg.Scheduler.DNSTCP,
+		)
+		return spec
+	}
 	spec := profileSpec(
 		cfg.Scheduler.Profile,
 		targets,

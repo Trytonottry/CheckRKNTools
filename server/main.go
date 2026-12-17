@@ -53,6 +53,11 @@ type serverConfig struct {
 		ThrottleSamples  int      `yaml:"throttle_samples"`
 		ThrottleInterval string   `yaml:"throttle_interval"`
 		RunTimeout       string   `yaml:"run_timeout"`
+		Kind             string   `yaml:"kind"`
+		DNSQueryName     string   `yaml:"dns_query_name"`
+		DNSQueryType     string   `yaml:"dns_query_type"`
+		DNSResolver      string   `yaml:"dns_resolver"`
+		DNSTCP           bool     `yaml:"dns_tcp"`
 	} `yaml:"job_scheduler"`
 	DatasetRefresh struct {
 		Enabled  bool     `yaml:"enabled"`
@@ -394,6 +399,11 @@ func runJobsAdminCommand(store *db.TSDBStore, args []string, configPath string) 
 		agentID := fs.String("agent-id", "", "Target agent UUID; empty means every active agent (see --any)")
 		filePath := fs.String("file", "", "File with public IP targets, one IP per line")
 		ipsText := fs.String("ips", "", "Comma-separated public IP targets")
+		kind := fs.String("kind", "tcp_tls", "Probe kind: tcp_tls or dns")
+		queryName := fs.String("query-name", "", "DNS query name (kind=dns)")
+		queryType := fs.String("query-type", "A", "DNS query type: A, AAAA, CNAME, NS, MX, TXT or SOA")
+		resolver := fs.String("resolver", "", "DNS resolver IP address (kind=dns)")
+		dnsTCP := fs.Bool("dns-tcp", false, "Force TCP transport for DNS queries")
 		profile := fs.String("profile", "quick", "Scan profile: quick, standard or full")
 		portsText := fs.String("ports", "443", "Comma-separated ports")
 		domain := fs.String("domain", "youtube.com", "SNI domain for DPI profiles")
@@ -408,16 +418,21 @@ func runJobsAdminCommand(store *db.TSDBStore, args []string, configPath string) 
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
-		targets, err := readJobTargets(*filePath, *ipsText)
-		if err != nil {
-			return err
+		var spec models.ScanJobSpec
+		if strings.EqualFold(*kind, models.ProbeKindDNS) {
+			spec = dnsJobSpec(*queryName, *queryType, *resolver, *timeout, *runTimeout, *dnsTCP)
+		} else {
+			targets, err := readJobTargets(*filePath, *ipsText)
+			if err != nil {
+				return err
+			}
+			ports, err := parseJobPorts(*portsText)
+			if err != nil {
+				return err
+			}
+			spec = profileSpec(*profile, targets, ports, *domain, *timeout, *workers, *runTimeout)
+			spec.ControlDomain, spec.SpeedURL, spec.SpeedControlURL = *controlDomain, *speedURL, *speedControlURL
 		}
-		ports, err := parseJobPorts(*portsText)
-		if err != nil {
-			return err
-		}
-		spec := profileSpec(*profile, targets, ports, *domain, *timeout, *workers, *runTimeout)
-		spec.ControlDomain, spec.SpeedURL, spec.SpeedControlURL = *controlDomain, *speedURL, *speedControlURL
 		agentIDs := []string{*agentID}
 		if *agentID == "" && !*anyAgent {
 			agents, err := store.ListAgents(context.Background())
@@ -446,7 +461,12 @@ func runJobsAdminCommand(store *db.TSDBStore, args []string, configPath string) 
 			if target == "" {
 				target = "next eligible active agent"
 			}
-			fmt.Printf("Scan job created: %s\nTargets: %d\nPorts: %v\nProfile: %s\nTarget agent: %s\n", jobID, len(targets), ports, spec.Profile, target)
+			if spec.EffectiveKind() == models.ProbeKindDNS {
+				fmt.Printf("DNS job created: %s\nQuery: %s %s via %s (tcp=%t)\nTarget agent: %s\n",
+					jobID, spec.DNSQueryName, spec.DNSQueryType, spec.DNSResolver, spec.DNSTCP, target)
+			} else {
+				fmt.Printf("Scan job created: %s\nTargets: %d\nPorts: %v\nProfile: %s\nTarget agent: %s\n", jobID, len(spec.Targets), spec.Ports, spec.Profile, target)
+			}
 		}
 		return nil
 	case "list":
@@ -544,6 +564,22 @@ func parseJobPorts(value string) ([]int, error) {
 		ports = append(ports, port)
 	}
 	return ports, nil
+}
+
+// dnsJobSpec builds a kind=dns ScanJobSpec for `jobs create --kind dns`.
+// The query name is the measured domain (allowlist-checked); the resolver is
+// an infrastructure endpoint recorded for provenance. Validation happens in
+// CreateScanJob -> spec.Validate, so this only assembles the fields.
+func dnsJobSpec(queryName, queryType, resolver, timeout, runTimeout string, useTCP bool) models.ScanJobSpec {
+	return models.ScanJobSpec{
+		Kind:         models.ProbeKindDNS,
+		DNSQueryName: strings.TrimSpace(queryName),
+		DNSQueryType: strings.ToUpper(strings.TrimSpace(queryType)),
+		DNSResolver:  strings.TrimSpace(resolver),
+		DNSTCP:       useTCP,
+		Timeout:      timeout,
+		RunTimeout:   runTimeout,
+	}
 }
 
 func profileSpec(profile string, targets []string, ports []int, domain, timeout string, workers int, runTimeout string) models.ScanJobSpec {

@@ -15,13 +15,12 @@ func TestObservationJSONRoundtrip(t *testing.T) {
 		Direction: "outbound",
 		StartedAt: time.Date(2024, 1, 15, 10, 0, 0, 0, time.UTC),
 		DNS: &DNSObservation{
-			Type:     "A",
-			Name:     "example.com",
-			Answer:   "93.184.216.34",
-			TTL:      3600,
-			Response: "NOERROR",
-			Resolver: "8.8.8.8",
-			TimingMs: 45,
+			Type:         "A",
+			Name:         "example.com",
+			Answers:      []DNSAnswer{{Name: "example.com", Type: "A", Value: "93.184.216.34", TTL: 300}},
+			ResponseCode: "NOERROR",
+			Resolver:     "8.8.8.8",
+			TimingMs:     10,
 		},
 	}
 
@@ -308,7 +307,7 @@ func TestObservationRequiresExactlyOnePayload(t *testing.T) {
 		t.Errorf("an observation with one payload must be valid: %v", err)
 	}
 
-	base.DNS = &DNSObservation{Type: "A", Name: "example.com", Answer: "93.184.216.34", Response: "NOERROR", Resolver: "8.8.8.8"}
+	base.DNS = &DNSObservation{Type: "A", Name: "example.com", Answers: []DNSAnswer{{Name: "example.com", Type: "A", Value: "93.184.216.34", TTL: 300}}, ResponseCode: "NOERROR", Resolver: "8.8.8.8", TimingMs: 10}
 	if err := base.Validate(); err == nil {
 		t.Error("an observation with two payloads must be invalid")
 	}

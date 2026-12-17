@@ -23,10 +23,24 @@ func TestScanJobSpecKindDefaultsToLegacyTCPTLS(t *testing.T) {
 
 func TestScanJobSpecRejectsUnknownKind(t *testing.T) {
 	spec := validJobSpec()
-	spec.Kind = "dns"
+	spec.Kind = "bogo"
 	err := spec.Validate()
 	if err == nil || !strings.Contains(err.Error(), "unsupported probe kind") {
 		t.Fatalf("unknown kind must be rejected, got %v", err)
+	}
+}
+
+func TestScanJobSpecAcceptsDNS(t *testing.T) {
+	spec := ScanJobSpec{
+		Kind:         ProbeKindDNS,
+		DNSQueryName: "example.com",
+		DNSQueryType: "A",
+		DNSResolver:  "8.8.8.8",
+		Timeout:      "3s",
+		RunTimeout:   "5m",
+	}
+	if err := spec.Validate(); err != nil {
+		t.Fatalf("valid DNS spec rejected: %v", err)
 	}
 }
 

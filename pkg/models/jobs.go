@@ -14,6 +14,7 @@ const (
 	MaxScanJobTargets = 10000
 	MaxScanJobPorts   = 32
 	MaxScanJobChecks  = 50000
+	MaxDNSRecords     = 100
 )
 
 // ScanJobSpec is an immutable, server-approved scan description delivered to an agent.
@@ -22,6 +23,11 @@ type ScanJobSpec struct {
 	// Kind selects the measurement. Empty means ProbeKindTCPTLS and is not
 	// serialized, so jobs created before the field existed are unchanged.
 	Kind             string   `json:"kind,omitempty"`
+	DNSQueryName     string   `json:"dns_query_name,omitempty"`
+	DNSQueryType     string   `json:"dns_query_type,omitempty"`
+	DNSResolver      string   `json:"dns_resolver,omitempty"`
+	DNSRecursion     bool     `json:"dns_recursion"`
+	DNSTCP           bool     `json:"dns_tcp"`
 	Profile          string   `json:"profile"`
 	Targets          []string `json:"targets"`
 	Ports            []int    `json:"ports"`
@@ -115,6 +121,35 @@ func ParseScanTarget(raw string) (string, error) {
 }
 
 func (s ScanJobSpec) Validate() error {
+	if s.EffectiveKind() == ProbeKindDNS {
+		if !validDNSName(s.DNSQueryName) {
+			return fmt.Errorf("dns_query_name must be a valid domain name")
+		}
+		if !validDNSQueryType(s.DNSQueryType) {
+			return fmt.Errorf("dns_query_type must be A, AAAA, CNAME, NS, MX, TXT or SOA")
+		}
+		resolver := net.ParseIP(strings.TrimSpace(s.DNSResolver))
+		if resolver == nil || resolver.IsUnspecified() || resolver.IsMulticast() || resolver.IsLinkLocalUnicast() {
+			return fmt.Errorf("dns_resolver must be a unicast IP address")
+		}
+		if len(s.Targets) != 0 || len(s.Ports) != 0 {
+			return fmt.Errorf("dns jobs must not set targets or ports")
+		}
+		// Timeout bounds the single query; RunTimeout bounds the job lease.
+		// Both are parsed by the agent before dispatch, so validate them here.
+		timeout, err := time.ParseDuration(s.Timeout)
+		if err != nil || timeout < 100*time.Millisecond || timeout > 30*time.Second {
+			return fmt.Errorf("timeout must be between 100ms and 30s")
+		}
+		runTimeout, err := time.ParseDuration(s.RunTimeout)
+		if err != nil || runTimeout < time.Minute || runTimeout > 45*time.Minute {
+			return fmt.Errorf("run_timeout must be between 1m and 45m")
+		}
+		return nil
+	}
+	if s.DNSQueryName != "" || s.DNSQueryType != "" || s.DNSResolver != "" || s.DNSRecursion || s.DNSTCP {
+		return fmt.Errorf("dns options require kind=dns")
+	}
 	if kind := s.EffectiveKind(); !IsKnownProbeKind(kind) {
 		return fmt.Errorf("unsupported probe kind %q", s.Kind)
 	}
@@ -221,6 +256,59 @@ func (s ScanJobSpec) Validate() error {
 	return nil
 }
 
+func validDNSName(name string) bool {
+	if len(name) == 0 || len(name) > 253 || strings.HasSuffix(name, ".") {
+		return false
+	}
+	for _, label := range strings.Split(name, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, r := range label {
+			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func validDNSQueryType(kind string) bool {
+	switch strings.ToUpper(kind) {
+	case "A", "AAAA", "CNAME", "NS", "MX", "TXT", "SOA":
+		return true
+	}
+	return false
+}
+
+func (s ScanJobSpec) validateDNSResults(results []ProbeResult) error {
+	if len(results) != 1 {
+		return fmt.Errorf("dns job requires exactly one result")
+	}
+	r := results[0]
+	resolver := net.ParseIP(strings.TrimSpace(s.DNSResolver))
+	if resolver == nil || r.IP != resolver.String() || r.Port != 53 {
+		return fmt.Errorf("dns result target does not match resolver:53")
+	}
+	if r.IsAlive || r.TotalMs < 0 || r.TotalMs > 120000 || len(r.Observations) != 1 {
+		return fmt.Errorf("dns result is incomplete or invalid")
+	}
+	o := r.Observations[0]
+	d := o.DNS
+	if o.Protocol != "dns" || d == nil || d.Type != strings.ToUpper(s.DNSQueryType) || !strings.EqualFold(d.Name, s.DNSQueryName) || d.Resolver != resolver.String() || d.TimingMs < 0 || len(d.Answers) > MaxDNSRecords {
+		return fmt.Errorf("dns observation does not match assigned query")
+	}
+	if d.Error == "" && d.ResponseCode == "" {
+		return fmt.Errorf("dns observation must record response code or error")
+	}
+	for _, a := range d.Answers {
+		if strings.TrimSpace(a.Name) == "" || strings.TrimSpace(a.Value) == "" || a.TTL < 0 {
+			return fmt.Errorf("dns answer is incomplete")
+		}
+	}
+	return nil
+}
+
 type scanResultKey struct {
 	ip   string
 	port int
@@ -232,6 +320,9 @@ type scanResultKey struct {
 func (s ScanJobSpec) ValidateResults(results []ProbeResult) error {
 	if err := s.Validate(); err != nil {
 		return fmt.Errorf("invalid job specification: %w", err)
+	}
+	if s.EffectiveKind() == ProbeKindDNS {
+		return s.validateDNSResults(results)
 	}
 	expected := make(map[scanResultKey]struct{})
 	for _, raw := range s.Targets {

@@ -12,6 +12,7 @@ import (
 // it, so agents that predate the field keep working.
 const (
 	ProbeKindTCPTLS = "tcp_tls"
+	ProbeKindDNS    = "dns"
 )
 
 // ObservationSchemaVersion is the layout version of results.observations.
@@ -21,6 +22,7 @@ const ObservationSchemaVersion = 1
 
 var knownProbeKinds = map[string]struct{}{
 	ProbeKindTCPTLS: {},
+	ProbeKindDNS:    {},
 }
 
 // IsKnownProbeKind reports whether this build can run, validate and store the
