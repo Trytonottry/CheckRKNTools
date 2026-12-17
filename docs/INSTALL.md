@@ -7,9 +7,9 @@ ports are needed on agents.
 ## Prerequisites
 
 - Linux amd64 or arm64.
-- PostgreSQL 14+ with the TimescaleDB extension available
+- PostgreSQL with a compatible TimescaleDB extension; the CI baseline is TimescaleDB on PostgreSQL 15. Validate other major versions separately
   (`CREATE EXTENSION timescaledb` must succeed for the database user).
-- Go 1.24+ only if building from source.
+- Go version specified in `go.mod` (currently Go 1.27.3) only if building from source.
 
 ## From a release archive
 
@@ -49,7 +49,7 @@ Verify and unpack:
 5. Verify: `curl http://127.0.0.1:8080/health` returns `{"status":"ok"}`.
 
 The server creates the schema automatically on first start (migrations
-001–009). Keep the API on loopback and terminate TLS at a reverse proxy.
+001–009 in v0.2.0). Keep the API on loopback and terminate TLS at a reverse proxy.
 
 ## Agent
 
