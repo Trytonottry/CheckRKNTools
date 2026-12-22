@@ -106,6 +106,17 @@ func parseDashboardFilters(r *http.Request) (dashboardFilters, error) {
 	default:
 		return dashboardFilters{}, errors.New("bucket must be one of: 15 minutes, 1 hour, 6 hours, 1 day")
 	}
+	duration := to.Sub(from)
+	maxBuckets := time.Duration(2000)
+	bucketDuration := map[string]time.Duration{
+		"15 minutes": 15 * time.Minute,
+		"1 hour": time.Hour,
+		"6 hours": 6 * time.Hour,
+		"1 day": 24 * time.Hour,
+	}[bucket]
+	if duration > maxBuckets*bucketDuration {
+		return dashboardFilters{}, errors.New("selected aggregation interval would exceed 2000 data points")
+	}
 	provider := strings.TrimSpace(q.Get("provider"))
 	if len(provider) > 128 {
 		return dashboardFilters{}, errors.New("provider filter is too long")
