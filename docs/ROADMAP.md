@@ -71,7 +71,7 @@ The following is based on the bounded static review recorded in `docs/AI/PROJECT
 - Independent-network deployment and sustained-load alert validation.
 - WAL/PITR configuration and restore drills.
 - Dataset-to-measurement correlation (Stage 7).
-- Typed TLS handshake metadata and forward DNS measurements; UDP/QUIC remain future probe kinds.
+- Typed TLS handshake metadata; UDP/QUIC remain future probe kinds.
 - Richer vantage analytics, retention/compression and production SLOs.
 
 ### Important status rule
