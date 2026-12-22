@@ -46,3 +46,14 @@ Apply request-rate limits at the reverse proxy before exposing the service publi
 ## Interpretation
 
 Verdicts are measurements and heuristics, not proof of intentional blocking. Time ranges use server-side receive timestamps. Provider suppression is a basic aggregation threshold, not a formal anonymity guarantee. Review publication policy and aggregation thresholds before advertising the portal as an anonymized dataset.
+
+
+## Provider-level vantage comparison
+
+`GET /api/v1/public/dashboard/comparison?range=24h|7d|30d` returns classified measurement aggregates grouped by the provider label recorded with each scan. It is intended for coarse comparison of outcomes across network vantage cohorts, not attribution of an individual connection.
+
+Privacy suppression is applied at two levels:
+- A provider cohort must contain at least three distinct non-null agent IDs in the selected period.
+- A provider/verdict bucket is returned only when at least three distinct agents contributed that verdict.
+
+The response contains provider label, verdict, distinct-agent count, measurement count and the verdict's share of classified measurements for that provider. It does not contain agent IDs, hostnames, source addresses, target addresses or raw observations. This threshold reduces small-cohort disclosure but is not a formal anonymity guarantee; provider labels and cohort sizes can still be identifying in sparse deployments.
