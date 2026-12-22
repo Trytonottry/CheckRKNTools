@@ -15,14 +15,29 @@ The public API is read-only. It does not expose agent identifiers, names, hostna
 
 The dashboard is embedded in the `checkrkn-server` binary and is served by the existing HTTP listener. No separate frontend runtime, database, or public database listener is required. The server applies restrictive browser security headers (CSP, frame denial, referrer policy and permissions policy). The stylesheet policy permits inline style attributes because the chart bars use measured widths; scripts remain restricted to same-origin files. Put the API listener behind a TLS reverse proxy and expose only HTTPS.
 
-Example Nginx location:
+Example Nginx configuration (place `limit_req_zone` in the `http` context):
 
 ```nginx
-location / {
-    proxy_pass http://127.0.0.1:8080;
-    proxy_set_header Host $host;
-    proxy_set_header X-Forwarded-Proto https;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+limit_req_zone $binary_remote_addr zone=dashboard_api:10m rate=5r/s;
+
+server {
+    listen 443 ssl http2;
+    server_name research.example.org;
+
+    location ^~ /api/v1/public/dashboard/ {
+        limit_req zone=dashboard_api burst=20 nodelay;
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
 }
 ```
 
