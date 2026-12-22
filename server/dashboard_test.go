@@ -91,7 +91,7 @@ func TestPublicDashboardTimeseriesAcceptsBoundedRange(t *testing.T) {
 		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
 	}
 	var got struct {
-		Range string                    `json:"range"`
+		Range string                     `json:"range"`
 		Items []db.PublicDashboardBucket `json:"items"`
 	}
 	if err := json.Unmarshal(response.Body.Bytes(), &got); err != nil {
