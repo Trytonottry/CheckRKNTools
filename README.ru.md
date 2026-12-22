@@ -243,7 +243,7 @@ Dashboard реализован в `master` и покрыт автоматиче�
 - Dataset ingestion, provenance, PostgreSQL snapshots, automatic refresh и diff реализованы; корреляция датасетов с измерениями (Stage 7) ещё не реализована.
 - Обучение ML-модели остаётся экспериментальным; метки, полученные из собственных вердиктов сканера, не являются независимой ground truth.
 
-Target allowlist: `docs/INSTALL.md` и `docs/RELEASE-READINESS.md`. Публичный Dashboard: `docs/PUBLIC-DASHBOARD.md`. Подробности архитектуры и статуса: [Architecture status](docs/ARCHITECTURE_AUDIT.md), [Module gap analysis](docs/MODULE_GAP_ANALYSIS.md), [Implementation plan](docs/IMPLEMENTATION_PLAN.md).
+Публичный сайт и Node.js gateway: `docs/WEB-DEPLOYMENT.md`. Публичный Dashboard и правила публикации данных: `docs/PUBLIC-DASHBOARD.md`. Target allowlist: `docs/INSTALL.md` и `docs/RELEASE-READINESS.md`. Подробности архитектуры и статуса: [Architecture status](docs/ARCHITECTURE_AUDIT.md), [Module gap analysis](docs/MODULE_GAP_ANALYSIS.md), [Implementation plan](docs/IMPLEMENTATION_PLAN.md).
 
 ## Участие в разработке
 
