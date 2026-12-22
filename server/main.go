@@ -218,6 +218,7 @@ func runServer(args []string) error {
 	mux.HandleFunc("POST /api/v1/agents/jobs/{jobID}/complete", app.handleJobComplete)
 	mux.HandleFunc("POST /api/v1/agents/jobs/{jobID}/fail", app.handleJobFail)
 	mux.HandleFunc("POST /api/v1/report", app.handleReport)
+	registerPublicDashboard(mux, app)
 
 	httpServer := &http.Server{
 		Addr:              cfg.Server.ListenAddr,
