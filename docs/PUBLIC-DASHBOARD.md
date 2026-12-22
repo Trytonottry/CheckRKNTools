@@ -13,7 +13,7 @@ The public API is read-only. It does not expose agent identifiers, names, hostna
 
 ## Deployment
 
-The dashboard is embedded in the `checkrkn-server` binary and is served by the existing HTTP listener. No separate frontend runtime, database, or public database listener is required. Put the API listener behind a TLS reverse proxy and expose only HTTPS.
+The dashboard is embedded in the `checkrkn-server` binary and is served by the existing HTTP listener. No separate frontend runtime, database, or public database listener is required. The server applies restrictive browser security headers (CSP, frame denial, referrer policy and permissions policy). The stylesheet policy permits inline style attributes because the chart bars use measured widths; scripts remain restricted to same-origin files. Put the API listener behind a TLS reverse proxy and expose only HTTPS.
 
 Example Nginx location:
 
