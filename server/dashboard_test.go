@@ -37,6 +37,25 @@ func (s *dashboardTestStore) PublicProviderComparison(context.Context, time.Time
 	return []db.PublicDashboardComparison{{Provider: "Example ISP", Verdict: "OK", Agents: 4, Measurements: 20, Share: 80}}, nil
 }
 
+func (s *dashboardTestStore) PublicDashboardAnalytics(context.Context, time.Time, time.Time, string, string) (db.PublicDashboardAnalytics, error) {
+	return db.PublicDashboardAnalytics{
+		Items: []db.PublicDashboardBucket{{Time: time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC), Results: 12, Anomalies: 2}},
+		Providers: []string{"Example ISP", "Other ISP"},
+	}, nil
+}
+
+func (s *dashboardTestStore) PublicDashboardVerdictsFiltered(context.Context, time.Time, time.Time, string) ([]db.PublicDashboardVerdict, error) {
+	return []db.PublicDashboardVerdict{{Verdict: "OK", Count: 10}}, nil
+}
+
+func (s *dashboardTestStore) PublicDashboardProvidersFiltered(context.Context, time.Time, time.Time, string) ([]db.PublicDashboardProvider, error) {
+	return []db.PublicDashboardProvider{{Provider: "Example ISP", Scans: 4}}, nil
+}
+
+func (s *dashboardTestStore) PublicDashboardComparisonFiltered(context.Context, time.Time, time.Time, string) ([]db.PublicDashboardComparison, error) {
+	return []db.PublicDashboardComparison{{Provider: "Example ISP", Verdict: "OK", Agents: 4, Measurements: 20, Share: 80}}, nil
+}
+
 func newDashboardTestAPI() (*api, *dashboardTestStore) {
 	store := &dashboardTestStore{
 		fakeRegistryStore: &fakeRegistryStore{},
@@ -163,5 +182,40 @@ func TestPublicDashboardProviderComparisonReturnsAggregatesOnly(t *testing.T) {
 	}
 	if len(got.Items) != 1 || got.Items[0].Agents != 4 || got.Items[0].Share != 80 {
 		t.Fatalf("unexpected comparison response: %+v", got)
+	}
+}
+
+func TestPublicDashboardAnalyticsAcceptsDateAndProviderFilters(t *testing.T) {
+	app, _ := newDashboardTestAPI()
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/public/dashboard/analytics?from=2026-12-01&to=2026-12-22&bucket=6+hours&provider=Example+ISP", nil)
+	response := httptest.NewRecorder()
+	app.handlePublicAnalytics(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+	var got db.PublicDashboardAnalytics
+	if err := json.Unmarshal(response.Body.Bytes(), &got); err != nil { t.Fatal(err) }
+	if len(got.Items) != 1 || got.Items[0].Results != 12 || len(got.Providers) != 2 {
+		t.Fatalf("unexpected analytics response: %+v", got)
+	}
+}
+
+func TestPublicDashboardAnalyticsRejectsInvalidOrUnboundedFilters(t *testing.T) {
+	cases := []string{
+		"from=2026-12-22&to=2026-12-01",
+		"from=2025-01-01&to=2026-12-22",
+		"from=2026-12-01&to=2026-12-22&bucket=1+minute",
+		"from=not-a-date&to=2026-12-22",
+	}
+	for _, query := range cases {
+		t.Run(query, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, "/api/v1/public/dashboard/analytics?"+query, nil)
+			response := httptest.NewRecorder()
+			app, _ := newDashboardTestAPI()
+			app.handlePublicAnalytics(response, request)
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want %d; body=%s", response.Code, http.StatusBadRequest, response.Body.String())
+			}
+		})
 	}
 }
