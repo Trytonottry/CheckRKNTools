@@ -224,21 +224,21 @@ func (s *TSDBStore) PublicProviderComparison(ctx context.Context, since time.Tim
 
 // PublicDashboardHeatmapCell is an aggregate count for a UTC weekday/hour cell.
 type PublicDashboardHeatmapCell struct {
-	Weekday    int   `json:"weekday"`
-	Hour       int   `json:"hour"`
-	Results    int64 `json:"results"`
-	Anomalies  int64 `json:"anomalies"`
+	Weekday	int	`json:"weekday"`
+	Hour	int	`json:"hour"`
+	Results	int64	`json:"results"`
+	Anomalies	int64	`json:"anomalies"`
 }
 
 // PublicDashboardProviderAnomalies summarizes anomaly volume and its leading
 // non-OK verdict for each provider, without exposing agent or target details.
 type PublicDashboardProviderAnomalies struct {
-	Provider       string  `json:"provider"`
-	Measurements   int64   `json:"measurements"`
-	Anomalies      int64   `json:"anomalies"`
-	AnomalyRate    float64 `json:"anomaly_rate_percent"`
-	TopVerdict     string  `json:"top_verdict"`
-	TopVerdictCount int64  `json:"top_verdict_count"`
+	Provider	string	`json:"provider"`
+	Measurements	int64	`json:"measurements"`
+	Anomalies	int64	`json:"anomalies"`
+	AnomalyRate	float64	`json:"anomaly_rate_percent"`
+	TopVerdict	string	`json:"top_verdict"`
+	TopVerdictCount	int64	`json:"top_verdict_count"`
 }
 
 func (s *TSDBStore) PublicDashboardHeatmap(ctx context.Context, from, to time.Time, provider string) ([]PublicDashboardHeatmapCell, error) {
