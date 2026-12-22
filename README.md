@@ -287,7 +287,7 @@ The current `master` branch contains the distributed Server/Agent foundation, re
 | Target allowlists | Implemented (server + agent enforcement, default-deny) |
 | Dataset-to-measurement correlation | Planned (Stage 7) |
 | Nmap service inspection | Not implemented; gated on explicit authorization controls |
-| v0.2.0 release, upgrade and logical backup/restore | Verified locally and in CI where applicable; production acceptance remains |
+| v0.2.1 release | Published; clean installation and lab acceptance remain |
 
 The strategic roadmap is in [`docs/ROADMAP.md`](docs/ROADMAP.md). The implementation matrix is in [`docs/AI/IMPLEMENTATION-STATUS.md`](docs/AI/IMPLEMENTATION-STATUS.md), and the detailed near-term plan is in [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md).
 
