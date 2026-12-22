@@ -78,7 +78,7 @@ func parseDashboardFilters(r *http.Request) (dashboardFilters, error) {
 	q := r.URL.Query()
 	fromText, toText := strings.TrimSpace(q.Get("from")), strings.TrimSpace(q.Get("to"))
 	if fromText == "" || toText == "" {
-		return dashboardFilters{}, errors.New("from and to are required (YYYY-MM-DD)")
+		return dashboardFilters{}, errors.New("from and to are required (YYYY-MM-DD or RFC3339)")
 	}
 	parseBound := func(value string, isEnd bool) (time.Time, error) {
 		if parsed, parseErr := time.Parse(time.RFC3339, value); parseErr == nil {
@@ -122,7 +122,7 @@ func parseDashboardFilters(r *http.Request) (dashboardFilters, error) {
 		return dashboardFilters{}, errors.New("bucket must be one of: 15 minutes, 1 hour, 6 hours, 1 day")
 	}
 	duration := to.Sub(from)
-	maxBuckets := time.Duration(2000)
+	maxBuckets := time.Duration(1998)
 	bucketDuration := map[string]time.Duration{
 		"15 minutes": 15 * time.Minute,
 		"1 hour":     time.Hour,
