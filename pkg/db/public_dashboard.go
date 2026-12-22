@@ -221,3 +221,183 @@ func (s *TSDBStore) PublicProviderComparison(ctx context.Context, since time.Tim
 	}
 	return out, nil
 }
+
+
+// PublicDashboardAnalytics contains only aggregate values and provider labels.
+// It is bounded by the requested time interval and never returns agent or target identifiers.
+type PublicDashboardAnalytics struct {
+	Items     []PublicDashboardBucket `json:"items"`
+	Providers []string                `json:"providers"`
+}
+
+func (s *TSDBStore) PublicDashboardAnalytics(ctx context.Context, from, to time.Time, bucket, provider string) (PublicDashboardAnalytics, error) {
+	var out PublicDashboardAnalytics
+	providerRows, err := s.pool.Query(ctx, `
+		SELECT source_provider_label
+		FROM scans
+		WHERE time >= $1 AND time < $2
+		  AND agent_id IS NOT NULL
+		  AND source_provider_label <> ''
+		GROUP BY source_provider_label
+		ORDER BY source_provider_label
+		LIMIT 100
+	`, from, to)
+	if err != nil {
+		return out, fmt.Errorf("query public dashboard provider options: %w", err)
+	}
+	out.Providers = make([]string, 0)
+	for providerRows.Next() {
+		var name string
+		if err := providerRows.Scan(&name); err != nil {
+			providerRows.Close()
+			return out, fmt.Errorf("scan public dashboard provider option: %w", err)
+		}
+		out.Providers = append(out.Providers, name)
+	}
+	if err := providerRows.Err(); err != nil {
+		providerRows.Close()
+		return out, fmt.Errorf("iterate public dashboard provider options: %w", err)
+	}
+	providerRows.Close()
+
+	rows, err := s.pool.Query(ctx, `
+		SELECT time_bucket($1::interval, r.time) AS bucket,
+		       COUNT(*) AS results,
+		       COUNT(*) FILTER (WHERE r.verdict <> '' AND r.verdict <> 'OK') AS anomalies
+		FROM results r
+		JOIN scans s ON s.id = r.scan_id
+		WHERE r.time >= $2 AND r.time < $3
+		  AND s.agent_id IS NOT NULL
+		  AND ($4 = '' OR s.source_provider_label = $4)
+		GROUP BY bucket
+		ORDER BY bucket
+		LIMIT 2000
+	`, bucket, from, to, provider)
+	if err != nil {
+		return out, fmt.Errorf("query public dashboard analytics: %w", err)
+	}
+	defer rows.Close()
+	out.Items = make([]PublicDashboardBucket, 0)
+	for rows.Next() {
+		var item PublicDashboardBucket
+		if err := rows.Scan(&item.Time, &item.Results, &item.Anomalies); err != nil {
+			return out, fmt.Errorf("scan public dashboard analytics: %w", err)
+		}
+		out.Items = append(out.Items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return out, fmt.Errorf("iterate public dashboard analytics: %w", err)
+	}
+	return out, nil
+}
+
+func (s *TSDBStore) PublicDashboardVerdictsFiltered(ctx context.Context, from, to time.Time, provider string) ([]PublicDashboardVerdict, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT r.verdict, COUNT(*)
+		FROM results r
+		JOIN scans s ON s.id = r.scan_id
+		WHERE r.time >= $1 AND r.time < $2
+		  AND r.verdict <> ''
+		  AND s.agent_id IS NOT NULL
+		  AND ($3 = '' OR s.source_provider_label = $3)
+		GROUP BY r.verdict
+		ORDER BY COUNT(*) DESC, r.verdict
+		LIMIT 20
+	`, from, to, provider)
+	if err != nil {
+		return nil, fmt.Errorf("query filtered public dashboard verdicts: %w", err)
+	}
+	defer rows.Close()
+	out := make([]PublicDashboardVerdict, 0)
+	for rows.Next() {
+		var item PublicDashboardVerdict
+		if err := rows.Scan(&item.Verdict, &item.Count); err != nil {
+			return nil, fmt.Errorf("scan filtered public dashboard verdict: %w", err)
+		}
+		out = append(out, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate filtered public dashboard verdicts: %w", err)
+	}
+	return out, nil
+}
+
+func (s *TSDBStore) PublicDashboardProvidersFiltered(ctx context.Context, from, to time.Time, provider string) ([]PublicDashboardProvider, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT source_provider_label, COUNT(*)
+		FROM scans
+		WHERE time >= $1 AND time < $2
+		  AND source_provider_label <> ''
+		  AND agent_id IS NOT NULL
+		  AND ($3 = '' OR source_provider_label = $3)
+		GROUP BY source_provider_label
+		ORDER BY COUNT(*) DESC, source_provider_label
+		LIMIT 100
+	`, from, to, provider)
+	if err != nil {
+		return nil, fmt.Errorf("query filtered public dashboard providers: %w", err)
+	}
+	defer rows.Close()
+	out := make([]PublicDashboardProvider, 0)
+	for rows.Next() {
+		var item PublicDashboardProvider
+		if err := rows.Scan(&item.Provider, &item.Scans); err != nil {
+			return nil, fmt.Errorf("scan filtered public dashboard provider: %w", err)
+		}
+		out = append(out, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate filtered public dashboard providers: %w", err)
+	}
+	return out, nil
+}
+
+func (s *TSDBStore) PublicDashboardComparisonFiltered(ctx context.Context, from, to time.Time, provider string) ([]PublicDashboardComparison, error) {
+	rows, err := s.pool.Query(ctx, `
+		WITH provider_totals AS (
+			SELECT s.source_provider_label AS provider, COUNT(*) AS total
+			FROM scans s
+			JOIN results r ON r.scan_id = s.id
+			WHERE s.time >= $1 AND s.time < $2
+			  AND s.agent_id IS NOT NULL
+			  AND s.source_provider_label <> ''
+			  AND r.verdict <> ''
+			  AND ($3 = '' OR s.source_provider_label = $3)
+			GROUP BY s.source_provider_label
+		),
+		provider_verdicts AS (
+			SELECT s.source_provider_label AS provider, r.verdict,
+			       COUNT(DISTINCT s.agent_id) AS agents, COUNT(*) AS measurements
+			FROM scans s
+			JOIN results r ON r.scan_id = s.id
+			WHERE s.time >= $1 AND s.time < $2
+			  AND s.agent_id IS NOT NULL
+			  AND s.source_provider_label <> ''
+			  AND r.verdict <> ''
+			  AND ($3 = '' OR s.source_provider_label = $3)
+			GROUP BY s.source_provider_label, r.verdict
+		)
+		SELECT pv.provider, pv.verdict, pv.agents, pv.measurements,
+		       ROUND(pv.measurements * 100.0 / NULLIF(pt.total, 0), 1)
+		FROM provider_verdicts pv
+		JOIN provider_totals pt ON pt.provider = pv.provider
+		ORDER BY pv.provider, pv.measurements DESC, pv.verdict
+		LIMIT 500
+	`, from, to, provider)
+	if err != nil {
+		return nil, fmt.Errorf("query filtered public provider comparison: %w", err)
+	}
+	defer rows.Close()
+	out := make([]PublicDashboardComparison, 0)
+	for rows.Next() {
+		var item PublicDashboardComparison
+		if err := rows.Scan(&item.Provider, &item.Verdict, &item.Agents, &item.Measurements, &item.Share); err != nil {
+			return nil, fmt.Errorf("scan filtered public provider comparison: %w", err)
+		}
+		out = append(out, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate filtered public provider comparison: %w", err)
+	}
+	return out, nil
+}
