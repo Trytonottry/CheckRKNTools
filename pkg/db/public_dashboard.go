@@ -260,16 +260,30 @@ func (s *TSDBStore) PublicDashboardAnalytics(ctx context.Context, from, to time.
 	providerRows.Close()
 
 	rows, err := s.pool.Query(ctx, `
-		SELECT time_bucket($1::interval, r.time) AS bucket,
-		       COUNT(*) AS results,
-		       COUNT(*) FILTER (WHERE r.verdict <> '' AND r.verdict <> 'OK') AS anomalies
-		FROM results r
-		JOIN scans s ON s.id = r.scan_id
-		WHERE r.time >= $2 AND r.time < $3
-		  AND s.agent_id IS NOT NULL
-		  AND ($4 = '' OR s.source_provider_label = $4)
-		GROUP BY bucket
-		ORDER BY bucket
+		WITH buckets AS (
+			SELECT generate_series(
+				time_bucket($1::interval, $2::timestamptz),
+				time_bucket($1::interval, $3::timestamptz - INTERVAL '1 microsecond'),
+				$1::interval
+			) AS bucket
+		),
+		measurements AS (
+			SELECT time_bucket($1::interval, r.time) AS bucket,
+			       COUNT(*) AS results,
+			       COUNT(*) FILTER (WHERE r.verdict <> '' AND r.verdict <> 'OK') AS anomalies
+			FROM results r
+			JOIN scans s ON s.id = r.scan_id
+			WHERE r.time >= $2 AND r.time < $3
+			  AND s.agent_id IS NOT NULL
+			  AND ($4 = '' OR s.source_provider_label = $4)
+			GROUP BY bucket
+		)
+		SELECT b.bucket,
+		       COALESCE(m.results, 0),
+		       COALESCE(m.anomalies, 0)
+		FROM buckets b
+		LEFT JOIN measurements m ON m.bucket = b.bucket
+		ORDER BY b.bucket
 		LIMIT 2000
 	`, bucket, from, to, provider)
 	if err != nil {
