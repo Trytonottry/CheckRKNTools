@@ -163,3 +163,15 @@ If the proxy is behind another proxy or NAT, configure trusted client-IP handlin
 ## Interpretation
 
 All displayed verdicts are measurements or heuristics. A timeout, DNS error, provider-level correlation or classifier result is not proof of intentional blocking. Time ranges use server-side measurement/receive timestamps as implemented by the API. Public aggregate data should be treated as research telemetry, not a privacy-preserving or authoritative censorship registry.
+
+
+## Extended temporal and provider analytics
+
+The public dashboard also exposes two filtered aggregate endpoints:
+
+| Endpoint | Data |
+| --- | --- |
+| `GET /api/v1/public/dashboard/analytics/heatmap?from=...&to=...&provider=...` | A fixed 7×24 grid of measurement and anomaly counts by UTC weekday/hour. Empty cells are returned as zeroes. |
+| `GET /api/v1/public/dashboard/analytics/provider-anomalies?from=...&to=...&provider=...` | Per-provider measurement count, non-OK anomaly count, anomaly percentage and most frequent non-OK verdict. |
+
+Both endpoints use the same validated date/time and provider filters as the time-series analytics. Heatmap dimensions are fixed at 168 cells. Provider anomaly output is capped at 100 provider groups. A non-OK verdict is an analytical anomaly category, not proof of intentional blocking. These endpoints return aggregates and provider labels only; they do not return agent IDs, hostnames, target addresses or raw observations. The dashboard explicitly uses UTC for weekday/hour grouping.
