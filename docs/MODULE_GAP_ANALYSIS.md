@@ -1,6 +1,6 @@
 # Module gap analysis
 
-**Baseline:** `master` at `4eaaf63c34351acacb6a0f11930fb9b6989110fc` (2026-12-17), release `v0.2.0`.
+**Baseline:** `master` code at `f29e2c2200e63e206f1911c72043dab7c83f6a58` (2026-12-22), latest published release `v0.2.0`; CI #217 passed.
 
 This document lists remaining engineering gaps. Completed features are not repeated as future work.
 
@@ -13,7 +13,7 @@ This document lists remaining engineering gaps. Completed features are not repea
 | Recovery | JSONL journal/spool, retries, resume/redelivery | Non-Linux descendant-process guarantee differs from Linux |
 | Persistence | Atomic report/job completion, TimescaleDB | Retention/compression, WAL/PITR and production restore drills |
 | Observability | Prometheus metrics, Grafana dashboards | Sustained-load alert validation and SLOs |
-| Vantage comparison | Basic DB/server/bot comparison | Sample sufficiency, freshness, percentiles and observation drill-down |
+| Vantage comparison | Basic DB/server/bot comparison and public aggregate dashboard | Sample sufficiency beyond the current three-agent suppression, freshness, percentiles and observation drill-down |
 
 ## 2. Dataset pipeline
 
@@ -52,17 +52,18 @@ Important boundary: domain rules authorize the hostname. Resolved CDN addresses 
 | TLS | Handshake outcomes and client-profile comparisons | Typed TLS version, cipher, certificate and ALPN extraction |
 | HTTP | Status/block-page checks; typed HTTP observation when status is returned | Redirect chain and carefully selected response metadata |
 | Throughput | Run-level controlled test/control heuristic | Controlled project-owned endpoints and richer transfer telemetry |
-| DNS | Reverse-DNS enrichment only | Forward DNS probes, resolver comparison, RCODE, answers, TTL and timing |
+| DNS | Distributed forward DNS job with UDP/TCP, TC fallback and typed observation | Multi-resolver comparison and richer DNS analytics; no standalone DNS liveness verdict |
 | UDP | No general distributed probe | Bounded protocol-specific measurements |
 | QUIC/HTTP3 | Not implemented | Requires UDP foundation and dedicated capability/observation tests |
 | Nmap | Not implemented | Gated, opt-in service inspection only for explicitly authorized targets |
 
-Only `tcp_tls` is currently registered as a distributed probe kind. Typed model structs for other protocols do not imply executable probes.
+`tcp_tls` and `dns` are registered distributed probe kinds. UDP and QUIC/HTTP3 remain unimplemented as separate distributed probe kinds; typed model structs alone do not imply executable probes.
 
 ## 5. Analytics and operations
 
 Remaining analytics:
 - Stage 7 dataset-to-measurement correlation;
+- Public dashboard operator acceptance (real DB preview, privacy review, SQL plans/latency and eventual TLS/rate-limited deployment);
 - sample counts, median/p95 and freshness indicators;
 - explicit missing/insufficient vantage signals;
 - links from derived verdicts to raw observations and methodology version.
@@ -89,7 +90,7 @@ Nmap must never run automatically against traceroute hops, imported datasets or 
 3. Validate two or more agents on independent networks through the intended TLS reverse proxy.
 4. Validate sustained-load metrics/alerts and define operational SLOs.
 5. Configure WAL/PITR only when the operator's recovery objectives and infrastructure are defined.
-6. Evaluate TLS metadata, DNS and other probe expansion as separate scoped increments.
+6. Evaluate typed TLS metadata and remaining probe expansion as separate scoped increments.
 7. Keep Nmap gated until path diagnostics and explicit authorization workflows are mature.
 
 Avoid new infrastructure dependencies unless measured requirements justify them.
