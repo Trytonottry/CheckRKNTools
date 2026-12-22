@@ -134,7 +134,6 @@ func (a *api) handlePublicProviders(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"items": result})
 }
 
-
 func (a *api) handlePublicProviderComparison(w http.ResponseWriter, r *http.Request) {
 	store, ok := a.publicStore(w)
 	if !ok {
