@@ -140,3 +140,73 @@ func (s *TSDBStore) PublicProviders(ctx context.Context, since time.Time) ([]Pub
 	}
 	return out, nil
 }
+
+
+// PublicDashboardComparison describes provider-level verdict aggregates. A
+// provider/verdict pair is returned only when at least three distinct agents
+// contributed measurements to that pair.
+type PublicDashboardComparison struct {
+	Provider     string  `json:"provider"`
+	Verdict      string  `json:"verdict"`
+	Agents       int64   `json:"agents"`
+	Measurements int64   `json:"measurements"`
+	Share        float64 `json:"share_percent"`
+}
+
+// PublicProviderComparison compares classified outcomes across provider
+// cohorts without exposing agent identifiers, source addresses or targets.
+func (s *TSDBStore) PublicProviderComparison(ctx context.Context, since time.Time) ([]PublicDashboardComparison, error) {
+	rows, err := s.pool.Query(ctx, `
+		WITH eligible_providers AS (
+			SELECT source_provider_label AS provider
+			FROM scans
+			WHERE time >= $1
+			  AND source_provider_label <> ''
+			  AND agent_id IS NOT NULL
+			GROUP BY source_provider_label
+			HAVING COUNT(DISTINCT agent_id) >= 3
+		),
+		provider_totals AS (
+			SELECT s.source_provider_label AS provider, COUNT(*) AS total
+			FROM scans s
+			JOIN eligible_providers ep ON ep.provider = s.source_provider_label
+			JOIN results r ON r.scan_id = s.id
+			WHERE s.time >= $1 AND r.verdict <> ''
+			GROUP BY s.source_provider_label
+		),
+		provider_verdicts AS (
+			SELECT s.source_provider_label AS provider, r.verdict,
+			       COUNT(DISTINCT s.agent_id) AS agents, COUNT(*) AS measurements
+			FROM scans s
+			JOIN eligible_providers ep ON ep.provider = s.source_provider_label
+			JOIN results r ON r.scan_id = s.id
+			WHERE s.time >= $1
+			  AND s.agent_id IS NOT NULL
+			  AND r.verdict <> ''
+			GROUP BY s.source_provider_label, r.verdict
+			HAVING COUNT(DISTINCT s.agent_id) >= 3
+		)
+		SELECT pv.provider, pv.verdict, pv.agents, pv.measurements,
+		       ROUND(pv.measurements * 100.0 / NULLIF(pt.total, 0), 1)
+		FROM provider_verdicts pv
+		JOIN provider_totals pt ON pt.provider = pv.provider
+		ORDER BY pv.provider, pv.measurements DESC, pv.verdict
+		LIMIT 100
+	`, since)
+	if err != nil {
+		return nil, fmt.Errorf("query public provider comparison: %w", err)
+	}
+	defer rows.Close()
+	out := make([]PublicDashboardComparison, 0)
+	for rows.Next() {
+		var item PublicDashboardComparison
+		if err := rows.Scan(&item.Provider, &item.Verdict, &item.Agents, &item.Measurements, &item.Share); err != nil {
+			return nil, fmt.Errorf("scan public provider comparison: %w", err)
+		}
+		out = append(out, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate public provider comparison: %w", err)
+	}
+	return out, nil
+}
