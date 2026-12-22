@@ -193,7 +193,7 @@ SNI checks run on port 443. HTTP block-page checks run on ports 80 and 443.
 
 Scan results retain the agent-side measurement timestamp (`observed_at`), methodology version (`methodology_version`), and a JSONB observation envelope. Typed TCP and HTTP observations are emitted by the scanner; the distributed DNS executor emits typed DNS observations. All are validated by the report model and persisted in the existing JSONB observation envelope. TLS handshake metadata (version, cipher suite, ALPN) is not yet emitted as a typed TLS observation.
 
-Agent capability negotiation is implemented: agents advertise supported probe kinds, the server stores normalized capabilities, and job claims are filtered accordingly. The only currently registered distributed probe kind is `tcp_tls`; model types for other protocols do not mean those probes are implemented.
+Agent capability negotiation is implemented: agents advertise supported probe kinds, the server stores normalized capabilities, and job claims are filtered accordingly. The currently implemented distributed probe kinds are `tcp_tls` and `dns`; model types for other protocols do not mean those probes are implemented.
 
 ## Throughput measurements
 
@@ -303,8 +303,13 @@ Current limitations include:
 - The public Dashboard is implemented but has not yet been validated against the operator's production database or exposed publicly.
 - Clean-VM installation from the published archives, multi-network production validation, sustained-load alerting, and WAL/PITR remain operator-infrastructure tasks.
 
+## System requirements
+
+See [System Requirements](docs/SYSTEM-REQUIREMENTS.md) for role-specific OS, CPU, memory, storage, database and network requirements, including clearly labeled sizing estimates.
+
 ## Operations
 
+- [System requirements](docs/SYSTEM-REQUIREMENTS.md) — Server, Agent and database sizing
 - [Installation](docs/INSTALL.md) — release archives, server/agent setup, allowlist
 - [Upgrade](docs/UPGRADE.md) — rolling upgrades, migration behavior, compatibility
 - [Backup and restore](docs/BACKUP-RESTORE.md) — pg_dump procedure, verified restore steps
