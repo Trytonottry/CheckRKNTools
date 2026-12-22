@@ -1,6 +1,6 @@
 # Implementation queue
 
-**Baseline:** master at 8302745010c5b3475190edcb3b83ca8dce3e715d; latest published release v0.2.0.  
+**Baseline:** master at f29e2c2200e63e206f1911c72043dab7c83f6a58 (2026-12-22); latest published release v0.2.0; CI #217 passed.  
 **Status source:** IMPLEMENTATION-STATUS.md and ../IMPLEMENTATION_PLAN.md.  
 **Rule:** one dependency chain at a time; no reopening completed work without new evidence.
 
@@ -17,9 +17,23 @@
 - Target allowlist (Stage 3): pkg/allowlist, migration 009, server and agent enforcement, CLI and tests.
 - Distributed DNS job kind: DNS query validation, resolver configuration, UDP/TCP executor, TC fallback, typed DNS observation, report validation, CLI and scheduler integration.
 - Grafana startup race fixed by disabling automatic updates of preinstalled plugins in Compose; master CI deployment-stack validation passed.
+- Public research dashboard embedded in checkrkn-server: overview, time series, verdict distribution, provider aggregates and provider comparison; aggregate-only API, 30-second polling, security headers and small-cohort suppression. CI #217 passed; operator DB preview is pending.
 - v0.2.0 release published. DNS and Grafana fixes are post-v0.2.0 changes and are intended for v0.2.1.
 
 ## Immediate operator acceptance
+
+### Public dashboard
+
+Before public exposure, validate the dashboard against a disposable/backup copy of the operator's database:
+1. Build the server from the CI-green master and bind it to loopback.
+2. Open the embedded UI locally or through an SSH tunnel.
+3. Exercise all aggregate endpoints for 24h, 7d and 30d; verify invalid ranges return 400.
+4. Inspect responses for agent identifiers, hostnames, source/target IPs, raw observations, job specs and credentials.
+5. Confirm small cohorts are suppressed and empty/sparse data renders safely.
+6. Record DB version, commit, test output, representative aggregate counts and query latency.
+7. Keep the listener private; TLS and rate limiting are required before internet exposure.
+
+### Distributed DNS
 
 Before expanding the feature scope, validate DNS on the operator's current lab:
 1. Create a DNS job against an explicitly authorized query name and a known resolver.
