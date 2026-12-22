@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -35,5 +36,89 @@ func TestPublicDashboardQueries(t *testing.T) {
 	}
 	if _, err := store.PublicProviderComparison(ctx, time.Now().Add(-24*time.Hour)); err != nil {
 		t.Fatalf("PublicProviderComparison: %v", err)
+	}
+}
+
+
+// TestPublicDashboardSuppressesSmallAgentCohorts verifies that public time
+// buckets and verdict groups are omitted unless three distinct agents
+// contributed measurements. It runs only against the dedicated TEST_DB_URL.
+func TestPublicDashboardSuppressesSmallAgentCohorts(t *testing.T) {
+	url := os.Getenv("TEST_DB_URL")
+	if url == "" {
+		t.Skip("TEST_DB_URL is not set")
+	}
+	store, err := NewTSDBStore(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	fixtureTime := time.Now().UTC().Add(24 * time.Hour)
+	provider := fmt.Sprintf("dashboard-privacy-test-%d", time.Now().UnixNano())
+	agentIDs := make([]string, 0, 5)
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cleanupCancel()
+		_, _ = store.pool.Exec(cleanupCtx, `DELETE FROM scans WHERE source_provider_label = $1`, provider)
+		for _, id := range agentIDs {
+			_, _ = store.pool.Exec(cleanupCtx, `DELETE FROM agents WHERE id = $1`, id)
+		}
+	})
+
+	insertMeasurement := func(verdict string, at time.Time) {
+		t.Helper()
+		id, err := newUUID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		hash := hashSecret(id)
+		if _, err := store.pool.Exec(ctx,
+			`INSERT INTO agents (id, name, token_hash) VALUES ($1, $2, $3)`,
+			id, "dashboard-privacy-"+id, hash[:]); err != nil {
+			t.Fatal(err)
+		}
+		agentIDs = append(agentIDs, id)
+
+		var scanID int64
+		if err := store.pool.QueryRow(ctx, `
+			INSERT INTO scans (time, agent_id, source_provider_label)
+			VALUES ($1, $2, $3) RETURNING id
+		`, at, id, provider).Scan(&scanID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.pool.Exec(ctx, `
+			INSERT INTO results (time, scan_id, ip, port, verdict)
+			VALUES ($1, $2, '198.51.100.250', 443, $3)
+		`, at, scanID, verdict); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for range 3 {
+		insertMeasurement("TEST_PUBLIC_VISIBLE", fixtureTime)
+	}
+	for range 2 {
+		insertMeasurement("TEST_PUBLIC_HIDDEN", fixtureTime.Add(2*time.Hour))
+	}
+
+	since := fixtureTime.Add(-time.Minute)
+	buckets, err := store.PublicTimeseries(ctx, since, "1 hour")
+	if err != nil {
+		t.Fatalf("PublicTimeseries: %v", err)
+	}
+	if len(buckets) != 1 || buckets[0].Results != 3 {
+		t.Fatalf("expected only the three-agent time bucket, got: %+v", buckets)
+	}
+
+	verdicts, err := store.PublicVerdicts(ctx, since)
+	if err != nil {
+		t.Fatalf("PublicVerdicts: %v", err)
+	}
+	if len(verdicts) != 1 || verdicts[0].Verdict != "TEST_PUBLIC_VISIBLE" || verdicts[0].Count != 3 {
+		t.Fatalf("expected only the three-agent verdict group, got: %+v", verdicts)
 	}
 }
