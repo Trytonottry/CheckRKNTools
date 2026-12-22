@@ -34,7 +34,7 @@ const messages = {
     unavailable: "Dashboard data is temporarily unavailable. Retry shortly.",
     comparisonUnavailable: "Provider comparison is temporarily unavailable.",
     updated: "UPDATED", measurementsShort: "measurements", agentsShort: "agents",
-    switchToRussian: "Switch language to Russian", switchToEnglish: "Switch language to English"
+    temporalPatterns: "TEMPORAL PATTERNS", activityHeatmap: "Activity by weekday and hour", heatmapTimezone: "UTC", lessActivity: "Less", moreActivity: "More", heatmapNote: "Cells show measurement counts aggregated by UTC weekday and hour for the selected period and provider.", providerAnomaliesTitle: "Anomaly statistics by provider", providerAnomaliesNote: "Non-OK verdicts", providerAnomalyDefinition: "Anomaly rate = non-OK measurements / all measurements. Leading verdict is the most frequent non-OK category.", weekdayNames: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], hourLabel: "Hour", providerColumn: "Provider", measurementsColumn: "Measurements", anomaliesColumn: "Anomalies", anomalyRateColumn: "Anomaly rate", leadingVerdictColumn: "Leading verdict",    switchToRussian: "Switch language to Russian", switchToEnglish: "Switch language to English"
   },
   ru: {
     portal: "ПУБЛИЧНЫЙ ИССЛЕДОВАТЕЛЬСКИЙ ПОРТАЛ", publicData: "ПУБЛИЧНЫЕ ДАННЫЕ", loading: "Загрузка…",
@@ -68,7 +68,7 @@ const messages = {
     unavailable: "Данные панели временно недоступны. Повторите попытку позже.",
     comparisonUnavailable: "Сравнение провайдеров временно недоступно.",
     updated: "ОБНОВЛЕНО", measurementsShort: "измерений", agentsShort: "агентов",
-    switchToRussian: "Переключить язык на русский", switchToEnglish: "Switch language to English"
+    temporalPatterns: "ВРЕМЕННЫЕ ЗАКОНОМЕРНОСТИ", activityHeatmap: "Активность по дням недели и часам", heatmapTimezone: "UTC", lessActivity: "Меньше", moreActivity: "Больше", heatmapNote: "Ячейки показывают количество измерений по дню недели и часу UTC за выбранный период и провайдера.", providerAnomaliesTitle: "Статистика аномалий по провайдерам", providerAnomaliesNote: "Вердикты, отличные от OK", providerAnomalyDefinition: "Доля аномалий = измерения с вердиктом, отличным от OK / все измерения. Основной вердикт — самая частая категория аномалий.", weekdayNames: ["Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"], hourLabel: "Час", providerColumn: "Провайдер", measurementsColumn: "Измерения", anomaliesColumn: "Аномалии", anomalyRateColumn: "Доля аномалий", leadingVerdictColumn: "Основной вердикт",    switchToRussian: "Переключить язык на русский", switchToEnglish: "Switch language to English"
   }
 };
 
@@ -189,6 +189,49 @@ function renderAnomalyRate(items) {
     '% max</strong><span>' + safe(new Date(rates[rates.length-1].time).toLocaleString(locale)) + '</span></div>';
 }
 
+function renderActivityHeatmap(items) {
+  const root = document.getElementById("activity-heatmap");
+  if (!items.length) { root.innerHTML = emptyMessage("noMeasurements"); return; }
+  const cells = new Map(items.map(item => [Number(item.weekday) * 24 + Number(item.hour), item]));
+  const max = Math.max(1, ...items.map(item => Number(item.results)));
+  const locale = language === "ru" ? "ru-RU" : "en-US";
+  const weekdayNames = t("weekdayNames");
+  let markup = '<div class="heatmap-grid"><div class="heatmap-corner">' + safe(t("hourLabel")) + '</div>';
+  for (let hour = 0; hour < 24; hour++) {
+    markup += '<div class="heatmap-hour">' + (hour % 3 === 0 ? String(hour).padStart(2, "0") : "") + '</div>';
+  }
+  for (let day = 0; day < 7; day++) {
+    markup += '<div class="heatmap-day">' + safe(weekdayNames[day]) + '</div>';
+    for (let hour = 0; hour < 24; hour++) {
+      const item = cells.get(day * 24 + hour) || {results: 0, anomalies: 0};
+      const count = Number(item.results);
+      const rate = count ? Number(item.anomalies) / count * 100 : 0;
+      const level = count === 0 ? 0 : Math.min(4, Math.max(1, Math.ceil(count / max * 4)));
+      const title = weekdayNames[day] + " " + String(hour).padStart(2, "0") + ":00 UTC · " +
+        number(count) + " " + t("measurementsShort") + " · " +
+        number(item.anomalies) + " " + t("anomalies") + " (" +
+        new Intl.NumberFormat(locale, {maximumFractionDigits: 1}).format(rate) + "%)";
+      markup += '<div class="heatmap-cell heat-level-' + level + '" title="' + safe(title) + '" aria-label="' + safe(title) + '"></div>';
+    }
+  }
+  root.innerHTML = markup + '</div>';
+}
+
+function renderProviderAnomalies(items) {
+  const root = document.getElementById("provider-anomalies");
+  if (!items.length) { root.innerHTML = emptyMessage("noProviderMeasurements"); return; }
+  const rows = items.map(item => '<tr><th scope="row">' + safe(item.provider) + '</th>' +
+    '<td>' + number(item.measurements) + '</td><td>' + number(item.anomalies) + '</td>' +
+    '<td><div class="anomaly-rate-cell"><span>' + Number(item.anomaly_rate_percent).toFixed(2) + '%</span>' +
+    '<div class="bar-track"><div class="bar-fill anomaly-fill" style="width:' + Math.max(0, Math.min(100, Number(item.anomaly_rate_percent))) + '%"></div></div></div></td>' +
+    '<td><span class="verdict-name">' + safe(item.top_verdict || "—") + '</span>' +
+    (Number(item.top_verdict_count) ? '<small>' + number(item.top_verdict_count) + '×</small>' : '') + '</td></tr>').join("");
+  root.innerHTML = '<div class="table-scroll"><table class="anomaly-table"><thead><tr>' +
+    '<th>' + safe(t("providerColumn")) + '</th><th>' + safe(t("measurementsColumn")) + '</th>' +
+    '<th>' + safe(t("anomaliesColumn")) + '</th><th>' + safe(t("anomalyRateColumn")) + '</th>' +
+    '<th>' + safe(t("leadingVerdictColumn")) + '</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+}
+
 function renderVerdicts(items) {
   const root = document.getElementById("verdicts");
   if (!items.length) { root.innerHTML = emptyMessage("noClassified"); return; }
@@ -213,10 +256,11 @@ async function refresh() {
   setText("series-note", document.getElementById("filter-from").value + " — " + document.getElementById("filter-to").value);
   try {
     const query = analyticsQuery();
-    const [overview, series, verdicts, providers, comparison] = await Promise.all([
+    const [overview, series, verdicts, providers, comparison, heatmap, providerAnomalies] = await Promise.all([
       get(API + "/overview"), get(API + "/analytics" + query),
       get(API + "/analytics/verdicts" + query), get(API + "/analytics/providers" + query),
-      get(API + "/analytics/comparison" + query)
+      get(API + "/analytics/comparison" + query), get(API + "/analytics/heatmap" + query),
+      get(API + "/analytics/provider-anomalies" + query)
     ]);
     const providerSelect = document.getElementById("filter-provider");
     const selectedProvider = providerSelect.value;
@@ -239,10 +283,14 @@ async function refresh() {
     renderVerdicts(verdicts.items || []);
     renderProviders(providers.items || []);
     renderComparison(comparison.items || []);
+    renderActivityHeatmap(heatmap.items || []);
+    renderProviderAnomalies(providerAnomalies.items || []);
   } catch (error) {
     document.getElementById("timeseries").innerHTML = emptyMessage("unavailable");
     document.getElementById("anomaly-rate").innerHTML = emptyMessage("unavailable");
     document.getElementById("comparison").innerHTML = emptyMessage("comparisonUnavailable");
+    document.getElementById("activity-heatmap").innerHTML = emptyMessage("unavailable");
+    document.getElementById("provider-anomalies").innerHTML = emptyMessage("unavailable");
     console.error("dashboard refresh failed", error);
   }
 }
