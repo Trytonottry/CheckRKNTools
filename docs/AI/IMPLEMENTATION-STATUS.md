@@ -1,7 +1,7 @@
 # CheckRKNTools — implementation and acceptance status
 
-**Status snapshot:** 2026-12-17  
-**Code baseline:** master at 8302745010c5b3475190edcb3b83ca8dce3e715d  
+**Status snapshot:** 2026-12-22  
+**Code baseline:** master at f29e2c2200e63e206f1911c72043dab7c83f6a58  
 **Latest published release:** v0.2.0 at 9bf4b5840e91ca48b74f1a3ff64706c079aa527f  
 **Related plan:** ../IMPLEMENTATION_PLAN.md  
 **Architecture facts:** PROJECT-STATE.md  
@@ -32,6 +32,7 @@ Status labels:
 | Dataset persistence/refresh/diff | Implemented | Migrations 007–008, idempotent imports, refresh state and snapshot diff |
 | Target allowlists | Implemented | Migration 009, IP/CIDR/domain rules, default-deny, deny-wins, server and agent enforcement |
 | Monitoring baseline | Implemented, basic | Prometheus metrics, Grafana dashboards and Compose startup validation; alert acceptance remains |
+| Public research dashboard | Implemented; CI-verified, operator acceptance pending | Embedded static frontend, aggregate API, privacy suppression, security headers and handler/DB integration tests; not deployed publicly |
 | CI/release | Implemented | GitHub Actions CI and release workflow; v0.2.0 published with five assets |
 
 DNS job behavior:
@@ -47,12 +48,12 @@ DNS job behavior:
 
 | Check | Status | Evidence |
 |---|---|---|
-| Current master CI | Passed | Latest successful run after PR #21 (DNS) and PR #22 (Grafana startup fix) |
+| Current master CI | Passed | CI #217 for f29e2c2 completed successfully on 2026-12-22 |
 | Go formatting, vet, unit/race tests and builds | Passed | Included in master CI |
 | DB integration and E2E/recovery scenarios | Passed | Included in master CI |
 | Compose/deployment-stack validation | Passed | Grafana datasource readiness passed after auto-update was disabled |
 | Latest published release | v0.2.0 | Does not include DNS and Grafana changes merged after its tag |
-| v0.2.1 | Planned | Must be tagged from the updated, CI-green master; not yet published at this snapshot |
+| v0.2.1 | Planned | Must be tagged from a CI-green master after documentation reconciliation; not yet published |
 
 CI success validates the automated workflow, not clean-VM installation or production operation.
 
@@ -60,6 +61,7 @@ CI success validates the automated workflow, not clean-VM installation or produc
 
 | Priority | Area | Status | Required evidence |
 |---|---|---|---|
+| P0 | Public dashboard operator acceptance | Not verified | Preview on a disposable/backup DB clone; inspect real aggregates, privacy, sparse/empty states and query latency |
 | P0 | DNS operator acceptance | Not verified | Real DB path: create DNS job → agent execution → persisted observation → retrieval; verify UDP/TCP and allowlist |
 | P0 | Clean-VM installation | Not verified | Install actual release archives on clean Linux hosts; validate ownership, permissions, systemd and completed scan |
 | P1 | Independent-network operation | Not verified | At least two agents on independent networks through intended TLS reverse proxy; sustained enrollment, jobs and result delivery |
@@ -83,13 +85,14 @@ CI success validates the automated workflow, not clean-VM installation or produc
 
 ## E. Current execution order
 
-1. Record a dedicated DNS operator acceptance run on the operator's lab hardware.
-2. Stage 7 dataset↔measurement correlation — bounded implementation and integration tests.
-3. Clean-VM installation of the v0.2.1 Server and Agent archives.
-4. Independent-network validation through the intended TLS proxy.
-5. Sustained-load monitoring/alert validation and SLO definition.
-6. WAL/PITR design and drill when operator infrastructure is available.
-7. Only then evaluate further probe expansion. Keep Nmap gated.
+1. Preview and accept the public dashboard against a disposable/backup copy of the operator's database; do not expose it publicly yet.
+2. Record a dedicated DNS operator acceptance run on the operator's lab hardware.
+3. Stage 7 dataset↔measurement correlation — bounded implementation and integration tests.
+4. Clean-VM installation of the v0.2.1 Server and Agent archives.
+5. Independent-network validation through the intended TLS proxy.
+6. Sustained-load monitoring/alert validation and SLO definition.
+7. WAL/PITR design and drill when operator infrastructure is available.
+8. Only then evaluate further probe expansion. Keep Nmap gated.
 
 ## F. Maintenance rules
 
