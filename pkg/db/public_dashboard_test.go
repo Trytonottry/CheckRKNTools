@@ -39,7 +39,6 @@ func TestPublicDashboardQueries(t *testing.T) {
 	}
 }
 
-
 // TestPublicDashboardSuppressesSmallAgentCohorts verifies that public time
 // buckets and verdict groups are omitted unless three distinct agents
 // contributed measurements. It runs only against the dedicated TEST_DB_URL.
@@ -52,7 +51,7 @@ func TestPublicDashboardSuppressesSmallAgentCohorts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	t.Cleanup(store.Close)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
