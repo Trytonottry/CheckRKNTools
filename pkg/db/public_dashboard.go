@@ -222,6 +222,127 @@ func (s *TSDBStore) PublicProviderComparison(ctx context.Context, since time.Tim
 	return out, nil
 }
 
+// PublicDashboardHeatmapCell is an aggregate count for a UTC weekday/hour cell.
+type PublicDashboardHeatmapCell struct {
+	Weekday    int   `json:"weekday"`
+	Hour       int   `json:"hour"`
+	Results    int64 `json:"results"`
+	Anomalies  int64 `json:"anomalies"`
+}
+
+// PublicDashboardProviderAnomalies summarizes anomaly volume and its leading
+// non-OK verdict for each provider, without exposing agent or target details.
+type PublicDashboardProviderAnomalies struct {
+	Provider       string  `json:"provider"`
+	Measurements   int64   `json:"measurements"`
+	Anomalies      int64   `json:"anomalies"`
+	AnomalyRate    float64 `json:"anomaly_rate_percent"`
+	TopVerdict     string  `json:"top_verdict"`
+	TopVerdictCount int64  `json:"top_verdict_count"`
+}
+
+func (s *TSDBStore) PublicDashboardHeatmap(ctx context.Context, from, to time.Time, provider string) ([]PublicDashboardHeatmapCell, error) {
+	rows, err := s.pool.Query(ctx, `
+		WITH slots AS (
+			SELECT d.weekday, h.hour
+			FROM generate_series(0, 6) AS d(weekday)
+			CROSS JOIN generate_series(0, 23) AS h(hour)
+		),
+		measurements AS (
+			SELECT EXTRACT(DOW FROM r.time AT TIME ZONE 'UTC')::int AS weekday,
+			       EXTRACT(HOUR FROM r.time AT TIME ZONE 'UTC')::int AS hour,
+			       COUNT(*) AS results,
+			       COUNT(*) FILTER (WHERE r.verdict <> '' AND r.verdict <> 'OK') AS anomalies
+			FROM results r
+			JOIN scans s ON s.id = r.scan_id
+			WHERE r.time >= $1 AND r.time < $2
+			  AND s.agent_id IS NOT NULL
+			  AND ($3 = '' OR s.source_provider_label = $3)
+			GROUP BY weekday, hour
+		)
+		SELECT slots.weekday, slots.hour,
+		       COALESCE(measurements.results, 0),
+		       COALESCE(measurements.anomalies, 0)
+		FROM slots
+		LEFT JOIN measurements USING (weekday, hour)
+		ORDER BY slots.weekday, slots.hour
+	`, from, to, provider)
+	if err != nil {
+		return nil, fmt.Errorf("query public dashboard activity heatmap: %w", err)
+	}
+	defer rows.Close()
+	out := make([]PublicDashboardHeatmapCell, 0, 168)
+	for rows.Next() {
+		var item PublicDashboardHeatmapCell
+		if err := rows.Scan(&item.Weekday, &item.Hour, &item.Results, &item.Anomalies); err != nil {
+			return nil, fmt.Errorf("scan public dashboard activity heatmap: %w", err)
+		}
+		out = append(out, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate public dashboard activity heatmap: %w", err)
+	}
+	return out, nil
+}
+
+func (s *TSDBStore) PublicDashboardProviderAnomalies(ctx context.Context, from, to time.Time, provider string) ([]PublicDashboardProviderAnomalies, error) {
+	rows, err := s.pool.Query(ctx, `
+		WITH provider_totals AS (
+			SELECT s.source_provider_label AS provider,
+			       COUNT(*) AS measurements,
+			       COUNT(*) FILTER (WHERE r.verdict <> '' AND r.verdict <> 'OK') AS anomalies
+			FROM results r
+			JOIN scans s ON s.id = r.scan_id
+			WHERE r.time >= $1 AND r.time < $2
+			  AND s.agent_id IS NOT NULL
+			  AND s.source_provider_label <> ''
+			  AND ($3 = '' OR s.source_provider_label = $3)
+			GROUP BY s.source_provider_label
+		),
+		anomaly_verdicts AS (
+			SELECT s.source_provider_label AS provider, r.verdict, COUNT(*) AS count
+			FROM results r
+			JOIN scans s ON s.id = r.scan_id
+			WHERE r.time >= $1 AND r.time < $2
+			  AND s.agent_id IS NOT NULL
+			  AND s.source_provider_label <> ''
+			  AND r.verdict <> '' AND r.verdict <> 'OK'
+			  AND ($3 = '' OR s.source_provider_label = $3)
+			GROUP BY s.source_provider_label, r.verdict
+		),
+		ranked_verdicts AS (
+			SELECT provider, verdict, count,
+			       ROW_NUMBER() OVER (PARTITION BY provider ORDER BY count DESC, verdict) AS rank
+			FROM anomaly_verdicts
+		)
+		SELECT totals.provider, totals.measurements, totals.anomalies,
+		       ROUND(totals.anomalies * 100.0 / NULLIF(totals.measurements, 0), 2),
+		       COALESCE(ranked.verdict, ''),
+		       COALESCE(ranked.count, 0)
+		FROM provider_totals totals
+		LEFT JOIN ranked_verdicts ranked
+		  ON ranked.provider = totals.provider AND ranked.rank = 1
+		ORDER BY totals.anomalies DESC, totals.provider
+		LIMIT 100
+	`, from, to, provider)
+	if err != nil {
+		return nil, fmt.Errorf("query public dashboard provider anomalies: %w", err)
+	}
+	defer rows.Close()
+	out := make([]PublicDashboardProviderAnomalies, 0)
+	for rows.Next() {
+		var item PublicDashboardProviderAnomalies
+		if err := rows.Scan(&item.Provider, &item.Measurements, &item.Anomalies, &item.AnomalyRate, &item.TopVerdict, &item.TopVerdictCount); err != nil {
+			return nil, fmt.Errorf("scan public dashboard provider anomalies: %w", err)
+		}
+		out = append(out, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate public dashboard provider anomalies: %w", err)
+	}
+	return out, nil
+}
+
 // PublicDashboardAnalytics contains only aggregate values and provider labels.
 // It is bounded by the requested time interval and never returns agent or target identifiers.
 type PublicDashboardAnalytics struct {
