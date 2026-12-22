@@ -191,7 +191,7 @@ SNI checks run on port 443. HTTP block-page checks run on ports 80 and 443.
 
 ## Observations and methodology
 
-Scan results retain the agent-side measurement timestamp (`observed_at`), methodology version (`methodology_version`), and a JSONB observation envelope. Typed TCP and HTTP observations are emitted by the scanner, validated by the report model, and persisted alongside legacy fields. TLS handshake metadata (version, cipher suite, ALPN) is not yet emitted as a typed TLS observation.
+Scan results retain the agent-side measurement timestamp (`observed_at`), methodology version (`methodology_version`), and a JSONB observation envelope. Typed TCP and HTTP observations are emitted by the scanner; the distributed DNS executor emits typed DNS observations. All are validated by the report model and persisted in the existing JSONB observation envelope. TLS handshake metadata (version, cipher suite, ALPN) is not yet emitted as a typed TLS observation.
 
 Agent capability negotiation is implemented: agents advertise supported probe kinds, the server stores normalized capabilities, and job claims are filtered accordingly. The only currently registered distributed probe kind is `tcp_tls`; model types for other protocols do not mean those probes are implemented.
 
@@ -273,12 +273,12 @@ go vet ./...
 
 ## Project status and roadmap
 
-The current `master` branch contains the distributed Server/Agent foundation, reliable job lifecycle, PostgreSQL/TimescaleDB persistence, typed TCP/HTTP observations, and capability negotiation. These capabilities have automated test coverage, but CI success is not equivalent to production acceptance.
+The current `master` branch contains the distributed Server/Agent foundation, reliable job lifecycle, PostgreSQL/TimescaleDB persistence, typed TCP/HTTP/DNS observations, distributed DNS jobs, the public aggregate dashboard, and capability negotiation. These capabilities have automated test coverage, but CI success is not equivalent to production acceptance.
 
 | Workstream | Current status |
 |---|---|
 | Distributed Server/Agent platform | Implemented; production deployment acceptance remains |
-| Typed observation persistence | Implemented for current TCP/HTTP observations |
+| Typed observation persistence | Implemented for current TCP/HTTP/DNS observations |
 | Agent capability negotiation | Implemented; `tcp_tls` and `dns` are registered distributed probe kinds |
 | Dataset ingestion and provenance | Implemented (Stage 2): pinned adapters, PostgreSQL persistence, refresh, diff |
 | Multi-source automatic dataset refresh and snapshot diff | Implemented |
