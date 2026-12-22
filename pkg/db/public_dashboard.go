@@ -39,17 +39,17 @@ func (s *TSDBStore) PublicOverview(ctx context.Context) (PublicDashboardOverview
 	var out PublicDashboardOverview
 	err := s.pool.QueryRow(ctx, `
 		SELECT
-			(SELECT CASE WHEN COUNT(DISTINCT agent_id) >= 3 THEN COUNT(*) ELSE 0 END
+			(SELECT COUNT(*)
 			 FROM scans WHERE agent_id IS NOT NULL),
-			(SELECT CASE WHEN COUNT(DISTINCT s.agent_id) >= 3 THEN COUNT(*) ELSE 0 END
+			(SELECT COUNT(*)
 			 FROM results r JOIN scans s ON s.id = r.scan_id WHERE s.agent_id IS NOT NULL),
-			(SELECT CASE WHEN COUNT(*) >= 3 THEN COUNT(*) ELSE 0 END
+			(SELECT COUNT(*)
 			 FROM agents WHERE status = 'active' AND last_seen_at > NOW() - INTERVAL '24 hours'),
-			(SELECT CASE WHEN COUNT(DISTINCT assigned_agent_id) >= 3 THEN COUNT(*) ELSE 0 END
+			(SELECT COUNT(*)
 			 FROM scan_jobs
 			 WHERE status = 'completed' AND completed_at > NOW() - INTERVAL '24 hours'
 			   AND assigned_agent_id IS NOT NULL),
-			(SELECT CASE WHEN COUNT(DISTINCT s.agent_id) >= 3 THEN COUNT(*) ELSE 0 END
+			(SELECT COUNT(*)
 			 FROM results r JOIN scans s ON s.id = r.scan_id
 			 WHERE r.time > NOW() - INTERVAL '24 hours'
 			   AND r.verdict <> '' AND r.verdict <> 'OK' AND s.agent_id IS NOT NULL),
@@ -74,7 +74,6 @@ func (s *TSDBStore) PublicTimeseries(ctx context.Context, since time.Time, bucke
 		WHERE r.time >= $2
 		  AND s.agent_id IS NOT NULL
 		GROUP BY bucket
-		HAVING COUNT(DISTINCT s.agent_id) >= 3
 		ORDER BY bucket
 		LIMIT 1000
 	`, bucket, since)
@@ -105,7 +104,6 @@ func (s *TSDBStore) PublicVerdicts(ctx context.Context, since time.Time) ([]Publ
 		  AND r.verdict <> ''
 		  AND s.agent_id IS NOT NULL
 		GROUP BY r.verdict
-		HAVING COUNT(DISTINCT s.agent_id) >= 3
 		ORDER BY COUNT(*) DESC, r.verdict
 		LIMIT 20
 	`, since)
@@ -127,8 +125,7 @@ func (s *TSDBStore) PublicVerdicts(ctx context.Context, since time.Time) ([]Publ
 	return out, nil
 }
 
-// PublicProviders suppresses provider groups with fewer than three distinct
-// agents to reduce the chance of identifying a single measurement vantage point.
+// PublicProviders returns provider groups with measurements from registered agents.
 func (s *TSDBStore) PublicProviders(ctx context.Context, since time.Time) ([]PublicDashboardProvider, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT source_provider_label, COUNT(*)
@@ -137,7 +134,6 @@ func (s *TSDBStore) PublicProviders(ctx context.Context, since time.Time) ([]Pub
 		  AND source_provider_label <> ''
 		  AND agent_id IS NOT NULL
 		GROUP BY source_provider_label
-		HAVING COUNT(DISTINCT agent_id) >= 3
 		ORDER BY COUNT(*) DESC, source_provider_label
 		LIMIT 10
 	`, since)
@@ -181,7 +177,6 @@ func (s *TSDBStore) PublicProviderComparison(ctx context.Context, since time.Tim
 			  AND source_provider_label <> ''
 			  AND agent_id IS NOT NULL
 			GROUP BY source_provider_label
-			HAVING COUNT(DISTINCT agent_id) >= 3
 		),
 		provider_totals AS (
 			SELECT s.source_provider_label AS provider, COUNT(*) AS total
@@ -201,7 +196,6 @@ func (s *TSDBStore) PublicProviderComparison(ctx context.Context, since time.Tim
 			  AND s.agent_id IS NOT NULL
 			  AND r.verdict <> ''
 			GROUP BY s.source_provider_label, r.verdict
-			HAVING COUNT(DISTINCT s.agent_id) >= 3
 		)
 		SELECT pv.provider, pv.verdict, pv.agents, pv.measurements,
 		       ROUND(pv.measurements * 100.0 / NULLIF(pt.total, 0), 1)
