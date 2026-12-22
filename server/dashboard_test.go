@@ -202,6 +202,16 @@ func TestPublicDashboardAnalyticsAcceptsDateAndProviderFilters(t *testing.T) {
 	}
 }
 
+func TestPublicDashboardAnalyticsAcceptsRFC3339Timestamps(t *testing.T) {
+	app, _ := newDashboardTestAPI()
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/public/dashboard/analytics?from=2026-12-22T00:00:00Z&to=2026-12-22T12:00:00Z&bucket=1+hour", nil)
+	response := httptest.NewRecorder()
+	app.handlePublicAnalytics(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+}
+
 func TestPublicDashboardAnalyticsRejectsInvalidOrUnboundedFilters(t *testing.T) {
 	cases := []string{
 		"from=2026-12-22&to=2026-12-01",
