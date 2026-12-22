@@ -22,7 +22,7 @@ A single timeout, verdict, or dataset match is not proof of intentional blocking
 - **Reliable job execution** with agent enrollment, capability negotiation, leases, attempt fencing, bounded batches, retries, and result delivery.
 - **Crash/restart recovery** through the agent's local JSONL journal and spool.
 - **PostgreSQL and TimescaleDB persistence**, typed TCP/HTTP/DNS observations, dataset snapshots and basic cross-vantage comparison.
-- **Prometheus/Grafana monitoring** and a Telegram bot for checks, reports, and comparisons.
+- **Prometheus/Grafana monitoring**, an embedded public aggregate research dashboard, and a Telegram bot for checks, reports, and comparisons.
 
 ## Architecture
 
@@ -131,6 +131,27 @@ List jobs:
 ```
 
 See [Distributed Scan Jobs](docs/DISTRIBUTED_JOBS.md) for job profiles, scheduling, retries, leases, and result delivery.
+
+## Public research dashboard
+
+The Control Plane serves a read-only research dashboard from the same `checkrkn-server` process at `/`. The frontend is embedded in the Go binary; there is no separate Node.js runtime, frontend build, CDN dependency, or browser-to-database connection.
+
+The dashboard currently provides:
+- Overview counters for scans, measurements, active agents and recent anomalies.
+- Measurement/anomaly time series for fixed ranges (`24h`, `7d`, `30d`).
+- Verdict distribution and observed provider aggregates.
+- Provider-level verdict comparison across independent agent cohorts.
+- Automatic refresh every 30 seconds.
+
+Build and run the server as described above, with `database.url` configured. The dashboard is served on the configured `server.listen_addr`; for a local preview using the default loopback listener, open:
+
+```text
+http://127.0.0.1:8080/
+```
+
+The JSON API is under `/api/v1/public/dashboard/`. Public responses contain aggregates only; agent identifiers, hostnames, source/target IPs, raw observations, job specifications and credentials are not published. Small groups are suppressed unless at least three distinct agents contribute to the relevant aggregate. This is a disclosure-reduction measure, **not** a formal anonymity guarantee.
+
+The dashboard is implemented in master and covered by automated tests. It has not yet been accepted against the operator's production database or deployed publicly. Before internet exposure, use a TLS reverse proxy, apply API rate limiting, keep PostgreSQL private, back up the database, and validate the aggregate output. See [Public dashboard operations and API](docs/PUBLIC-DASHBOARD.md).
 
 ## Docker Compose
 
@@ -258,10 +279,10 @@ The current `master` branch contains the distributed Server/Agent foundation, re
 |---|---|
 | Distributed Server/Agent platform | Implemented; production deployment acceptance remains |
 | Typed observation persistence | Implemented for current TCP/HTTP observations |
-| Agent capability negotiation | Implemented; `tcp_tls` is the currently registered distributed probe kind |
+| Agent capability negotiation | Implemented; `tcp_tls` and `dns` are registered distributed probe kinds |
 | Dataset ingestion and provenance | Implemented (Stage 2): pinned adapters, PostgreSQL persistence, refresh, diff |
 | Multi-source automatic dataset refresh and snapshot diff | Implemented |
-| DNS and richer TLS/HTTP probes | Planned / partial |
+| DNS distributed measurements | Implemented in source; operator acceptance pending |
 | UDP and QUIC probes | Planned |
 | Target allowlists | Implemented (server + agent enforcement, default-deny) |
 | Dataset-to-measurement correlation | Planned (Stage 7) |
@@ -276,9 +297,10 @@ Current limitations include:
 
 - The Telegram bot runs the scanner locally rather than dispatching measurements through remote agents.
 - Linux agents use process-group cancellation and a parent-death signal to terminate the scanner when the agent is stopped or killed. The non-Linux fallback uses standard child-process cancellation and does not provide the same process-group guarantee.
-- DNS, UDP, and QUIC probes are not implemented as distributed probe kinds.
+- DNS is implemented as a distributed probe kind; UDP and QUIC/HTTP3 are not implemented as separate distributed probe kinds.
 - Dataset-to-measurement correlation (Stage 7) is not implemented.
 - Nmap integration is not implemented.
+- The public Dashboard is implemented but has not yet been validated against the operator's production database or exposed publicly.
 - Clean-VM installation from the published archives, multi-network production validation, sustained-load alerting, and WAL/PITR remain operator-infrastructure tasks.
 
 ## Operations
@@ -288,6 +310,7 @@ Current limitations include:
 - [Backup and restore](docs/BACKUP-RESTORE.md) — pg_dump procedure, verified restore steps
 - [Agent Registry and Enrollment](docs/AGENT_REGISTRY.md)
 - [Distributed Scan Jobs](docs/DISTRIBUTED_JOBS.md)
+- [Public research dashboard](docs/PUBLIC-DASHBOARD.md) — API, aggregate privacy rules, local preview and reverse-proxy deployment
 
 ## Contributing
 
