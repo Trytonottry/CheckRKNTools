@@ -72,7 +72,7 @@ export function createAppServer({publicDir=PUBLIC_DIR,upstream=process.env.GO_AP
     if(req.method!=="GET" && req.method!=="HEAD") return send(res,405,"Method Not Allowed");
     const root=path.resolve(publicDir);
     let relative=decoded==="/" ? "index.html" : decoded.slice(1);
-    if(decoded.endsWith("/")) relative=path.join(relative,"index.html");
+    if(decoded!=="/" && decoded.endsWith("/")) relative=path.join(relative,"index.html");
     const candidate=path.resolve(root,relative);
     if(candidate!==path.join(root,"index.html") && !candidate.startsWith(root+path.sep)) return send(res,404,"Not Found");
     fs.stat(candidate,(err,stat)=>{
