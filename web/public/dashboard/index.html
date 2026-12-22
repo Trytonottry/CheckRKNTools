@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Public research dashboard for CheckRKNTools network measurements.">
+  <meta name="description" content="Aggregated network measurement analytics from the CheckRKNTools research network.">
   <meta name="theme-color" content="#0b1220">
   <title>CheckRKNTools — Research Dashboard</title>
   <link rel="stylesheet" href="/dashboard/style.css">
@@ -13,62 +13,75 @@
   <header class="topbar">
     <a class="brand" href="/" aria-label="CheckRKNTools home">
       <span class="brand-mark">C</span>
-      <span>CheckRKNTools<small>PUBLIC RESEARCH PORTAL</small></span>
+      <span>CheckRKNTools<small data-i18n="portal">PUBLIC RESEARCH PORTAL</small></span>
     </a>
-    <div class="topbar-right"><span class="live-dot"></span><span>PUBLIC DATA</span><span id="updated">Loading…</span></div>
+    <div class="topbar-right">
+      <span class="live-dot"></span>
+      <span data-i18n="publicData">PUBLIC DATA</span>
+      <span id="updated" data-i18n="loading">Loading…</span>
+      <button id="language-toggle" class="language-toggle" type="button" aria-label="Switch language to Russian" title="Switch language to Russian">RU</button>
+    </div>
   </header>
 
   <main class="container">
     <section class="intro">
       <div>
-        <p class="eyebrow">DISTRIBUTED NETWORK MEASUREMENTS</p>
-        <h1>Network observability<br><span>across independent vantage points.</span></h1>
-        <p class="lead">Aggregated measurements from the CheckRKNTools research network. A heuristic anomaly is an observation, not proof of intentional blocking.</p>
+        <p class="eyebrow" data-i18n="eyebrow">DISTRIBUTED NETWORK MEASUREMENTS</p>
+        <h1 data-i18n="headline">Network observability<br><span>across independent vantage points.</span></h1>
+        <p class="lead" data-i18n="lead">Aggregated measurements from the CheckRKNTools research network. A heuristic anomaly is an observation, not proof of intentional blocking.</p>
       </div>
-      <div class="range-switch" role="group" aria-label="Time range">
+      <div class="range-switch" role="group" aria-label="Time range" data-i18n-aria="timeRange">
         <button data-range="24h" class="active">24H</button>
         <button data-range="7d">7D</button>
         <button data-range="30d">30D</button>
       </div>
     </section>
 
-    <section class="stats" aria-label="Overview statistics">
-      <article class="stat"><span>Total scans</span><strong id="scans">—</strong><small>Aggregate count · registered agents</small></article>
-      <article class="stat"><span>Measurements</span><strong id="results">—</strong><small>Aggregate count · registered agents</small></article>
-      <article class="stat"><span>Active agents</span><strong id="agents">—</strong><small>Registered agents</small></article>
-      <article class="stat"><span>Recent anomalies</span><strong id="anomalies">—</strong><small>Registered agents</small></article>
+    <section class="stats" aria-label="Overview statistics" data-i18n-aria="overviewStats">
+      <article class="stat"><span data-i18n="totalScans">Total scans</span><strong id="scans">—</strong><small data-i18n="aggregateRegistered">Aggregate count · registered agents</small></article>
+      <article class="stat"><span data-i18n="measurements">Measurements</span><strong id="results">—</strong><small data-i18n="aggregateRegistered">Aggregate count · registered agents</small></article>
+      <article class="stat"><span data-i18n="activeAgents">Active agents</span><strong id="agents">—</strong><small data-i18n="registeredAgents">Registered agents</small></article>
+      <article class="stat"><span data-i18n="recentAnomalies">Recent anomalies</span><strong id="anomalies">—</strong><small data-i18n="last24Hours">Last 24 hours</small></article>
+      <article class="stat"><span data-i18n="completedJobs">Completed jobs</span><strong id="jobs">—</strong><small data-i18n="last24Hours">Last 24 hours</small></article>
     </section>
 
     <section class="panel">
-      <div class="panel-heading"><div><p class="eyebrow">MEASUREMENT VOLUME</p><h2>Activity over time</h2></div><span class="panel-note" id="series-note">Last 24 hours</span></div>
-      <div id="timeseries" class="chart" role="img" aria-label="Measurement volume chart"><div class="loading">Loading measurements…</div></div>
-      <div class="legend"><span><i class="legend-blue"></i>Measurements</span><span><i class="legend-red"></i>Anomalies</span></div><p class="privacy-note">Time buckets and verdict categories include measurements from at least one registered agent.</p>
+      <div class="panel-heading"><div><p class="eyebrow" data-i18n="measurementVolume">MEASUREMENT VOLUME</p><h2 data-i18n="activityOverTime">Activity over time</h2></div><span class="panel-note" id="series-note">Last 24 hours</span></div>
+      <div id="timeseries" class="chart" role="img" aria-label="Measurement volume chart" data-i18n-aria="measurementChart"><div class="loading" data-i18n="loadingMeasurements">Loading measurements…</div></div>
+      <div class="legend"><span><i class="legend-blue"></i><span data-i18n="measurements">Measurements</span></span><span><i class="legend-red"></i><span data-i18n="anomalies">Anomalies</span></span></div>
+      <p class="privacy-note" data-i18n="timeseriesPrivacy">Time buckets and verdict categories include measurements from registered agents.</p>
+    </section>
+
+    <section class="panel">
+      <div class="panel-heading"><div><p class="eyebrow" data-i18n="anomalyAnalysis">ANOMALY ANALYSIS</p><h2 data-i18n="anomalyRateTrend">Anomaly rate over time</h2></div><span class="panel-note" data-i18n="derivedMetric">Derived from measurements in each time bucket</span></div>
+      <div id="anomaly-rate" class="chart compact-chart" role="img" aria-label="Anomaly rate over time" data-i18n-aria="anomalyRateChart"><div class="loading" data-i18n="loadingAnalytics">Loading analytics…</div></div>
+      <p class="privacy-note" data-i18n="anomalyRateNote">Rate = non-OK verdicts divided by all measurements in the same time bucket. This is a heuristic signal, not proof of blocking.</p>
     </section>
 
     <div class="columns">
       <section class="panel">
-        <div class="panel-heading"><div><p class="eyebrow">CLASSIFICATION</p><h2>Verdict distribution</h2></div></div>
-        <div id="verdicts" class="bars"><div class="loading">Loading verdicts…</div></div>
+        <div class="panel-heading"><div><p class="eyebrow" data-i18n="classification">CLASSIFICATION</p><h2 data-i18n="verdictDistribution">Verdict distribution</h2></div></div>
+        <div id="verdicts" class="bars"><div class="loading" data-i18n="loadingVerdicts">Loading verdicts…</div></div>
       </section>
       <section class="panel">
-        <div class="panel-heading"><div><p class="eyebrow">NETWORK CONTEXT</p><h2>Observed providers</h2></div></div>
-        <div id="providers" class="provider-list"><div class="loading">Loading providers…</div></div>
-        <p class="privacy-note">Provider groups include measurements from registered agents.</p>
+        <div class="panel-heading"><div><p class="eyebrow" data-i18n="networkContext">NETWORK CONTEXT</p><h2 data-i18n="providerActivity">Provider activity</h2></div></div>
+        <div id="providers" class="provider-bars"><div class="loading" data-i18n="loadingProviders">Loading providers…</div></div>
+        <p class="privacy-note" data-i18n="providerPrivacy">Provider groups include measurements from registered agents.</p>
       </section>
     </div>
 
     <section class="panel comparison-panel">
-      <div class="panel-heading"><div><p class="eyebrow">PROVIDER ANALYSIS</p><h2>Provider outcome breakdown</h2></div><span class="panel-note">Single-agent cohorts included</span></div>
-      <p class="comparison-intro">Verdict distribution across provider cohorts. Provider/verdict groups are shown when at least one registered agent contributes measurements.</p>
-      <div id="comparison" class="comparison-list"><div class="loading">Loading provider comparison…</div></div>
+      <div class="panel-heading"><div><p class="eyebrow" data-i18n="providerAnalysis">PROVIDER ANALYSIS</p><h2 data-i18n="providerOutcome">Provider outcome breakdown</h2></div><span class="panel-note" data-i18n="singleAgentIncluded">Single-agent cohorts included</span></div>
+      <p class="comparison-intro" data-i18n="providerOutcomeDescription">Verdict distribution across provider cohorts. Provider/verdict groups are shown when at least one registered agent contributes measurements.</p>
+      <div id="comparison" class="comparison-list"><div class="loading" data-i18n="loadingComparison">Loading provider comparison…</div></div>
     </section>
 
     <section class="disclaimer">
-      <strong>Research data, not a blocking verdict.</strong>
-      <p>Results depend on measurement time, network path, resolver, endpoint behavior and probe methodology. Values marked as suspected are heuristic. Public views contain aggregate statistics and omit agent identities, target IP addresses and raw observations.</p>
+      <strong data-i18n="researchNotVerdict">Research data, not a blocking verdict.</strong>
+      <p data-i18n="disclaimer">Results depend on measurement time, network path, resolver, endpoint behavior and probe methodology. Values marked as suspected are heuristic. Public views contain aggregate statistics and omit agent identities, target IP addresses and raw observations.</p>
     </section>
   </main>
 
-  <footer><span>CheckRKNTools · Open-source network measurement</span><a href="https://github.com/Trytonottry/CheckRKNTools" rel="noopener noreferrer">Source code ↗</a></footer>
+  <footer><span>CheckRKNTools · <span data-i18n="openSourceMeasurement">Open-source network measurement</span></span><a href="https://github.com/Trytonottry/CheckRKNTools" rel="noopener noreferrer" data-i18n="sourceCode">Source code ↗</a></footer>
 </body>
 </html>
