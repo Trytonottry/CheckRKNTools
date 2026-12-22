@@ -1,11 +1,11 @@
 # Implementation plan
 
-**Reviewed baseline:** master at 8302745010c5b3475190edcb3b83ca8dce3e715d (2026-12-17).  
+**Reviewed baseline:** master at f29e2c2200e63e206f1911c72043dab7c83f6a58 (2026-12-22).  
 **Latest published release:** v0.2.0. Current master also contains post-v0.2.0 DNS and Grafana fixes; next intended release is v0.2.1.
 
 ## Current position
 
-The distributed platform foundation, dataset ingestion/snapshots/diff, target allowlists and distributed DNS job implementation are present in master. The current CI run passed, including Go tests and deployment-stack validation. The next work is operator acceptance on the target lab hardware, then Stage 7 dataset-to-measurement correlation. Several production acceptance items still require clean hosts and independent networks.
+The distributed platform foundation, dataset ingestion/snapshots/diff, target allowlists, distributed DNS job and embedded public research dashboard are present in master. CI #217 passed on 2026-12-22 after a formatting and test-cleanup fix. The dashboard is not yet operator-accepted: it still needs a local preview against a disposable/backup database, real-data privacy review and SQL performance validation. The next work is dashboard operator acceptance, then DNS acceptance and Stage 7 dataset-to-measurement correlation. Several production acceptance items still require clean hosts and independent networks.
 
 | Workstream | Status | Evidence / remaining acceptance |
 |---|---|---|
@@ -17,13 +17,28 @@ The distributed platform foundation, dataset ingestion/snapshots/diff, target al
 | Target allowlists (Stage 3) | Implemented | Migration 009, IP/CIDR/domain rules, default-deny, deny-wins, server and agent enforcement |
 | Distributed DNS jobs | Implemented in source | UDP/TCP, TC fallback, typed DNS result, validation, CLI and scheduler; operator DB-path acceptance pending |
 | Grafana startup readiness | Fixed; CI-verified | Disabled preinstalled plugin auto-updates; datasource health check passes in Compose CI |
+| Public research dashboard | Implemented; CI-verified, operator acceptance pending | Embedded frontend, aggregate read-only API, privacy suppression, security headers and handler/DB integration tests |
 | v0.2.0 release | Published | Server/Agent archives for Linux amd64/arm64 plus SHA256SUMS |
-| v0.2.1 release | Planned | Must be built from current CI-green master after documentation update |
+| v0.2.1 release | Planned | Must be built from a CI-green master commit after documentation reconciliation |
 | Clean-VM release installation | Not verified | Actual v0.2.1 archives need installation on clean Linux hosts |
 | Independent-network operation | Not verified | Needs agents on separate networks through TLS reverse proxy |
 | Sustained-load alerting | Partial | Metrics exist; alert firing/response not validated |
 | WAL/PITR | Not configured | Requires operator RPO/RTO and storage infrastructure |
 | Dataset↔measurement correlation (Stage 7) | Not implemented | Next feature milestone after lab acceptance |
+
+## Immediate operator acceptance: public dashboard
+
+Validate the dashboard locally before public exposure:
+1. Use a disposable clone or verified backup of the intended PostgreSQL/TimescaleDB database; server startup applies pending migrations.
+2. Build `checkrkn-server` from the CI-green master and bind it to loopback.
+3. Open `/` locally or through an SSH tunnel.
+4. Call all five `/api/v1/public/dashboard/` endpoints for `24h`, `7d` and `30d`; verify invalid ranges return 400.
+5. Inspect JSON and browser network requests for accidental agent, hostname, source/target IP, raw observation, job or credential disclosure.
+6. Confirm sparse cohorts are suppressed and that zero/empty data states render correctly.
+7. Record DB version, commit, test output, query latency and representative aggregate counts.
+8. Review SQL plans and index use before increasing polling frequency or expected public traffic.
+
+Do not expose the service publicly during this acceptance. TLS reverse proxy, rate limiting and PostgreSQL network isolation are prerequisites for publication.
 
 ## Immediate operator acceptance: DNS and release artifacts
 
