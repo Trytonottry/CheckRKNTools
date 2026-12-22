@@ -1,0 +1,33 @@
+[Unit]
+Description=CheckRKNTools Node.js public website
+After=network.target checkrkn-server.service
+Wants=checkrkn-server.service
+
+[Service]
+Type=simple
+User=checkrkn-web
+Group=checkrkn-web
+WorkingDirectory=/opt/checkrkntools/web
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=3000
+Environment=GO_API_ORIGIN=http://127.0.0.1:8080
+EnvironmentFile=-/etc/checkrkntools/web.env
+ExecStart=/usr/bin/node /opt/checkrkntools/web/server.mjs
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadOnlyPaths=/opt/checkrkntools/web
+
+[Install]
+WantedBy=multi-user.target

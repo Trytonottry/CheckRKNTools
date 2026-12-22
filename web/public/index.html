@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CheckRKNTools — распределённые сетевые измерения</title>
+  <meta name="description" content="Открытая платформа измерений: аномалии доступности, фильтрация, троттлинг и возможное вмешательство DPI. Агенты в независимых сетях, Control Plane, TimescaleDB, Telegram." />
+  <meta name="theme-color" content="#0b1220" />
+  <meta name="author" content="Trytonottry" />
+
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.svg" />
+
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="CheckRKNTools — распределённые сетевые измерения" />
+  <meta property="og:description" content="Измерения TCP/TLS/HTTP с разных точек сети: SNI, отпечаток ClientHello, троттлинг, allowlist, TimescaleDB." />
+  <meta property="og:locale" content="ru_RU" />
+  <meta property="og:site_name" content="CheckRKNTools" />
+
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="CheckRKNTools — распределённые сетевые измерения" />
+  <meta name="twitter:description" content="TCP/TLS/HTTP, агенты, Control Plane, TimescaleDB." />
+
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="bg-grid"></div>
+  <div class="bg-glow glow-1"></div>
+  <div class="bg-glow glow-2"></div>
+
+  <header class="header" id="header">
+    <div class="container header-inner">
+      <a href="#" class="logo">
+        <span class="logo-icon">🛡</span>
+        <span class="logo-text">CheckRKN<span>Tools</span></span>
+      </a>
+      <nav class="nav" id="nav">
+        <a href="#features">Возможности</a>
+        <a href="#verdicts">Вердикты</a>
+        <a href="/dashboard/">Dashboard</a>
+        <a href="#architecture">Архитектура</a>
+        <a href="#quickstart">Старт</a>
+        <a href="#status">Статус</a>
+        <a href="https://github.com/Trytonottry/CheckRKNTools" class="btn btn-sm btn-github" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+      <button class="burger" id="burger" aria-label="Меню">
+        <span></span><span></span><span></span>
+      </button>
+    </div>
+  </header>
+
+  <section class="hero">
+    <div class="container hero-inner">
+      <div class="hero-badge">
+        <span class="pulse"></span>
+        TCP · TLS · HTTP · агенты · TimescaleDB
+      </div>
+      <h1>
+        Измерения сети<br />
+        <span class="gradient-text">с разных точек</span>
+      </h1>
+      <p class="hero-lead">
+        Открытая платформа для повторяемых измерений доступности, фильтрации, троттлинга и возможного вмешательства DPI.
+        Ограничение может проявиться на разных этапах TCP, TLS и HTTP.
+        <strong>CheckRKNTools</strong> сохраняет наблюдения и сравнивает их между независимыми сетями.
+        Один таймаут или вердикт — не доказательство намеренной блокировки.
+      </p>
+      <div class="hero-actions">
+        <a href="https://github.com/Trytonottry/CheckRKNTools" class="btn btn-primary" target="_blank" rel="noopener">Открыть на GitHub</a>
+        <a href="#quickstart" class="btn btn-secondary">Быстрый старт →</a>
+        <a href="/dashboard/" class="btn btn-secondary">Публичный Dashboard ↗</a>
+      </div>
+      <div class="hero-meta">
+        <span class="meta-item"><span class="dot go"></span> Go 1.27</span>
+        <span class="meta-item"><span class="dot mit"></span> MIT</span>
+        <span class="meta-item"><span class="dot tg"></span> Telegram</span>
+        <span class="meta-item"><span class="dot db"></span> TimescaleDB</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="features">
+    <div class="container">
+      <div class="section-head">
+        <span class="section-label">Возможности</span>
+        <h2>Что умеет сейчас</h2>
+        <p>По README на ветке master. Запланированное не выдаётся за готовое.</p>
+      </div>
+      <div class="features-grid">
+        <article class="feature-card">
+          <div class="feature-icon">🔍</div>
+          <h3>TCP / TLS / HTTP</h3>
+          <p>Диагностика этапа соединения, проверка SNI, страницы блокировки и сравнение <code>crypto/tls</code> с профилем uTLS (Chrome 120).</p>
+        </article>
+        <article class="feature-card">
+          <div class="feature-icon">📉</div>
+          <h3>Повтор и пропускная способность</h3>
+          <p>Несколько попыток рукопожатия. Замер скорости: ниже 25% контроля и ниже 10 Мбит/с. Лучший из трёх, один раз на запуск сканера.</p>
+        </article>
+        <article class="feature-card">
+          <div class="feature-icon">🌍</div>
+          <h3>Контекст сети</h3>
+          <p>Reverse DNS, GeoIP, WHOIS и ASN рядом с замером. Время, версия методики и точка наблюдения сохраняются вместе с результатом.</p>
+        </article>
+        <article class="feature-card">
+          <div class="feature-icon">🛡</div>
+          <h3>Агенты и задания</h3>
+          <p>Control Plane, enrollment, lease, fencing попыток, журнал JSONL. Сканировать можно только цели из allowlist: политика default-deny.</p>
+        </article>
+        <article class="feature-card">
+          <div class="feature-icon">🗄</div>
+          <h3>TimescaleDB</h3>
+          <p>Типизированные TCP/HTTP-наблюдения, сравнение точек (vantage), Grafana и Prometheus. Датасеты с происхождением — отдельно от разрешения на скан.</p>
+        </article>
+        <article class="feature-card">
+          <div class="feature-icon">🤖</div>
+          <h3>Telegram</h3>
+          <p>Локальные проверки, отчёты и <code>/compare</code>. Бот отвечает только админам и пока запускает сканер у себя, а не через удалённых агентов.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section section-alt" id="verdicts">
+    <div class="container">
+      <div class="section-head">
+        <span class="section-label">Вердикты</span>
+        <h2>Что говорит чекер</h2>
+        <p>Каждый результат — конкретный диагноз, а не просто «недоступно».</p>
+      </div>
+      <div class="table-wrap">
+        <table class="verdicts-table">
+          <thead>
+            <tr>
+              <th>Вердикт</th>
+              <th>Что наблюдалось</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code class="v-ok">OK</code></td>
+              <td>Аномалия не обнаружена</td>
+            </tr>
+            <tr>
+              <td><code class="v-bad">UNREACHABLE</code> / <code class="v-bad">PORT_CLOSED</code></td>
+              <td>TCP не устанавливается / порт явно отказал</td>
+            </tr>
+            <tr>
+              <td><code class="v-warn">SNI_BLOCK_SUSPECTED</code></td>
+              <td>С целевым SNI не проходит, без него или с контрольным значением — проходит</td>
+            </tr>
+            <tr>
+              <td><code class="v-warn">TLS_FINGERPRINT_SUSPECTED</code></td>
+              <td>Падает только один из проверенных профилей ClientHello</td>
+            </tr>
+            <tr>
+              <td><code class="v-warn">TLS_BLOCK_SUSPECTED</code></td>
+              <td>TCP доступен, но проверенные TLS-рукопожатия не завершились</td>
+            </tr>
+            <tr>
+              <td><code class="v-bad">TLS_UNAVAILABLE</code></td>
+              <td>Сервер отвечает, но TLS не устанавливается</td>
+            </tr>
+            <tr>
+              <td><code class="v-bad">HTTP_BLOCKPAGE</code></td>
+              <td>HTTP 451 или известная страница блокировки</td>
+            </tr>
+            <tr>
+              <td><code class="v-warn">UNSTABLE</code></td>
+              <td>Потери или высокий jitter TCP</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note">
+        <code>*_SUSPECTED</code> — эвристика. Сверяйте точки: <code>/compare</code>,
+        <code>checkrkn-server analyze vantage</code> или Grafana.
+        SNI — порт 443, страница блокировки — порты 80 и 443.
+        Распределённые пробы поддерживают <code>tcp_tls</code> и <code>dns</code>. UDP и QUIC пока не реализованы.
+      </p>
+    </div>
+  </section>
+
+  <section class="section" id="example">
+    <div class="container">
+      <div class="section-head">
+        <span class="section-label">Пример вывода</span>
+        <h2>Как выглядит отчёт</h2>
+        <p>Сводка в стиле Telegram-бота и детальный JSON одного зонда.</p>
+      </div>
+      <div class="example-grid">
+        <div class="terminal">
+          <div class="terminal-bar">
+            <span class="term-dot red"></span>
+            <span class="term-dot yellow"></span>
+            <span class="term-dot green"></span>
+            <span class="term-title">Telegram · CheckRKNTools</span>
+          </div>
+          <pre class="terminal-body"><code><span class="t-muted">🛡</span> <span class="t-bold">CheckRKNTools — отчёт</span>
+<span class="t-muted">🕒</span> <span class="t-code">2026-12-15T07:42:11Z</span>
+<span class="t-muted">📊</span> Проверок: <span class="t-bold">6</span> | <span class="t-ok">🟢 UP: 4</span> | <span class="t-bad">🔴 DOWN: 2</span>
+<span class="t-muted">⚠️</span> Аномалий: <span class="t-warn">3</span>
+
+<span class="t-bold">Механизмы воздействия:</span>
+  • JA3/JA4 fingerprint: <span class="t-warn">1</span>
+  • SNI-block: <span class="t-warn">1</span>
+  • Троттлинг/шейпинг: <span class="t-warn">1</span>
+
+<span class="t-muted">🚦</span> Скорость: <span class="t-code">1840</span> / контроль <span class="t-code">12400</span> кбит/с — <span class="t-bad">замедление</span>
+
+<span class="t-bad">🔴 Недоступны:</span>
+  • 185.199.108.153:443 — TIMEOUT (3201 ms)
+  • 93.184.216.34:80 — CONN_REFUSED (12 ms)
+
+<span class="t-warn">🟠 Аномалии на доступных хостах:</span>
+  • 142.250.185.14:443 — SNI_BLOCK_SUSPECTED, SNI-BLK
+  • 1.1.1.1:443 — TLS_FINGERPRINT_SUSPECTED, JA3-FP
+  • 8.8.8.8:443 — UNSTABLE, THRTL J=48ms L=12%</code></pre>
+        </div>
+        <div class="terminal">
+          <div class="terminal-bar">
+            <span class="term-dot red"></span>
+            <span class="term-dot yellow"></span>
+            <span class="term-dot green"></span>
+            <span class="term-title">JSON · ProbeResult</span>
+          </div>
+          <pre class="terminal-body"><code>{
+  <span class="t-key">"ip"</span>: <span class="t-str">"142.250.185.14"</span>,
+  <span class="t-key">"port"</span>: <span class="t-num">443</span>,
+  <span class="t-key">"is_alive"</span>: <span class="t-ok">true</span>,
+  <span class="t-key">"tcp_handshake_ms"</span>: <span class="t-num">28.4</span>,
+  <span class="t-key">"total_ms"</span>: <span class="t-num">412.1</span>,
+  <span class="t-key">"verdict"</span>: <span class="t-warn">"SNI_BLOCK_SUSPECTED"</span>,
+  <span class="t-key">"dpi_analysis"</span>: {
+    <span class="t-key">"utls_success"</span>: <span class="t-bad">false</span>,
+    <span class="t-key">"std_tls_success"</span>: <span class="t-bad">false</span>,
+    <span class="t-key">"std_tls_no_sni_success"</span>: <span class="t-ok">true</span>,
+    <span class="t-key">"sni_behavior_diff"</span>: <span class="t-ok">true</span>,
+    <span class="t-key">"chrome_outcome"</span>: <span class="t-str">"reset"</span>,
+    <span class="t-key">"std_outcome"</span>: <span class="t-str">"timeout"</span>,
+    <span class="t-key">"no_sni_outcome"</span>: <span class="t-str">"ok"</span>,
+    <span class="t-key">"verdict"</span>: <span class="t-warn">"SNI_BLOCK_SUSPECTED"</span>
+  },
+  <span class="t-key">"reverse_dns"</span>: <span class="t-str">"fra16s51-in-f14.1e100.net"</span>,
+  <span class="t-key">"asn"</span>: <span class="t-str">"AS15169 Google LLC"</span>
+}</code></pre>
+        </div>
+      </div>
+      <p class="note">
+        Пример синтетический, формат соответствует сводке бота (<code>ReportSummary</code>) и полям <code>ProbeResult</code> / <code>DPIAnalysis</code>.
+      </p>
+    </div>
+  </section>
+
+  <section class="section section-alt" id="architecture">
+    <div class="container">
+      <div class="section-head">
+        <span class="section-label">Архитектура</span>
+        <h2>Сервер, агенты, сканер</h2>
+        <p>Агенты сами ходят на Control Plane. Входящие порты им не нужны.</p>
+      </div>
+      <div class="arch-grid">
+        <div class="arch-card">
+          <div class="arch-file">ip_checker · diagnose · journal</div>
+          <p>Пробы TCP/TLS/HTTP, вердикты, локальный журнал JSONL</p>
+        </div>
+        <div class="arch-card">
+          <div class="arch-file">server/</div>
+          <p>API, реестр агентов, задания, планировщик, метрики</p>
+        </div>
+        <div class="arch-card">
+          <div class="arch-file">agent/</div>
+          <p>Enrollment, lease, запуск сканера, сдача отчёта</p>
+        </div>
+        <div class="arch-card">
+          <div class="arch-file">bot/</div>
+          <p>Telegram: локальный сканер, отчёты, /compare</p>
+        </div>
+        <div class="arch-card">
+          <div class="arch-file">pkg/allowlist</div>
+          <p>Default-deny: IP, CIDR, домен. Deny важнее allow</p>
+        </div>
+        <div class="arch-card">
+          <div class="arch-file">pkg/db · cmd/dataset-import</div>
+          <p>TimescaleDB и импорт датасетов с происхождением</p>
+        </div>
+      </div>
+      <div class="arch-note">
+        Поток: сервер создаёт задание, агент берёт его с номером попытки, пишет результат в журнал и отдаёт отчёт.
+        Сервер проверяет отчёт и пишет его в базу одной транзакцией.
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="quickstart">
+    <div class="container">
+      <div class="section-head">
+        <span class="section-label">Быстрый старт</span>
+        <h2>Сборка без go mod tidy</h2>
+      </div>
+      <div class="steps">
+        <div class="step">
+          <div class="step-num">1</div>
+          <div class="step-body">
+            <h3>Клон и сборка</h3>
+            <pre class="code-block"><code>git clone https://github.com/Trytonottry/CheckRKNTools.git
+cd CheckRKNTools
+go mod download &amp;&amp; go mod verify
+go build -mod=readonly -o ip_checker .
+go build -mod=readonly -o rkn_bot ./bot
+go build -mod=readonly -o checkrkn-server ./server
+go build -mod=readonly -o checkrkn-agent ./agent</code></pre>
+            <p class="step-hint">Нужен Go из <code>go.mod</code> (сейчас 1.27). Цели Makefile с <code>go mod tidy</code> могут менять модули.</p>
+          </div>
+        </div>
+        <div class="step">
+          <div class="step-num">2</div>
+          <div class="step-body">
+            <h3>Сервер</h3>
+            <pre class="code-block"><code>cp config.example.yaml config.yaml
+chmod 600 config.yaml
+./checkrkn-server -config config.yaml
+./checkrkn-server enroll create --config config.yaml \
+  --name network-node-01 --ttl 30m</code></pre>
+            <p class="step-hint">Минимум — <code>database.url</code>. Для удалённых агентов задайте <code>server.public_url</code> (HTTPS за прокси).</p>
+          </div>
+        </div>
+        <div class="step">
+          <div class="step-num">3</div>
+          <div class="step-body">
+            <h3>Allowlist и задание</h3>
+            <pre class="code-block"><code>./checkrkn-server allowlist add --config config.yaml \
+  --kind cidr --value YOUR_AUTHORIZED_CIDR \
+  --action allow --list lab --by operator \
+  --provenance "authorized lab range"
+
+./checkrkn-server jobs create --config config.yaml \
+  --file ips.txt --profile standard --ports 443 \
+  --domain youtube.com</code></pre>
+            <p class="step-hint">Без правила allowlist задание не создаётся. Импорт датасета права сканировать не даёт.</p>
+          </div>
+        </div>
+        <div class="step">
+          <div class="step-num">4</div>
+          <div class="step-body">
+            <h3>Агент</h3>
+            <pre class="code-block"><code>./checkrkn-agent -config /etc/checkrkntools-agent/agent.yaml</code></pre>
+            <p class="step-hint">Образец: <code>deploy/agent-config.example.yaml</code>. Локальный сканер: <code>./ip_checker -h</code>.</p>
+          </div>
+        </div>
+      </div>
+      <div class="docker-block">
+        <h3>Docker: TimescaleDB, Grafana, Prometheus</h3>
+        <pre class="code-block"><code>cd deploy &amp;&amp; cp env.example .env
+docker compose up -d
+docker compose --profile bot up -d --build</code></pre>
+        <p class="step-hint">Grafana: <a href="http://127.0.0.1:3000">http://127.0.0.1:3000</a>. Метрики сервера — <code>server.metrics_listen_addr</code>.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section section-alt" id="status">
+    <div class="container">
+      <div class="section-head">
+        <span class="section-label">Статус</span>
+        <h2>Что есть и чего нет</h2>
+        <p>По README master. Зелёный CI не равен приёмке в проде.</p>
+      </div>
+      <div class="analytics-grid">
+        <div class="analytics-card">
+          <h3>Уже есть</h3>
+          <ul>
+            <li>Сервер, агент, задания, lease</li>
+            <li>TCP/HTTP-наблюдения в TimescaleDB</li>
+            <li>Allowlist, default-deny</li>
+            <li>Импорт датасетов (стадия 2)</li>
+          </ul>
+        </div>
+        <div class="analytics-card">
+          <h3>Эксперимент</h3>
+          <p>Метки модели — это вердикты самого чекера, не независимая правда.</p>
+          <pre class="code-block small"><code>pip install -r requirements-ml.txt
+python train_model.py reports/ml_dataset.csv</code></pre>
+        </div>
+        <div class="analytics-card">
+          <h3>Ещё не сделано</h3>
+          <ul>
+            <li>Пробы UDP и QUIC</li>
+            <li>Связка датасета с замером (стадия 7)</li>
+            <li>Nmap</li>
+            <li>Бот не шлёт задания удалённым агентам</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section cta-section">
+    <div class="container cta-inner">
+      <h2>Меряйте только то, что вам разрешили</h2>
+      <p>MIT. Документация: README, README.ru, docs/INSTALL.md.</p>
+      <div class="hero-actions">
+        <a href="https://github.com/Trytonottry/CheckRKNTools" class="btn btn-primary" target="_blank" rel="noopener">Перейти в репозиторий</a>
+        <a href="https://github.com/Trytonottry/CheckRKNTools/blob/master/README.md" class="btn btn-secondary" target="_blank" rel="noopener">Читать README</a>
+      </div>
+    </div>
+  </section>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="footer-left">
+        <span class="logo-text">CheckRKN<span>Tools</span></span>
+        <span class="footer-copy">MIT License · 2026</span>
+      </div>
+      <div class="footer-right">
+        <a href="https://github.com/Trytonottry/CheckRKNTools/blob/master/README.ru.md" target="_blank" rel="noopener">README.ru</a>
+        <a href="https://github.com/Trytonottry/CheckRKNTools/blob/master/LICENSE" target="_blank" rel="noopener">MIT</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="script.js"></script>
+</body>
+</html>
