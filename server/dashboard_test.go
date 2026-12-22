@@ -205,6 +205,7 @@ func TestPublicDashboardAnalyticsRejectsInvalidOrUnboundedFilters(t *testing.T) 
 		"from=2026-12-22&to=2026-12-01",
 		"from=2025-01-01&to=2026-12-22",
 		"from=2026-12-01&to=2026-12-22&bucket=1+minute",
+		"from=2026-01-01&to=2026-12-31&bucket=15+minutes",
 		"from=not-a-date&to=2026-12-22",
 	}
 	for _, query := range cases {
