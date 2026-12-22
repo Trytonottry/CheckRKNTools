@@ -1,6 +1,6 @@
 # Release readiness — v0.2.1
 
-**Release candidate source baseline:** master at 8302745010c5b3475190edcb3b83ca8dce3e715d, before documentation reconciliation.  
+**Current code baseline:** master at f29e2c2200e63e206f1911c72043dab7c83f6a58 (2026-12-22); documentation reconciliation is in progress.  
 **Previous published release:** https://github.com/Trytonottry/CheckRKNTools/releases/tag/v0.2.0  
 **Intended next tag:** v0.2.1.
 
@@ -8,6 +8,7 @@ This document tracks the v0.2.1 release gate. After publication, record the fina
 
 ## Changes intended for v0.2.1
 
+- Embedded public research dashboard: read-only aggregate overview, time series, verdicts, provider aggregates and provider comparison; fixed ranges, 30-second polling, browser security headers and three-distinct-agent suppression. Operator DB acceptance and public deployment remain outstanding.
 - Distributed DNS job kind: DNS query name/type and resolver configuration; UDP/TCP transport; UDP truncation fallback to TCP; typed DNS observation; job-specific result validation; CLI and scheduler integration.
 - DNS observations use the existing ProbeResult.Observations and results.observations JSONB path. No new database migration or table is required.
 - DNS query names are checked through the existing target allowlist. The configured resolver is treated as measurement infrastructure, not as the queried target.
@@ -39,6 +40,7 @@ Expected assets:
 
 ## Operator acceptance still outstanding
 
+- Public dashboard: preview against a disposable/backup copy of the operator database; verify real aggregate output, sparse/empty states, privacy fields and query latency. Public deployment remains blocked on this acceptance plus TLS/rate limiting.
 - Dedicated DNS acceptance on a real PostgreSQL database: create job, execute via agent, persist and retrieve typed DNS observation; test UDP, forced TCP, allowlist behavior and failure classification.
 - Clean-VM installation of the actual v0.2.1 archives.
 - Multi-network operation with at least two agents on independent networks behind the intended TLS reverse proxy.
