@@ -1,0 +1,110 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"ip_checker/pkg/db"
+)
+
+type dashboardTestStore struct {
+	*fakeRegistryStore
+	overview db.PublicDashboardOverview
+}
+
+func (s *dashboardTestStore) PublicOverview(context.Context) (db.PublicDashboardOverview, error) {
+	return s.overview, nil
+}
+
+func (s *dashboardTestStore) PublicTimeseries(context.Context, time.Time, string) ([]db.PublicDashboardBucket, error) {
+	return []db.PublicDashboardBucket{{Time: time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC), Results: 12, Anomalies: 2}}, nil
+}
+
+func (s *dashboardTestStore) PublicVerdicts(context.Context, time.Time) ([]db.PublicDashboardVerdict, error) {
+	return []db.PublicDashboardVerdict{{Verdict: "OK", Count: 10}, {Verdict: "SNI_BLOCK_SUSPECTED", Count: 2}}, nil
+}
+
+func (s *dashboardTestStore) PublicProviders(context.Context, time.Time) ([]db.PublicDashboardProvider, error) {
+	return []db.PublicDashboardProvider{{Provider: "Example ISP", Scans: 4}}, nil
+}
+
+func newDashboardTestAPI() (*api, *dashboardTestStore) {
+	store := &dashboardTestStore{
+		fakeRegistryStore: &fakeRegistryStore{},
+		overview: db.PublicDashboardOverview{
+			ScansTotal: 100, ResultsTotal: 2500, ActiveAgents: 4,
+			CompletedJobs24h: 12, Anomalies24h: 37,
+			UpdatedAt: time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC),
+		},
+	}
+	return &api{store: store}, store
+}
+
+func TestPublicDashboardOverviewReturnsAggregateOnly(t *testing.T) {
+	app, _ := newDashboardTestAPI()
+	mux := http.NewServeMux()
+	registerPublicDashboard(mux, app)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/public/dashboard/overview", nil))
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+	if response.Header().Get("Cache-Control") == "" {
+		t.Fatal("public response must define a cache policy")
+	}
+	var got db.PublicDashboardOverview
+	if err := json.Unmarshal(response.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.ScansTotal != 100 || got.ResultsTotal != 2500 || got.ActiveAgents != 4 {
+		t.Fatalf("unexpected aggregate response: %+v", got)
+	}
+	for _, forbidden := range []string{"agent_id", "hostname", "source_ip", "token"} {
+		if strings.Contains(response.Body.String(), forbidden) {
+			t.Fatalf("public overview unexpectedly contains %q", forbidden)
+		}
+	}
+}
+
+func TestPublicDashboardRejectsUnsupportedRange(t *testing.T) {
+	app, _ := newDashboardTestAPI()
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/public/dashboard/timeseries?range=all", nil)
+	response := httptest.NewRecorder()
+	app.handlePublicTimeseries(response, request)
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusBadRequest)
+	}
+}
+
+func TestPublicDashboardTimeseriesAcceptsBoundedRange(t *testing.T) {
+	app, _ := newDashboardTestAPI()
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/public/dashboard/timeseries?range=7d", nil)
+	response := httptest.NewRecorder()
+	app.handlePublicTimeseries(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+	if !strings.Contains(response.Body.String(), "SNI") && strings.Contains(response.Body.String(), "token") {
+		t.Fatal("unexpected response content")
+	}
+}
+
+func TestPublicDashboardServesEmbeddedIndex(t *testing.T) {
+	app, _ := newDashboardTestAPI()
+	mux := http.NewServeMux()
+	registerPublicDashboard(mux, app)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+	if !strings.Contains(response.Body.String(), "CheckRKNTools") {
+		t.Fatal("embedded dashboard index was not served")
+	}
+}
