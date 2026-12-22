@@ -3,14 +3,14 @@
 **Audit date:** 2026-12-22  
 **Branch:** master  
 **Audited code commit:** [f29e2c2200e63e206f1911c72043dab7c83f6a58](https://github.com/Trytonottry/CheckRKNTools/commit/f29e2c2200e63e206f1911c72043dab7c83f6a58)  
-**Latest published release:** [v0.2.0](https://github.com/Trytonottry/CheckRKNTools/releases/tag/v0.2.0), tag commit 9bf4b5840e91ca48b74f1a3ff64706c079aa527f  
+**Latest published release:** [v0.2.1](https://github.com/Trytonottry/CheckRKNTools/releases/tag/v0.2.1), published 2026-12-22 (tag SHA not captured in this snapshot)  
 **Review type:** source/documentation reconciliation against the current repository and CI metadata. This is not a production deployment audit.
 
 ## Executive summary
 
 CheckRKNTools is a Go-based distributed network-measurement platform. Current master contains the Server/Agent execution foundation, job reliability mechanisms, PostgreSQL/TimescaleDB persistence, typed TCP/HTTP/DNS observations, dataset ingestion and snapshots, target allowlist enforcement, a distributed DNS measurement job, and an embedded public aggregate research dashboard.
 
-The latest published release remains v0.2.0. DNS measurements and the Grafana startup-race fix were merged into master after that release. CI #217 for f29e2c2200e63e206f1911c72043dab7c83f6a58 completed successfully on 2026-12-22, including Go checks, database integration/E2E scenarios and Compose/deployment-stack validation. The next intended release is v0.2.1 and must be created from a CI-validated master commit.
+The latest published release is v0.2.1. It includes distributed DNS measurements and the Grafana startup-race fix. CI #217 for f29e2c2200e63e206f1911c72043dab7c83f6a58 completed successfully on 2026-12-22, including Go checks, database integration/E2E scenarios and Compose/deployment-stack validation. Publication was confirmed by the project maintainer; operator acceptance of the published archives remains outstanding.
 
 The project is not yet production-accepted. Clean-VM installation from actual release archives, operation across independent networks, sustained-load alerting, and WAL/PITR remain unverified or operator-dependent.
 
@@ -83,7 +83,7 @@ The project is not yet production-accepted. Clean-VM installation from actual re
 - PR #21 merged DNS measurements into master.
 - PR #22 merged the Grafana startup-race fix into master.
 - The latest master CI run completed successfully, including Go checks, integration/E2E scenarios and Compose/deployment-stack validation.
-- Latest published release at this audit: v0.2.0. It does not contain the later DNS and Grafana changes.
+- Latest published release at this update: v0.2.1. Distributed DNS and the Grafana startup-race fix are included.
 - Release workflow builds Server and Agent archives for Linux amd64/arm64 and publishes SHA256SUMS after the CI gate.
 
 ## Remaining work
