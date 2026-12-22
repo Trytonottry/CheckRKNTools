@@ -2,7 +2,7 @@
 
 **Status snapshot:** 2026-12-22  
 **Code baseline:** master at f29e2c2200e63e206f1911c72043dab7c83f6a58  
-**Latest published release:** v0.2.0 at 9bf4b5840e91ca48b74f1a3ff64706c079aa527f  
+**Latest published release:** [v0.2.1](https://github.com/Trytonottry/CheckRKNTools/releases/tag/v0.2.1) (published 2026-12-22; exact tag SHA not recorded in this snapshot)  
 **Related plan:** ../IMPLEMENTATION_PLAN.md  
 **Architecture facts:** PROJECT-STATE.md  
 **Release acceptance:** ../RELEASE-READINESS.md
@@ -33,7 +33,7 @@ Status labels:
 | Target allowlists | Implemented | Migration 009, IP/CIDR/domain rules, default-deny, deny-wins, server and agent enforcement |
 | Monitoring baseline | Implemented, basic | Prometheus metrics, Grafana dashboards and Compose startup validation; alert acceptance remains |
 | Public research dashboard | Implemented; CI-verified, operator acceptance pending | Embedded static frontend, aggregate API, privacy suppression, security headers and handler/DB integration tests; not deployed publicly |
-| CI/release | Implemented | GitHub Actions CI and release workflow; v0.2.0 published with five assets |
+| CI/release | Implemented | GitHub Actions CI and release workflow; v0.2.1 published with role/architecture archives and checksums |
 
 DNS job behavior:
 - Job kind: dns; one query name, query type and explicit resolver IP.
@@ -52,8 +52,8 @@ DNS job behavior:
 | Go formatting, vet, unit/race tests and builds | Passed | Included in master CI |
 | DB integration and E2E/recovery scenarios | Passed | Included in master CI |
 | Compose/deployment-stack validation | Passed | Grafana datasource readiness passed after auto-update was disabled |
-| Latest published release | v0.2.0 | Does not include DNS and Grafana changes merged after its tag |
-| v0.2.1 | Planned | Must be tagged from a CI-green master after documentation reconciliation; not yet published |
+| Latest published release | v0.2.1 | Published; includes distributed DNS and Grafana startup-race fix |
+| v0.2.1 | Published | Tag-triggered release published; operator acceptance remains outstanding |
 
 CI success validates the automated workflow, not clean-VM installation or production operation.
 
