@@ -194,7 +194,9 @@ func TestPublicDashboardAnalyticsAcceptsDateAndProviderFilters(t *testing.T) {
 		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
 	}
 	var got db.PublicDashboardAnalytics
-	if err := json.Unmarshal(response.Body.Bytes(), &got); err != nil { t.Fatal(err) }
+	if err := json.Unmarshal(response.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
 	if len(got.Items) != 1 || got.Items[0].Results != 12 || len(got.Providers) != 2 {
 		t.Fatalf("unexpected analytics response: %+v", got)
 	}
