@@ -1,16 +1,115 @@
 const API = "/api/v1/public/dashboard";
 let selectedRange = "24h";
-const number = value => new Intl.NumberFormat().format(Number(value || 0));
+
+const messages = {
+  en: {
+    portal: "PUBLIC RESEARCH PORTAL", publicData: "PUBLIC DATA", loading: "Loading…",
+    eyebrow: "DISTRIBUTED NETWORK MEASUREMENTS",
+    headline: "Network observability<br><span>across independent vantage points.</span>",
+    lead: "Aggregated measurements from the CheckRKNTools research network. A heuristic anomaly is an observation, not proof of intentional blocking.",
+    timeRange: "Time range", overviewStats: "Overview statistics", totalScans: "Total scans",
+    measurements: "Measurements", aggregateRegistered: "Aggregate count · registered agents",
+    activeAgents: "Active agents", registeredAgents: "Registered agents",
+    recentAnomalies: "Recent anomalies", last24Hours: "Last 24 hours",
+    completedJobs: "Completed jobs", measurementVolume: "MEASUREMENT VOLUME",
+    activityOverTime: "Activity over time", last24: "Last 24 hours", last7: "Last 7 days", last30: "Last 30 days",
+    measurementChart: "Measurement volume chart", loadingMeasurements: "Loading measurements…",
+    anomalies: "Anomalies", timeseriesPrivacy: "Time buckets and verdict categories include measurements from registered agents.",
+    anomalyAnalysis: "ANOMALY ANALYSIS", anomalyRateTrend: "Anomaly rate over time",
+    derivedMetric: "Derived from measurements in each time bucket", anomalyRateChart: "Anomaly rate over time",
+    loadingAnalytics: "Loading analytics…",
+    anomalyRateNote: "Rate = non-OK verdicts divided by all measurements in the same time bucket. This is a heuristic signal, not proof of blocking.",
+    classification: "CLASSIFICATION", verdictDistribution: "Verdict distribution",
+    loadingVerdicts: "Loading verdicts…", networkContext: "NETWORK CONTEXT",
+    providerActivity: "Provider activity", loadingProviders: "Loading providers…",
+    providerPrivacy: "Provider groups include measurements from registered agents.",
+    providerAnalysis: "PROVIDER ANALYSIS", providerOutcome: "Provider outcome breakdown",
+    singleAgentIncluded: "Single-agent cohorts included",
+    providerOutcomeDescription: "Verdict distribution across provider cohorts. Provider/verdict groups are shown when at least one registered agent contributes measurements.",
+    loadingComparison: "Loading provider comparison…", researchNotVerdict: "Research data, not a blocking verdict.",
+    disclaimer: "Results depend on measurement time, network path, resolver, endpoint behavior and probe methodology. Values marked as suspected are heuristic. Public views contain aggregate statistics and omit agent identities, target IP addresses and raw observations.",
+    openSourceMeasurement: "Open-source network measurement", sourceCode: "Source code ↗",
+    noMeasurements: "No measurements in this period.", noClassified: "No classified results in this period.",
+    noProviderMeasurements: "No provider measurements in this period.", noComparison: "No provider comparison data in this period.",
+    unavailable: "Dashboard data is temporarily unavailable. Retry shortly.",
+    comparisonUnavailable: "Provider comparison is temporarily unavailable.",
+    updated: "UPDATED", measurementsShort: "measurements", agentsShort: "agents",
+    switchToRussian: "Switch language to Russian", switchToEnglish: "Switch language to English"
+  },
+  ru: {
+    portal: "ПУБЛИЧНЫЙ ИССЛЕДОВАТЕЛЬСКИЙ ПОРТАЛ", publicData: "ПУБЛИЧНЫЕ ДАННЫЕ", loading: "Загрузка…",
+    eyebrow: "РАСПРЕДЕЛЁННЫЕ СЕТЕВЫЕ ИЗМЕРЕНИЯ",
+    headline: "Наблюдаемость сети<br><span>из независимых точек измерения.</span>",
+    lead: "Агрегированные измерения исследовательской сети CheckRKNTools. Эвристическая аномалия — это наблюдение, а не доказательство намеренной блокировки.",
+    timeRange: "Период", overviewStats: "Общая статистика", totalScans: "Всего сканирований",
+    measurements: "Измерения", aggregateRegistered: "Агрегированные данные · зарегистрированные агенты",
+    activeAgents: "Активные агенты", registeredAgents: "Зарегистрированные агенты",
+    recentAnomalies: "Недавние аномалии", last24Hours: "За последние 24 часа",
+    completedJobs: "Завершённые задания", measurementVolume: "ОБЪЁМ ИЗМЕРЕНИЙ",
+    activityOverTime: "Активность во времени", last24: "Последние 24 часа", last7: "Последние 7 дней", last30: "Последние 30 дней",
+    measurementChart: "График объёма измерений", loadingMeasurements: "Загрузка измерений…",
+    anomalies: "Аномалии", timeseriesPrivacy: "Временные интервалы и категории вердиктов включают измерения зарегистрированных агентов.",
+    anomalyAnalysis: "АНАЛИЗ АНОМАЛИЙ", anomalyRateTrend: "Доля аномалий во времени",
+    derivedMetric: "Рассчитывается по измерениям в каждом временном интервале", anomalyRateChart: "График доли аномалий",
+    loadingAnalytics: "Загрузка аналитики…",
+    anomalyRateNote: "Доля = количество вердиктов, отличных от OK, делённое на общее число измерений в интервале. Это эвристический сигнал, а не доказательство блокировки.",
+    classification: "КЛАССИФИКАЦИЯ", verdictDistribution: "Распределение вердиктов",
+    loadingVerdicts: "Загрузка вердиктов…", networkContext: "СЕТЕВОЙ КОНТЕКСТ",
+    providerActivity: "Активность провайдеров", loadingProviders: "Загрузка провайдеров…",
+    providerPrivacy: "Группы провайдеров включают измерения зарегистрированных агентов.",
+    providerAnalysis: "АНАЛИЗ ПРОВАЙДЕРОВ", providerOutcome: "Распределение результатов по провайдерам",
+    singleAgentIncluded: "Включены данные от одного агента",
+    providerOutcomeDescription: "Распределение вердиктов по группам провайдеров. Группа отображается, если измерения предоставил хотя бы один зарегистрированный агент.",
+    loadingComparison: "Загрузка сравнения провайдеров…", researchNotVerdict: "Исследовательские данные, а не вердикт о блокировке.",
+    disclaimer: "Результаты зависят от времени измерения, сетевого маршрута, резолвера, поведения конечной точки и методики проверки. Значения с пометкой suspected являются эвристическими. Публичное представление содержит агрегированную статистику и не раскрывает идентификаторы агентов, целевые IP-адреса и сырые наблюдения.",
+    openSourceMeasurement: "Открытая платформа сетевых измерений", sourceCode: "Исходный код ↗",
+    noMeasurements: "За этот период измерений нет.", noClassified: "За этот период нет классифицированных результатов.",
+    noProviderMeasurements: "За этот период нет измерений с данными о провайдерах.", noComparison: "За этот период нет данных для сравнения провайдеров.",
+    unavailable: "Данные панели временно недоступны. Повторите попытку позже.",
+    comparisonUnavailable: "Сравнение провайдеров временно недоступно.",
+    updated: "ОБНОВЛЕНО", measurementsShort: "измерений", agentsShort: "агентов",
+    switchToRussian: "Переключить язык на русский", switchToEnglish: "Switch language to English"
+  }
+};
+
+let language = "en";
+try {
+  const savedLanguage = localStorage.getItem("checkrkn-dashboard-language");
+  if (savedLanguage === "ru" || savedLanguage === "en") language = savedLanguage;
+} catch {}
+
+const number = value => new Intl.NumberFormat(language === "ru" ? "ru-RU" : "en-US").format(Number(value || 0));
 const safe = value => String(value ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
+const t = key => messages[language][key] || messages.en[key] || key;
+
 async function get(path) {
   const response = await fetch(path, {headers: {"Accept":"application/json"}});
   if (!response.ok) throw new Error("HTTP " + response.status);
   return response.json();
 }
 function setText(id, value) { document.getElementById(id).textContent = value; }
+function emptyMessage(key) { return '<div class="empty">' + safe(t(key)) + '</div>'; }
+
+function applyLanguage() {
+  document.documentElement.lang = language;
+  document.querySelectorAll("[data-i18n]").forEach(node => {
+    const value = t(node.dataset.i18n);
+    if (node.dataset.i18n === "headline") node.innerHTML = value;
+    else node.textContent = value;
+  });
+  document.querySelectorAll("[data-i18n-aria]").forEach(node => {
+    node.setAttribute("aria-label", t(node.dataset.i18nAria));
+  });
+  const toggle = document.getElementById("language-toggle");
+  toggle.textContent = language === "en" ? "RU" : "EN";
+  toggle.setAttribute("aria-label", t(language === "en" ? "switchToRussian" : "switchToEnglish"));
+  toggle.title = t(language === "en" ? "switchToRussian" : "switchToEnglish");
+  refresh();
+}
+
 function renderTimeseries(items) {
   const root = document.getElementById("timeseries");
-  if (!items.length) { root.innerHTML = '<div class="empty">No measurements in this period.</div>'; return; }
+  if (!items.length) { root.innerHTML = emptyMessage("noMeasurements"); return; }
   const width = 900, height = 205, pad = 12;
   const max = Math.max(1, ...items.map(x => Number(x.results)));
   const points = items.map((x, i) => {
@@ -26,56 +125,100 @@ function renderTimeseries(items) {
   const line = list => list.map(p => p.join(",")).join(" ");
   const grid = [0.25,0.5,0.75,1].map(v => {
     const y = height - pad - v * (height - 2 * pad);
-    return '<line x1="0" y1="'+y+'" x2="'+width+'" y2="'+y+'" stroke="#24354c" stroke-dasharray="4 7"/>';
+    return '<line x1="0" y1="' + y + '" x2="' + width + '" y2="' + y + '" stroke="#24354c" stroke-dasharray="4 7"/>';
   }).join("");
-  root.innerHTML = '<svg viewBox="0 0 '+width+' '+height+'" preserveAspectRatio="none" aria-hidden="true">'+grid+
-    '<polyline fill="none" stroke="#61a9ff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" points="'+line(points)+'"/>'+
-    '<polyline fill="none" stroke="#f07878" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="'+line(anomaly)+'"/></svg>'+
-    '<div class="chart-labels"><span>'+safe(new Date(items[0].time).toLocaleString())+'</span><span>'+safe(new Date(items[items.length-1].time).toLocaleString())+'</span></div>';
+  const locale = language === "ru" ? "ru-RU" : "en-US";
+  root.innerHTML = '<svg viewBox="0 0 ' + width + ' ' + height + '" preserveAspectRatio="none" aria-hidden="true">' + grid +
+    '<polyline fill="none" stroke="#61a9ff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" points="' + line(points) + '"/>' +
+    '<polyline fill="none" stroke="#f07878" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="' + line(anomaly) + '"/></svg>' +
+    '<div class="chart-labels"><span>' + safe(new Date(items[0].time).toLocaleString(locale)) + '</span><span>' + safe(new Date(items[items.length-1].time).toLocaleString(locale)) + '</span></div>';
 }
+
+function renderAnomalyRate(items) {
+  const root = document.getElementById("anomaly-rate");
+  const rates = items.filter(x => Number(x.results) > 0).map(x => ({
+    time: x.time,
+    rate: Math.max(0, Math.min(100, Number(x.anomalies) / Number(x.results) * 100))
+  }));
+  if (!rates.length) { root.innerHTML = emptyMessage("noMeasurements"); return; }
+  const width = 900, height = 170, pad = 12;
+  const maxRate = Math.max(5, ...rates.map(x => x.rate));
+  const points = rates.map((x, i) => {
+    const px = pad + i * (width - 2 * pad) / Math.max(1, rates.length - 1);
+    const py = height - pad - x.rate / maxRate * (height - 2 * pad);
+    return [px, py];
+  });
+  const line = points.map(p => p.join(",")).join(" ");
+  const grid = [0.25,0.5,0.75,1].map(v => {
+    const y = height - pad - v * (height - 2 * pad);
+    return '<line x1="0" y1="' + y + '" x2="' + width + '" y2="' + y + '" stroke="#24354c" stroke-dasharray="4 7"/>';
+  }).join("");
+  const locale = language === "ru" ? "ru-RU" : "en-US";
+  root.innerHTML = '<svg viewBox="0 0 ' + width + ' ' + height + '" preserveAspectRatio="none" aria-hidden="true">' + grid +
+    '<polyline fill="none" stroke="#f0b35e" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" points="' + line + '"/>' +
+    '</svg><div class="chart-labels"><span>' + safe(new Date(rates[0].time).toLocaleString(locale)) + '</span><strong>' +
+    safe(new Intl.NumberFormat(locale, {maximumFractionDigits: 1}).format(Math.max(...rates.map(x => x.rate)))) +
+    '% max</strong><span>' + safe(new Date(rates[rates.length-1].time).toLocaleString(locale)) + '</span></div>';
+}
+
 function renderVerdicts(items) {
   const root = document.getElementById("verdicts");
-  if (!items.length) { root.innerHTML = '<div class="empty">No classified results in this period.</div>'; return; }
+  if (!items.length) { root.innerHTML = emptyMessage("noClassified"); return; }
   const max = Math.max(1, ...items.map(x => Number(x.count)));
-  root.innerHTML = items.map(x => '<div class="bar-row"><span class="bar-label" title="'+safe(x.verdict)+'">'+safe(x.verdict)+'</span><div class="bar-track"><div class="bar-fill" style="width:'+Math.max(1,Number(x.count)/max*100)+'%"></div></div><span class="bar-value">'+number(x.count)+'</span></div>').join("");
+  root.innerHTML = items.map(x => '<div class="bar-row"><span class="bar-label" title="' + safe(x.verdict) + '">' + safe(x.verdict) + '</span><div class="bar-track"><div class="bar-fill" style="width:' + Math.max(1, Number(x.count) / max * 100) + '%"></div></div><span class="bar-value">' + number(x.count) + '</span></div>').join("");
 }
+
 function renderProviders(items) {
   const root = document.getElementById("providers");
-  if (!items.length) { root.innerHTML = '<div class="empty">No provider measurements in this period.</div>'; return; }
-  root.innerHTML = items.map(x => '<div class="provider-row"><span>'+safe(x.provider)+'</span><strong>'+number(x.scans)+'</strong></div>').join("");
+  if (!items.length) { root.innerHTML = emptyMessage("noProviderMeasurements"); return; }
+  const max = Math.max(1, ...items.map(x => Number(x.scans)));
+  root.innerHTML = items.map(x => '<div class="provider-bar-row"><span class="bar-label" title="' + safe(x.provider) + '">' + safe(x.provider) + '</span><div class="bar-track"><div class="bar-fill provider-fill" style="width:' + Math.max(1, Number(x.scans) / max * 100) + '%"></div></div><span class="bar-value">' + number(x.scans) + '</span></div>').join("");
 }
+
 function renderComparison(items) {
   const root = document.getElementById("comparison");
-  if (!items.length) { root.innerHTML = '<div class="empty">No provider comparison data in this period.</div>'; return; }
-  root.innerHTML = items.map(x => '<div class="comparison-row"><div class="comparison-main"><strong>'+safe(x.provider)+'</strong><span>'+safe(x.verdict)+'</span></div><div class="comparison-bar"><div class="comparison-fill" style="width:'+Math.max(0,Math.min(100,Number(x.share_percent)))+'%"></div></div><div class="comparison-meta"><span>'+number(x.measurements)+' measurements</span><span>'+number(x.agents)+' agents</span><strong>'+Number(x.share_percent).toFixed(1)+'%</strong></div></div>').join("");
+  if (!items.length) { root.innerHTML = emptyMessage("noComparison"); return; }
+  root.innerHTML = items.map(x => '<div class="comparison-row"><div class="comparison-main"><strong>' + safe(x.provider) + '</strong><span>' + safe(x.verdict) + '</span></div><div class="comparison-bar"><div class="comparison-fill" style="width:' + Math.max(0, Math.min(100, Number(x.share_percent))) + '%"></div></div><div class="comparison-meta"><span>' + number(x.measurements) + ' ' + safe(t("measurementsShort")) + '</span><span>' + number(x.agents) + ' ' + safe(t("agentsShort")) + '</span><strong>' + Number(x.share_percent).toFixed(1) + '%</strong></div></div>').join("");
 }
+
 async function refresh() {
-  setText("series-note", selectedRange === "24h" ? "Last 24 hours" : selectedRange === "7d" ? "Last 7 days" : "Last 30 days");
+  setText("series-note", t(selectedRange === "24h" ? "last24" : selectedRange === "7d" ? "last7" : "last30"));
   try {
     const [overview, series, verdicts, providers, comparison] = await Promise.all([
-      get(API+"/overview"), get(API+"/timeseries?range="+selectedRange),
-      get(API+"/verdicts?range="+selectedRange), get(API+"/providers?range="+selectedRange),
-      get(API+"/comparison?range="+selectedRange)
+      get(API + "/overview"), get(API + "/timeseries?range=" + selectedRange),
+      get(API + "/verdicts?range=" + selectedRange), get(API + "/providers?range=" + selectedRange),
+      get(API + "/comparison?range=" + selectedRange)
     ]);
     setText("scans", number(overview.scans_total));
     setText("results", number(overview.results_total));
     setText("agents", number(overview.active_agents));
     setText("anomalies", number(overview.anomalies_24h));
-    setText("updated", "UPDATED "+new Date(overview.updated_at).toLocaleTimeString());
+    setText("jobs", number(overview.completed_jobs_24h));
+    const locale = language === "ru" ? "ru-RU" : "en-US";
+    setText("updated", t("updated") + " " + new Date(overview.updated_at).toLocaleTimeString(locale));
     renderTimeseries(series.items || []);
+    renderAnomalyRate(series.items || []);
     renderVerdicts(verdicts.items || []);
     renderProviders(providers.items || []);
     renderComparison(comparison.items || []);
   } catch (error) {
-    document.getElementById("timeseries").innerHTML = '<div class="empty">Dashboard data is temporarily unavailable. Retry shortly.</div>';
-    document.getElementById("comparison").innerHTML = '<div class="empty">Provider comparison is temporarily unavailable.</div>';
+    document.getElementById("timeseries").innerHTML = emptyMessage("unavailable");
+    document.getElementById("anomaly-rate").innerHTML = emptyMessage("unavailable");
+    document.getElementById("comparison").innerHTML = emptyMessage("comparisonUnavailable");
     console.error("dashboard refresh failed", error);
   }
 }
+
 document.querySelectorAll("[data-range]").forEach(button => button.addEventListener("click", () => {
   selectedRange = button.dataset.range;
   document.querySelectorAll("[data-range]").forEach(item => item.classList.toggle("active", item === button));
   refresh();
 }));
-refresh();
+document.getElementById("language-toggle").addEventListener("click", () => {
+  language = language === "en" ? "ru" : "en";
+  try { localStorage.setItem("checkrkn-dashboard-language", language); } catch {}
+  applyLanguage();
+});
+
+applyLanguage();
 setInterval(refresh, 30000);
