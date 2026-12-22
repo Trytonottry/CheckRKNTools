@@ -222,7 +222,6 @@ func (s *TSDBStore) PublicProviderComparison(ctx context.Context, since time.Tim
 	return out, nil
 }
 
-
 // PublicDashboardAnalytics contains only aggregate values and provider labels.
 // It is bounded by the requested time interval and never returns agent or target identifiers.
 type PublicDashboardAnalytics struct {
