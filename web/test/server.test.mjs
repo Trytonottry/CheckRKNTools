@@ -29,6 +29,7 @@ test("proxies only the public dashboard API",async t=>{
   const r=await fetch(base+"/api/v1/public/dashboard/timeseries?range=7d");
   assert.deepEqual(await r.json(),{path:"/api/v1/public/dashboard/timeseries?range=7d",ip:"127.0.0.1"});
   assert.equal((await fetch(base+"/api/private/agents")).status,404);
+  assert.equal((await fetch(base+"/api/v1/public/dashboard/unknown")).status,404);
 });
 test("rejects write methods on public dashboard API",async t=>{
   const app=createAppServer(); const base=await listen(app); t.after(()=>app.close());
