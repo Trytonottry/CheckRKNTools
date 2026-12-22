@@ -12,15 +12,23 @@ async function listen(server) {
 test("serves website with security headers",async t=>{
   const app=createAppServer(); const base=await listen(app); t.after(()=>app.close());
   const r=await fetch(base+"/");
-  assert.equal(r.status,200); assert.match(r.headers.get("content-type"),/text\/html/);
+  assert.equal(r.status,200); assert.match(r.headers.get("content-type"),/text/html/);
   assert.equal(r.headers.get("x-content-type-options"),"nosniff");
   assert.equal(r.headers.get("x-frame-options"),"DENY");
   assert.match(await r.text(),/CheckRKNTools/);
 });
-test("serves dashboard assets",async t=>{
+test("serves dashboard assets and analytics UI",async t=>{
   const app=createAppServer(); const base=await listen(app); t.after(()=>app.close());
-  assert.match(await (await fetch(base+"/dashboard/")).text(),/Research Dashboard/);
-  assert.equal((await fetch(base+"/dashboard/app.js")).status,200);
+  const page=await (await fetch(base+"/dashboard/")).text();
+  assert.match(page,/Research Dashboard/);
+  assert.match(page,/id="language-toggle"/);
+  assert.match(page,/id="anomaly-rate"/);
+  assert.match(page,/id="providers"/);
+  assert.match(page,/id="jobs"/);
+  const script=await (await fetch(base+"/dashboard/app.js")).text();
+  assert.match(script,/checkrkn-dashboard-language/);
+  assert.match(script,/renderAnomalyRate/);
+  assert.match(script,/renderProviders/);
 });
 test("proxies only the public dashboard API",async t=>{
   const upstream=http.createServer((req,res)=>{res.writeHead(200,{"content-type":"application/json"});res.end(JSON.stringify({path:req.url,ip:req.headers["x-forwarded-for"]}));});
