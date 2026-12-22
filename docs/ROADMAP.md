@@ -126,33 +126,23 @@ Tasks:
 
 **Goal:** finish the data path before introducing new distributed probe kinds.
 
-### 1.1 Typed observation persistence
+### 1.1 Typed observation persistence — implemented foundation
 
-Trace and test the complete path:
+The end-to-end path is implemented for current TCP/HTTP scanner observations and distributed DNS observations:
 
-`scanner → ProbeResult → agent journal/spool → API validation → DB write → DB read/analysis`
+`scanner or DNS executor → ProbeResult → agent journal/spool → API validation → DB write → DB read/analysis`
 
-Tasks:
+The existing `results.observations` JSONB envelope is reused; no separate DNS table or migration was added. Legacy observations remain readable. Round-trip, validation and report-delivery tests cover the current path.
 
-- Define the versioned protocol-neutral observation envelope and protocol-specific payload contracts.
-- Persist `ProbeResult.Observations` rather than silently dropping the typed payload in the legacy `rawObservations` writer.
-- Preserve existing `results.observations` JSONB rows and current readers.
-- Add migration only if required by the chosen representation; avoid duplicate storage without a demonstrated need.
-- Add round-trip tests, legacy-row compatibility tests, malformed-payload tests and report replay/idempotency tests.
-- Ensure timestamps, agent identity, job/scan identity, target, measurement context and methodology version remain available.
-- Keep verdicts derived and independently versionable.
+Remaining gap: typed TLS handshake metadata (version, cipher suite, certificate and ALPN) is not yet fully extracted and persisted. Do not equate typed observation support with implementation of every protocol model.
 
-### 1.2 Agent capability negotiation
+### 1.2 Agent capability negotiation — implemented
 
-Tasks:
+Agents advertise supported job/probe kinds during enrollment and heartbeat. The server persists normalized capabilities and only leases jobs compatible with the selected agent. Legacy agents with no capability list retain the `tcp_tls` fallback; unsupported kinds are rejected rather than silently mapped to another probe.
 
-- Define how an agent advertises supported job/probe kinds and protocol version.
-- Define behavior for old agents that do not send capabilities.
-- Ensure the server leases only jobs compatible with the selected agent.
-- Reject unsupported kinds explicitly; never silently execute an unknown kind as another probe.
-- Test rolling upgrades, stale capability records, revoked agents and mixed-version deployments.
+The currently registered distributed kinds are `tcp_tls` and `dns`. UDP and QUIC/HTTP3 remain future distributed probe kinds. Mixed-version behavior and capability-aware job claiming have automated coverage.
 
-**Exit criteria:** typed observations are stored and readable end-to-end; old data remains readable; capability negotiation is tested across supported version combinations. Until then, distributed work remains limited to the existing `tcp_tls` kind.
+**Stage 1 status:** core observation persistence and capability negotiation are implemented. Remaining work is richer typed TLS metadata and operator acceptance of the distributed DNS path.
 
 ## 7. Stage 2 — Dataset ingestion and provenance
 
@@ -262,13 +252,15 @@ Do not infer DPI from a transfer threshold or TLS record-size correlation alone.
 
 ## 11. Stage 6 — DNS analysis
 
-**Goal:** identify persistent DNS response differences across resolvers, transports and vantage points.
+**Status:** the initial distributed DNS measurement path is implemented: one query per job, explicit query name/type and resolver, UDP or TCP transport, TCP fallback for truncated UDP responses, typed observation persistence and job-specific result validation. Operator end-to-end acceptance against the intended database remains outstanding.
 
-Tasks:
+**Remaining goal:** identify persistent DNS response differences across resolvers, transports and vantage points.
 
-- Compare configured resolvers, not arbitrary open resolvers by default.
-- Compare UDP and TCP DNS where supported.
-- Compare A, AAAA and CNAME answers, RCODE, TTL and response timing.
+Remaining tasks:
+
+- Add bounded multi-resolver comparison using configured resolvers, not arbitrary open resolvers by default.
+- Compare repeated UDP and TCP DNS observations across agents and time.
+- Analyze A, AAAA and CNAME answers, RCODE, TTL and response timing.
 - Preserve full relevant response data and resolver identity.
 - Repeat measurements over time and from multiple agents.
 - Account for GeoDNS, CDN, anycast, resolver location, cache state and DNSSEC behavior where applicable.
