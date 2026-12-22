@@ -6,11 +6,14 @@ The changelog is curated from the Git commit history and release verification. R
 
 ## [Unreleased]
 
-Public research dashboard implementation and documentation reconciliation; DNS/Grafana post-v0.2.0 changes; operator acceptance and v0.2.1 release preparation.
+Node.js public website and Dashboard gateway integration; public research dashboard; distributed DNS measurements; operator acceptance and v0.2.1 release preparation.
 
 ## [0.2.1] - Unreleased
 
 ### Added
+- Unified the existing project website and public Dashboard under a Node.js HTTP service; copied the previous GitHub Pages site into the main repository and exposed the dashboard at `/dashboard/`.
+- Added a same-origin gateway that proxies only the five public Dashboard API endpoints to the Go server; Node.js has no database connection or access to agent/admin API routes.
+- Added Node.js built-in test coverage, CI execution, a systemd unit and deployment documentation.
 - Embedded read-only public research dashboard served by `checkrkn-server`, with overview, time series, verdict distribution, provider aggregates and provider comparison.
 - Aggregate dashboard API with fixed time ranges, 30-second frontend polling, browser security headers and small-cohort suppression based on three distinct agents.
 - Distributed DNS jobs with explicit query name/type and resolver, UDP/TCP transport, TCP fallback for truncated UDP responses, typed DNS observations, result validation, CLI and scheduler integration.
@@ -22,7 +25,7 @@ Public research dashboard implementation and documentation reconciliation; DNS/G
 - DNS observations use the existing result JSONB persistence envelope; no new database migration was introduced.
 - DNS query names are checked by the target allowlist. The configured resolver is treated as measurement infrastructure.
 - Dashboard aggregates do not expose agent identifiers, hostnames, source/target IPs, raw observations, job specifications or credentials. A three-agent threshold reduces small-cohort disclosure but is not a formal anonymity guarantee.
-- Dashboard is implemented in master but has not yet been accepted against the operator's production database or deployed publicly.
+- Dashboard and Node.js website are implemented in master; the Node.js tests pass in CI, but the complete CI pipeline and operator acceptance against the production database are still pending. The site has not been deployed publicly.
 - v0.2.1 is not published until the release tag workflow succeeds.
 
 ## [0.2.0] - 2026-12-17
