@@ -171,7 +171,7 @@ func (s *TSDBStore) PublicProviderComparison(ctx context.Context, since time.Tim
 			FROM scans s
 			JOIN eligible_providers ep ON ep.provider = s.source_provider_label
 			JOIN results r ON r.scan_id = s.id
-			WHERE s.time >= $1 AND r.verdict <> ''
+			WHERE s.time >= $1 AND s.agent_id IS NOT NULL AND r.verdict <> ''
 			GROUP BY s.source_provider_label
 		),
 		provider_verdicts AS (
