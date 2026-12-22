@@ -34,7 +34,25 @@
         <button data-range="24h" class="active">24H</button>
         <button data-range="7d">7D</button>
         <button data-range="30d">30D</button>
+        <button data-range="90d">90D</button>
       </div>
+    </section>
+
+
+    <section class="panel filter-panel" aria-label="Analytics filters" data-i18n-aria="analyticsFilters">
+      <div class="filter-grid">
+        <label><span data-i18n="dateFrom">From</span><input id="filter-from" type="date"></label>
+        <label><span data-i18n="dateTo">To</span><input id="filter-to" type="date"></label>
+        <label><span data-i18n="providerFilter">Provider</span><select id="filter-provider"><option value="" data-i18n="allProviders">All providers</option></select></label>
+        <label><span data-i18n="bucketFilter">Aggregation</span><select id="filter-bucket">
+          <option value="15 minutes" data-i18n="bucket15m">15 minutes</option>
+          <option value="1 hour" selected data-i18n="bucket1h">1 hour</option>
+          <option value="6 hours" data-i18n="bucket6h">6 hours</option>
+          <option value="1 day" data-i18n="bucket1d">1 day</option>
+        </select></label>
+        <button id="apply-filters" class="apply-filters" type="button" data-i18n="applyFilters">Apply filters</button>
+      </div>
+      <p class="privacy-note" data-i18n="filterLimit">Maximum selectable period: 366 days. Dates are interpreted in UTC.</p>
     </section>
 
     <section class="stats" aria-label="Overview statistics" data-i18n-aria="overviewStats">
