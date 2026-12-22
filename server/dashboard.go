@@ -20,6 +20,7 @@ type publicDashboardStore interface {
 	PublicTimeseries(context.Context, time.Time, string) ([]db.PublicDashboardBucket, error)
 	PublicVerdicts(context.Context, time.Time) ([]db.PublicDashboardVerdict, error)
 	PublicProviders(context.Context, time.Time) ([]db.PublicDashboardProvider, error)
+	PublicProviderComparison(context.Context, time.Time) ([]db.PublicDashboardComparison, error)
 }
 
 func registerPublicDashboard(mux *http.ServeMux, app *api) {
@@ -32,6 +33,7 @@ func registerPublicDashboard(mux *http.ServeMux, app *api) {
 	mux.HandleFunc("GET /api/v1/public/dashboard/timeseries", app.handlePublicTimeseries)
 	mux.HandleFunc("GET /api/v1/public/dashboard/verdicts", app.handlePublicVerdicts)
 	mux.HandleFunc("GET /api/v1/public/dashboard/providers", app.handlePublicProviders)
+	mux.HandleFunc("GET /api/v1/public/dashboard/comparison", app.handlePublicProviderComparison)
 }
 
 func (a *api) publicStore(w http.ResponseWriter) (publicDashboardStore, bool) {
@@ -125,6 +127,27 @@ func (a *api) handlePublicProviders(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	result, err := store.PublicProviders(ctx, time.Now().UTC().Add(-duration))
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "dashboard_query_failed", "dashboard data is temporarily unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": result})
+}
+
+
+func (a *api) handlePublicProviderComparison(w http.ResponseWriter, r *http.Request) {
+	store, ok := a.publicStore(w)
+	if !ok {
+		return
+	}
+	duration, _, err := dashboardRange(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_range", err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	result, err := store.PublicProviderComparison(ctx, time.Now().UTC().Add(-duration))
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "dashboard_query_failed", "dashboard data is temporarily unavailable")
 		return
