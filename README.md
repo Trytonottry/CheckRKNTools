@@ -310,7 +310,8 @@ Current limitations include:
 - [Backup and restore](docs/BACKUP-RESTORE.md) — pg_dump procedure, verified restore steps
 - [Agent Registry and Enrollment](docs/AGENT_REGISTRY.md)
 - [Distributed Scan Jobs](docs/DISTRIBUTED_JOBS.md)
-- [Public research dashboard](docs/PUBLIC-DASHBOARD.md) — API, aggregate privacy rules, local preview and reverse-proxy deployment
+- [Public research dashboard](docs/PUBLIC-DASHBOARD.md) — API, aggregate privacy rules and data publication constraints
+- [Node.js website](docs/WEB-DEPLOYMENT.md) — unified public site, Dashboard gateway and systemd deployment
 
 ## Contributing
 
