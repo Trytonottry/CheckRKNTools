@@ -10,7 +10,7 @@ The CheckRKNTools server serves a read-only public research dashboard at `/` and
 - `GET /api/v1/public/dashboard/providers?range=24h|7d|30d` — provider scan aggregates.
 - `GET /api/v1/public/dashboard/comparison?range=24h|7d|30d` — provider-level verdict comparison with distinct-agent suppression.
 
-The public API is read-only. It does not expose agent identifiers, names, hostnames, public IP addresses, target IP addresses, raw observations, job specifications, enrollment data, credentials, or failure details. Provider groups with fewer than three scans are suppressed. The overview's active-agent count is an aggregate count of active agents seen in the last 24 hours.
+The public API is read-only. It does not expose agent identifiers, names, hostnames, public IP addresses, target IP addresses, raw observations, job specifications, enrollment data, credentials, or failure details. Provider groups with fewer than three distinct agents are suppressed. The overview's active-agent count is an aggregate count of active agents seen in the last 24 hours.
 
 ## Deployment
 
