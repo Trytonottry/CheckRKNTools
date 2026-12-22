@@ -17,7 +17,7 @@
 - Контролируемые замеры пропускной способности для выявления возможного throttling.
 - Сетевой контекст: reverse DNS, GeoIP, WHOIS и ASN.
 - Распределённые измерения через центральный сервер и агентов в независимых сетях.
-- PostgreSQL + TimescaleDB, типизированные TCP/HTTP/DNS observations, датасеты и сравнение точек наблюдения (`vantage_comparison`), Prometheus и Grafana.
+- PostgreSQL + TimescaleDB, типизированные TCP/HTTP/DNS observations, датасеты и сравнение точек наблюдения (`vantage_comparison`), Prometheus, Grafana и встроенный публичный агрегированный Dashboard.
 - Telegram-бот для локальных проверок, отчётов и сравнения точек (`/compare`).
 - Экспериментальный экспорт датасета и обучение модели.
 
@@ -206,9 +206,30 @@ go test -mod=readonly -race ./...
 go vet -mod=readonly ./...
 ```
 
+## Публичный исследовательский Dashboard
+
+Control Plane отдаёт read-only Dashboard по адресу `/` в том же процессе `checkrkn-server`. Frontend встроен в Go-бинарник: отдельный Node.js runtime, frontend build, CDN или прямое подключение браузера к PostgreSQL не нужны.
+
+Сейчас доступны:
+- Сводные счётчики сканирований, измерений, активных агентов и недавних аномалий.
+- Временные ряды измерений и аномалий за фиксированные периоды `24h`, `7d`, `30d`.
+- Распределение вердиктов и агрегаты по наблюдаемым провайдерам.
+- Сравнение распределений вердиктов между группами независимых агентов.
+- Автоматическое обновление интерфейса каждые 30 секунд.
+
+После сборки и запуска сервера с настроенным `database.url` откройте Dashboard на адресе из `server.listen_addr`. При стандартном loopback listener:
+
+```text
+http://127.0.0.1:8080/
+```
+
+JSON API находится в `/api/v1/public/dashboard/`. Публичные ответы содержат только агрегаты: идентификаторы и имена агентов, source/target IP, сырые наблюдения, параметры заданий и credentials не публикуются. Малые группы скрываются, если в агрегате участвуют менее трёх различных агентов. Это снижение риска раскрытия малых когорт, а не формальная гарантия анонимности.
+
+Dashboard реализован в `master` и покрыт автоматическими тестами. Проверка на рабочей БД оператора и публичное развёртывание ещё не выполнены. Перед публикацией обязательны TLS reverse proxy, rate limiting API, закрытая PostgreSQL, резервная копия и проверка фактических агрегатов. Подробности: [документация Dashboard](docs/PUBLIC-DASHBOARD.md).
+
 ## Состояние проекта и ограничения
 
-Распределённая основа — реестр агентов, очередь заданий, lease/fencing, JSONL journal/spool, повторная отправка и восстановление — реализована и покрыта CI. Типизированные TCP- и HTTP-наблюдения формируются сканером, валидируются и сохраняются в `results.observations` рядом с legacy-полями. Метаданные TLS handshake (версия, cipher suite, ALPN) пока не выделяются в отдельное typed observation.
+Распределённая основа — реестр агентов, очередь заданий, lease/fencing, JSONL journal/spool, повторная отправка и восстановление — реализована и покрыта CI. Типизированные TCP-, HTTP- и DNS-наблюдения формируются, валидируются и сохраняются в `results.observations` рядом с legacy-полями. Публичный Dashboard встроен в `checkrkn-server`; его API отдаёт только агрегированные данные. Метаданные TLS handshake (версия, cipher suite, ALPN) пока не выделяются в отдельное typed observation.
 
 Остаются следующие ограничения:
 
@@ -218,10 +239,11 @@ go vet -mod=readonly ./...
 - Capability negotiation реализован: агенты объявляют поддерживаемые типы проб, сервер фильтрует выдачу заданий. В распределённом контуре реализованы `tcp_tls` и `dns`; UDP и QUIC/HTTP3 пока не реализованы.
 - Typed TCP/HTTP observations сохраняются; typed TLS handshake metadata пока не реализованы.
 - DNS реализован как распределённый тип задания; UDP и QUIC/HTTP3 как самостоятельные типы заданий ещё не реализованы.
+- Публичный Dashboard реализован, но ещё не проверен на рабочей БД и не развёрнут в публичной сети.
 - Dataset ingestion, provenance, PostgreSQL snapshots, automatic refresh и diff реализованы; корреляция датасетов с измерениями (Stage 7) ещё не реализована.
 - Обучение ML-модели остаётся экспериментальным; метки, полученные из собственных вердиктов сканера, не являются независимой ground truth.
 
-Target allowlist: `docs/INSTALL.md` и `docs/RELEASE-READINESS.md`. Подробности архитектуры и статуса: [Architecture status](docs/ARCHITECTURE_AUDIT.md), [Module gap analysis](docs/MODULE_GAP_ANALYSIS.md), [Implementation plan](docs/IMPLEMENTATION_PLAN.md).
+Target allowlist: `docs/INSTALL.md` и `docs/RELEASE-READINESS.md`. Публичный Dashboard: `docs/PUBLIC-DASHBOARD.md`. Подробности архитектуры и статуса: [Architecture status](docs/ARCHITECTURE_AUDIT.md), [Module gap analysis](docs/MODULE_GAP_ANALYSIS.md), [Implementation plan](docs/IMPLEMENTATION_PLAN.md).
 
 ## Участие в разработке
 
