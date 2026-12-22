@@ -41,8 +41,8 @@
 
     <section class="panel filter-panel" aria-label="Analytics filters" data-i18n-aria="analyticsFilters">
       <div class="filter-grid">
-        <label><span data-i18n="dateFrom">From</span><input id="filter-from" type="date"></label>
-        <label><span data-i18n="dateTo">To</span><input id="filter-to" type="date"></label>
+        <label><span data-i18n="dateFrom">From</span><input id="filter-from" type="datetime-local" step="60"></label>
+        <label><span data-i18n="dateTo">To</span><input id="filter-to" type="datetime-local" step="60"></label>
         <label><span data-i18n="providerFilter">Provider</span><select id="filter-provider"><option value="" data-i18n="allProviders">All providers</option></select></label>
         <label><span data-i18n="bucketFilter">Aggregation</span><select id="filter-bucket">
           <option value="15 minutes" data-i18n="bucket15m">15 minutes</option>
@@ -52,7 +52,7 @@
         </select></label>
         <button id="apply-filters" class="apply-filters" type="button" data-i18n="applyFilters">Apply filters</button>
       </div>
-      <p class="privacy-note" data-i18n="filterLimit">Maximum selectable period: 366 days. Dates are interpreted in UTC.</p>
+      <p class="privacy-note" data-i18n="filterLimit">Maximum selectable period: 366 days. Times use your browser timezone and are normalized to UTC.</p>
     </section>
 
     <section class="stats" aria-label="Overview statistics" data-i18n-aria="overviewStats">
