@@ -25,6 +25,8 @@ type publicDashboardStore interface {
 	PublicDashboardVerdictsFiltered(context.Context, time.Time, time.Time, string) ([]db.PublicDashboardVerdict, error)
 	PublicDashboardProvidersFiltered(context.Context, time.Time, time.Time, string) ([]db.PublicDashboardProvider, error)
 	PublicDashboardComparisonFiltered(context.Context, time.Time, time.Time, string) ([]db.PublicDashboardComparison, error)
+	PublicDashboardHeatmap(context.Context, time.Time, time.Time, string) ([]db.PublicDashboardHeatmapCell, error)
+	PublicDashboardProviderAnomalies(context.Context, time.Time, time.Time, string) ([]db.PublicDashboardProviderAnomalies, error)
 }
 
 func registerPublicDashboard(mux *http.ServeMux, app *api) {
@@ -42,6 +44,8 @@ func registerPublicDashboard(mux *http.ServeMux, app *api) {
 	mux.HandleFunc("GET /api/v1/public/dashboard/analytics/verdicts", app.handlePublicAnalyticsVerdicts)
 	mux.HandleFunc("GET /api/v1/public/dashboard/analytics/providers", app.handlePublicAnalyticsProviders)
 	mux.HandleFunc("GET /api/v1/public/dashboard/analytics/comparison", app.handlePublicAnalyticsComparison)
+	mux.HandleFunc("GET /api/v1/public/dashboard/analytics/heatmap", app.handlePublicAnalyticsHeatmap)
+	mux.HandleFunc("GET /api/v1/public/dashboard/analytics/provider-anomalies", app.handlePublicAnalyticsProviderAnomalies)
 }
 
 func (a *api) publicStore(w http.ResponseWriter) (publicDashboardStore, bool) {
@@ -300,6 +304,36 @@ func (a *api) handlePublicAnalyticsComparison(w http.ResponseWriter, r *http.Req
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 	result, err := store.PublicDashboardComparisonFiltered(ctx, f.From, f.To, f.Provider)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "dashboard_query_failed", "dashboard data is temporarily unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": result})
+}
+
+func (a *api) handlePublicAnalyticsHeatmap(w http.ResponseWriter, r *http.Request) {
+	store, f, ok := a.dashboardFilterRequest(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+	result, err := store.PublicDashboardHeatmap(ctx, f.From, f.To, f.Provider)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "dashboard_query_failed", "dashboard data is temporarily unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": result})
+}
+
+func (a *api) handlePublicAnalyticsProviderAnomalies(w http.ResponseWriter, r *http.Request) {
+	store, f, ok := a.dashboardFilterRequest(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+	result, err := store.PublicDashboardProviderAnomalies(ctx, f.From, f.To, f.Provider)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "dashboard_query_failed", "dashboard data is temporarily unavailable")
 		return
