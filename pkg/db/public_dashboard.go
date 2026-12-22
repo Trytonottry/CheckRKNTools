@@ -39,12 +39,21 @@ func (s *TSDBStore) PublicOverview(ctx context.Context) (PublicDashboardOverview
 	var out PublicDashboardOverview
 	err := s.pool.QueryRow(ctx, `
 		SELECT
-			(SELECT COUNT(*) FROM scans),
-			(SELECT COUNT(*) FROM results),
-			(SELECT COUNT(*) FROM agents WHERE status = 'active' AND last_seen_at > NOW() - INTERVAL '24 hours'),
-			(SELECT COUNT(*) FROM scan_jobs WHERE status = 'completed' AND completed_at > NOW() - INTERVAL '24 hours'),
-			(SELECT COUNT(*) FROM results WHERE time > NOW() - INTERVAL '24 hours' AND verdict <> '' AND verdict <> 'OK'),
-			COALESCE((SELECT MAX(time) FROM scans), NOW())
+			(SELECT CASE WHEN COUNT(DISTINCT agent_id) >= 3 THEN COUNT(*) ELSE 0 END
+			 FROM scans WHERE agent_id IS NOT NULL),
+			(SELECT CASE WHEN COUNT(DISTINCT s.agent_id) >= 3 THEN COUNT(*) ELSE 0 END
+			 FROM results r JOIN scans s ON s.id = r.scan_id WHERE s.agent_id IS NOT NULL),
+			(SELECT CASE WHEN COUNT(*) >= 3 THEN COUNT(*) ELSE 0 END
+			 FROM agents WHERE status = 'active' AND last_seen_at > NOW() - INTERVAL '24 hours'),
+			(SELECT CASE WHEN COUNT(DISTINCT assigned_agent_id) >= 3 THEN COUNT(*) ELSE 0 END
+			 FROM scan_jobs
+			 WHERE status = 'completed' AND completed_at > NOW() - INTERVAL '24 hours'
+			   AND assigned_agent_id IS NOT NULL),
+			(SELECT CASE WHEN COUNT(DISTINCT s.agent_id) >= 3 THEN COUNT(*) ELSE 0 END
+			 FROM results r JOIN scans s ON s.id = r.scan_id
+			 WHERE r.time > NOW() - INTERVAL '24 hours'
+			   AND r.verdict <> '' AND r.verdict <> 'OK' AND s.agent_id IS NOT NULL),
+			COALESCE((SELECT MAX(time) FROM scans WHERE agent_id IS NOT NULL), NOW())
 	`).Scan(&out.ScansTotal, &out.ResultsTotal, &out.ActiveAgents,
 		&out.CompletedJobs24h, &out.Anomalies24h, &out.UpdatedAt)
 	if err != nil {
