@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Public research dashboard for CheckRKNTools network measurements.">
+  <meta name="theme-color" content="#0b1220">
+  <title>CheckRKNTools — Research Dashboard</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="CheckRKNTools home">
+      <span class="brand-mark">C</span>
+      <span>CheckRKNTools<small>PUBLIC RESEARCH PORTAL</small></span>
+    </a>
+    <div class="topbar-right"><span class="live-dot"></span><span>PUBLIC DATA</span><span id="updated">Loading…</span></div>
+  </header>
+
+  <main class="container">
+    <section class="intro">
+      <div>
+        <p class="eyebrow">DISTRIBUTED NETWORK MEASUREMENTS</p>
+        <h1>Network observability<br><span>across independent vantage points.</span></h1>
+        <p class="lead">Aggregated measurements from the CheckRKNTools research network. A heuristic anomaly is an observation, not proof of intentional blocking.</p>
+      </div>
+      <div class="range-switch" role="group" aria-label="Time range">
+        <button data-range="24h" class="active">24H</button>
+        <button data-range="7d">7D</button>
+        <button data-range="30d">30D</button>
+      </div>
+    </section>
+
+    <section class="stats" aria-label="Overview statistics">
+      <article class="stat"><span>Total scans</span><strong id="scans">—</strong><small>All recorded scans</small></article>
+      <article class="stat"><span>Measurements</span><strong id="results">—</strong><small>Persisted probe results</small></article>
+      <article class="stat"><span>Active agents</span><strong id="agents">—</strong><small>Seen in the last 24 hours</small></article>
+      <article class="stat"><span>Recent anomalies</span><strong id="anomalies">—</strong><small>Non-OK verdicts · 24 hours</small></article>
+    </section>
+
+    <section class="panel">
+      <div class="panel-heading"><div><p class="eyebrow">MEASUREMENT VOLUME</p><h2>Activity over time</h2></div><span class="panel-note" id="series-note">Last 24 hours</span></div>
+      <div id="timeseries" class="chart" role="img" aria-label="Measurement volume chart"><div class="loading">Loading measurements…</div></div>
+      <div class="legend"><span><i class="legend-blue"></i>Measurements</span><span><i class="legend-red"></i>Anomalies</span></div>
+    </section>
+
+    <div class="columns">
+      <section class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">CLASSIFICATION</p><h2>Verdict distribution</h2></div></div>
+        <div id="verdicts" class="bars"><div class="loading">Loading verdicts…</div></div>
+      </section>
+      <section class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">NETWORK CONTEXT</p><h2>Observed providers</h2></div></div>
+        <div id="providers" class="provider-list"><div class="loading">Loading providers…</div></div>
+        <p class="privacy-note">Provider groups with fewer than three scans are suppressed.</p>
+      </section>
+    </div>
+
+    <section class="disclaimer">
+      <strong>Research data, not a blocking verdict.</strong>
+      <p>Results depend on measurement time, network path, resolver, endpoint behavior and probe methodology. Values marked as suspected are heuristic. Public views contain aggregate statistics and omit agent identities, target IP addresses and raw observations.</p>
+    </section>
+  </main>
+
+  <footer><span>CheckRKNTools · Open-source network measurement</span><a href="https://github.com/Trytonottry/CheckRKNTools" rel="noopener noreferrer">Source code ↗</a></footer>
+</body>
+</html>
