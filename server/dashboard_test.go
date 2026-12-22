@@ -142,7 +142,6 @@ func TestPublicDashboardSecurityHeaders(t *testing.T) {
 	}
 }
 
-
 func TestPublicDashboardProviderComparisonReturnsAggregatesOnly(t *testing.T) {
 	app, _ := newDashboardTestAPI()
 	response := httptest.NewRecorder()
