@@ -1,16 +1,16 @@
 # CheckRKNTools — project state
 
-**Audit date:** 2026-12-17  
+**Audit date:** 2026-12-22  
 **Branch:** master  
-**Audited commit:** [8302745010c5b3475190edcb3b83ca8dce3e715d](https://github.com/Trytonottry/CheckRKNTools/commit/8302745010c5b3475190edcb3b83ca8dce3e715d)  
+**Audited code commit:** [f29e2c2200e63e206f1911c72043dab7c83f6a58](https://github.com/Trytonottry/CheckRKNTools/commit/f29e2c2200e63e206f1911c72043dab7c83f6a58)  
 **Latest published release:** [v0.2.0](https://github.com/Trytonottry/CheckRKNTools/releases/tag/v0.2.0), tag commit 9bf4b5840e91ca48b74f1a3ff64706c079aa527f  
 **Review type:** source/documentation reconciliation against the current repository and CI metadata. This is not a production deployment audit.
 
 ## Executive summary
 
-CheckRKNTools is a Go-based distributed network-measurement platform. Current master contains the Server/Agent execution foundation, job reliability mechanisms, PostgreSQL/TimescaleDB persistence, typed TCP/HTTP observations, dataset ingestion and snapshots, target allowlist enforcement, and a distributed DNS measurement job.
+CheckRKNTools is a Go-based distributed network-measurement platform. Current master contains the Server/Agent execution foundation, job reliability mechanisms, PostgreSQL/TimescaleDB persistence, typed TCP/HTTP/DNS observations, dataset ingestion and snapshots, target allowlist enforcement, a distributed DNS measurement job, and an embedded public aggregate research dashboard.
 
-The latest published release remains v0.2.0. DNS measurements and the Grafana startup-race fix were merged into master after that release. The latest master CI run completed successfully, including Go checks, integration/E2E scenarios and Compose/deployment-stack validation. The next intended release is v0.2.1 and must be created from a CI-validated master commit.
+The latest published release remains v0.2.0. DNS measurements and the Grafana startup-race fix were merged into master after that release. CI #217 for f29e2c2200e63e206f1911c72043dab7c83f6a58 completed successfully on 2026-12-22, including Go checks, database integration/E2E scenarios and Compose/deployment-stack validation. The next intended release is v0.2.1 and must be created from a CI-validated master commit.
 
 The project is not yet production-accepted. Clean-VM installation from actual release archives, operation across independent networks, sustained-load alerting, and WAL/PITR remain unverified or operator-dependent.
 
@@ -67,9 +67,19 @@ The project is not yet production-accepted. Clean-VM installation from actual re
 - Linux unit and E2E tests cover process-group cleanup.
 - Prometheus/Grafana monitoring is present. Grafana's preinstalled-plugin auto-update is disabled in Compose to avoid datasource readiness races during startup.
 
+### Public research dashboard
+
+- The existing server serves embedded static assets at `/`; no separate frontend runtime or datastore is used.
+- Read-only aggregate endpoints expose overview, time series, verdict distribution, provider aggregates and provider comparison for fixed ranges.
+- Frontend polling interval is 30 seconds.
+- Public API responses are designed not to include agent IDs/names, hostnames, source/target IPs, raw observations, job specifications or credentials.
+- Time buckets, verdict groups and provider cohorts use a three-distinct-agent suppression threshold; this is not formal anonymity.
+- Security headers are applied by the server; internet exposure still requires TLS reverse proxy and rate limiting.
+- Automated handler tests, DB query/suppression tests and CI #217 pass. Operator DB preview, real-data privacy review, SQL performance validation and public deployment remain outstanding.
+
 ## CI and release evidence
 
-- Current master: 8302745010c5b3475190edcb3b83ca8dce3e715d.
+- Current audited code commit: f29e2c2200e63e206f1911c72043dab7c83f6a58.
 - PR #21 merged DNS measurements into master.
 - PR #22 merged the Grafana startup-race fix into master.
 - The latest master CI run completed successfully, including Go checks, integration/E2E scenarios and Compose/deployment-stack validation.
@@ -78,7 +88,8 @@ The project is not yet production-accepted. Clean-VM installation from actual re
 
 ## Remaining work
 
-1. Stage 7: correlate dataset records/snapshots with scan measurements, preserving provenance and time-window semantics.
+1. Public dashboard operator acceptance: preview against a disposable/backup DB clone, inspect aggregate privacy and empty/sparse states, and measure query latency.
+2. Stage 7: correlate dataset records/snapshots with scan measurements, preserving provenance and time-window semantics.
 2. DNS end-to-end operator acceptance against a real PostgreSQL database: create job, execute through an agent, persist the typed observation, and retrieve it. The code path is integrated; a dedicated operator acceptance run remains to be recorded.
 3. Clean-VM install from actual Server/Agent release archives.
 4. Multi-network validation through the intended TLS reverse proxy.
