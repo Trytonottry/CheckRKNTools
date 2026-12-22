@@ -111,15 +111,17 @@ func (s *TSDBStore) PublicVerdicts(ctx context.Context, since time.Time) ([]Publ
 	return out, nil
 }
 
-// PublicProviders suppresses small groups to reduce the chance of identifying
-// a single measurement vantage point from its provider label.
+// PublicProviders suppresses provider groups with fewer than three distinct
+// agents to reduce the chance of identifying a single measurement vantage point.
 func (s *TSDBStore) PublicProviders(ctx context.Context, since time.Time) ([]PublicDashboardProvider, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT source_provider_label, COUNT(*)
 		FROM scans
-		WHERE time >= $1 AND source_provider_label <> ''
+		WHERE time >= $1
+		  AND source_provider_label <> ''
+		  AND agent_id IS NOT NULL
 		GROUP BY source_provider_label
-		HAVING COUNT(*) >= 3
+		HAVING COUNT(DISTINCT agent_id) >= 3
 		ORDER BY COUNT(*) DESC, source_provider_label
 		LIMIT 10
 	`, since)
