@@ -33,6 +33,10 @@ func (s *dashboardTestStore) PublicProviders(context.Context, time.Time) ([]db.P
 	return []db.PublicDashboardProvider{{Provider: "Example ISP", Scans: 4}}, nil
 }
 
+func (s *dashboardTestStore) PublicProviderComparison(context.Context, time.Time) ([]db.PublicDashboardComparison, error) {
+	return []db.PublicDashboardComparison{{Provider: "Example ISP", Verdict: "OK", Agents: 4, Measurements: 20, Share: 80}}, nil
+}
+
 func newDashboardTestAPI() (*api, *dashboardTestStore) {
 	store := &dashboardTestStore{
 		fakeRegistryStore: &fakeRegistryStore{},
@@ -135,5 +139,30 @@ func TestPublicDashboardSecurityHeaders(t *testing.T) {
 		if got := response.Header().Get(header); got != expected {
 			t.Errorf("%s = %q, want %q", header, got, expected)
 		}
+	}
+}
+
+
+func TestPublicDashboardProviderComparisonReturnsAggregatesOnly(t *testing.T) {
+	app, _ := newDashboardTestAPI()
+	response := httptest.NewRecorder()
+	app.handlePublicProviderComparison(response, httptest.NewRequest(http.MethodGet, "/api/v1/public/dashboard/comparison?range=7d", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+	body := response.Body.String()
+	for _, forbidden := range []string{"agent_id", "hostname", "source_ip", "target_ip", "192.0.2.1"} {
+		if strings.Contains(body, forbidden) {
+			t.Fatalf("public comparison unexpectedly contains %q", forbidden)
+		}
+	}
+	var got struct {
+		Items []db.PublicDashboardComparison `json:"items"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Items) != 1 || got.Items[0].Agents != 4 || got.Items[0].Share != 80 {
+		t.Fatalf("unexpected comparison response: %+v", got)
 	}
 }
