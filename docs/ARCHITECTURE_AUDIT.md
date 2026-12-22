@@ -55,7 +55,7 @@ PostgreSQL + TimescaleDB is the source of truth. The v0.2.0 schema includes migr
 
 - `scans.run_config` stores sanitized effective run configuration.
 - `results.observations` stores the legacy schema-1 TCP/TLS envelope and, when present, typed observations under the `observations` key.
-- The scanner currently emits typed TCP observations and HTTP observations when the HTTP probe returns a status.
+- The scanner emits typed TCP observations and HTTP observations when the HTTP probe returns a status; the distributed DNS executor emits typed DNS observations through the same JSONB envelope.
 - TLS handshake version/cipher/ALPN are not yet emitted as a typed TLS observation.
 - Capability negotiation is implemented. Only `tcp_tls` is currently registered as a distributed probe kind.
 - Dataset snapshots preserve source/provenance metadata and normalized records; refresh state is persisted; snapshot diff is available.
