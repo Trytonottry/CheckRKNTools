@@ -1,6 +1,6 @@
 # CheckRKNTools — roadmap
 
-**Status baseline:** `master` at `4eaaf63c34351acacb6a0f11930fb9b6989110fc` (2026-12-17); release `v0.2.0` at `9bf4b5840e91ca48b74f1a3ff64706c079aa527f`  
+**Status baseline:** `master` at `f29e2c2200e63e206f1911c72043dab7c83f6a58` (2026-12-22); latest published release `v0.2.0` at `9bf4b5840e91ca48b74f1a3ff64706c079aa527f`  
 **Purpose:** strategic roadmap for the existing CheckRKNTools project. This document describes the intended product direction and ordered work; it does not claim that unchecked items are implemented.
 
 ## 1. Product mission
@@ -55,12 +55,14 @@ The following is based on the bounded static review recorded in `docs/AI/PROJECT
 - PostgreSQL + TimescaleDB storage, legacy observations and persisted typed TCP/HTTP observations.
 - Effective run configuration persisted in `scans.run_config`.
 - Basic cross-vantage comparison.
+- Embedded public research dashboard with aggregate overview, time series, verdict distribution, provider aggregates and provider comparison; read-only API, fixed ranges, 30-second polling, security headers and small-cohort suppression.
 - Baseline Prometheus/Grafana monitoring.
 - CI, E2E/recovery scenarios and published v0.2.0 Server/Agent release archives.
 - Linux scanner process-group cancellation and parent-death cleanup.
 
 ### Incomplete or not production-verified
 
+- Public dashboard is implemented and CI-verified, but local operator preview, real-database privacy review, SQL performance validation and public deployment are pending.
 - Clean-host installation of the actual Server and Agent release archives.
 - Upgrade compatibility from a representative previous-release database.
 - Sustained operation with agents deployed in at least two independent networks through the intended TLS reverse-proxy topology.
@@ -384,17 +386,19 @@ A module is done only when the behavior is implemented, persisted where required
 
 ## 18. Immediate execution queue
 
-Updated 2026-12-17 after publication of v0.2.0:
+Updated 2026-12-22 after dashboard implementation in master:
 
-1. **Next feature:** Stage 7 dataset-to-measurement correlation; ingestion, persistence, refresh and snapshot diff are already implemented.
-2. **P1 operations:** clean-VM installation of the actual release archives.
-3. **P1 operations:** sustained two-agent test from independent networks through the intended TLS reverse proxy.
-4. **P1 operations:** validate Prometheus scrape health and actionable alerts under controlled failure conditions.
-5. **P1 operations:** define RPO/RTO and implement WAL/PITR only when supported by operator infrastructure.
-6. **P2:** typed TLS metadata and forward DNS probes in separate increments.
-7. **P3:** UDP/QUIC and richer vantage analytics after their data contracts are defined.
-8. **P3:** traceroute/path diagnostics.
-9. **P3 gated:** opt-in Nmap inspection only for explicitly authorized targets.
+1. **P0 operator acceptance:** preview the public dashboard against a disposable/backup copy of the operator database; verify API privacy, sparse-cohort behavior, empty states and query performance. Do not expose it publicly yet.
+2. **P0 operator acceptance:** complete DNS job end-to-end validation on the operator's lab hardware.
+3. **Next feature:** Stage 7 dataset-to-measurement correlation; ingestion, persistence, refresh and snapshot diff are already implemented.
+4. **P1 operations:** clean-VM installation of the actual release archives.
+5. **P1 operations:** sustained two-agent test from independent networks through the intended TLS reverse proxy.
+6. **P1 operations:** validate Prometheus scrape health and actionable alerts under controlled failure conditions.
+7. **P1 operations:** define RPO/RTO and implement WAL/PITR only when supported by operator infrastructure.
+8. **P2:** typed TLS metadata in a separate increment.
+9. **P3:** UDP/QUIC and richer vantage analytics after their data contracts are defined.
+10. **P3:** traceroute/path diagnostics.
+11. **P3 gated:** opt-in Nmap inspection only for explicitly authorized targets.
 
 Do not start all workstreams in parallel. Finish and verify one dependency chain before expanding scope.
 
