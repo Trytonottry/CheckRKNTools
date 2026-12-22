@@ -7,7 +7,8 @@ The CheckRKNTools server serves a read-only public research dashboard at `/` and
 - `GET /api/v1/public/dashboard/overview` — aggregate scan, result, active-agent and recent anomaly counters.
 - `GET /api/v1/public/dashboard/timeseries?range=24h|7d|30d` — bounded measurement and anomaly time buckets.
 - `GET /api/v1/public/dashboard/verdicts?range=24h|7d|30d` — verdict counts.
-- `GET /api/v1/public/dashboard/providers?range=24h|7d|30d` — provider aggregates.
+- `GET /api/v1/public/dashboard/providers?range=24h|7d|30d` — provider scan aggregates.
+- `GET /api/v1/public/dashboard/comparison?range=24h|7d|30d` — provider-level verdict comparison with distinct-agent suppression.
 
 The public API is read-only. It does not expose agent identifiers, names, hostnames, public IP addresses, target IP addresses, raw observations, job specifications, enrollment data, credentials, or failure details. Provider groups with fewer than three scans are suppressed. The overview's active-agent count is an aggregate count of active agents seen in the last 24 hours.
 
