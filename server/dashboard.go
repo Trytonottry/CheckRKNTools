@@ -82,12 +82,18 @@ func parseDashboardFilters(r *http.Request) (dashboardFilters, error) {
 	}
 	parseBound := func(value string, isEnd bool) (time.Time, error) {
 		if parsed, parseErr := time.Parse(time.RFC3339, value); parseErr == nil {
-			if isEnd { parsed = parsed.Add(time.Microsecond) }
+			if isEnd {
+				parsed = parsed.Add(time.Microsecond)
+			}
 			return parsed.UTC(), nil
 		}
 		parsed, parseErr := time.Parse("2006-01-02", value)
-		if parseErr != nil { return time.Time{}, parseErr }
-		if isEnd { parsed = parsed.AddDate(0, 0, 1) }
+		if parseErr != nil {
+			return time.Time{}, parseErr
+		}
+		if isEnd {
+			parsed = parsed.AddDate(0, 0, 1)
+		}
 		return parsed.UTC(), nil
 	}
 	from, err := parseBound(fromText, false)
@@ -131,7 +137,9 @@ func parseDashboardFilters(r *http.Request) (dashboardFilters, error) {
 
 func (a *api) handlePublicOverview(w http.ResponseWriter, r *http.Request) {
 	store, ok := a.publicStore(w)
-	if !ok { return }
+	if !ok {
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	result, err := store.PublicOverview(ctx)
