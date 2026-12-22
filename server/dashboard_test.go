@@ -39,7 +39,7 @@ func (s *dashboardTestStore) PublicProviderComparison(context.Context, time.Time
 
 func (s *dashboardTestStore) PublicDashboardAnalytics(context.Context, time.Time, time.Time, string, string) (db.PublicDashboardAnalytics, error) {
 	return db.PublicDashboardAnalytics{
-		Items: []db.PublicDashboardBucket{{Time: time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC), Results: 12, Anomalies: 2}},
+		Items:     []db.PublicDashboardBucket{{Time: time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC), Results: 12, Anomalies: 2}},
 		Providers: []string{"Example ISP", "Other ISP"},
 	}, nil
 }
