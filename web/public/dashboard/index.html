@@ -76,6 +76,19 @@
       <p class="privacy-note" data-i18n="anomalyRateNote">Rate = non-OK verdicts divided by all measurements in the same time bucket. This is a heuristic signal, not proof of blocking.</p>
     </section>
 
+    <section class="panel heatmap-panel">
+      <div class="panel-heading"><div><p class="eyebrow" data-i18n="temporalPatterns">TEMPORAL PATTERNS</p><h2 data-i18n="activityHeatmap">Activity by weekday and hour</h2></div><span class="panel-note" data-i18n="heatmapTimezone">UTC</span></div>
+      <div id="activity-heatmap" class="heatmap-wrap"><div class="loading" data-i18n="loadingAnalytics">Loading analytics…</div></div>
+      <div class="heatmap-legend"><span data-i18n="lessActivity">Less activity</span><i class="heat-level-1"></i><i class="heat-level-2"></i><i class="heat-level-3"></i><i class="heat-level-4"></i><span data-i18n="moreActivity">More activity</span></div>
+      <p class="privacy-note" data-i18n="heatmapNote">Cells show measurement counts aggregated by UTC weekday and hour for the selected period and provider.</p>
+    </section>
+
+    <section class="panel provider-anomalies-panel">
+      <div class="panel-heading"><div><p class="eyebrow" data-i18n="anomalyAnalysis">ANOMALY ANALYSIS</p><h2 data-i18n="providerAnomaliesTitle">Anomaly statistics by provider</h2></div><span class="panel-note" data-i18n="providerAnomaliesNote">Non-OK verdicts</span></div>
+      <div id="provider-anomalies" class="provider-anomalies-wrap"><div class="loading" data-i18n="loadingAnalytics">Loading analytics…</div></div>
+      <p class="privacy-note" data-i18n="providerAnomalyDefinition">Anomaly rate = non-OK measurements / all measurements. Leading verdict is the most frequent non-OK category.</p>
+    </section>
+
     <div class="columns">
       <section class="panel">
         <div class="panel-heading"><div><p class="eyebrow" data-i18n="classification">CLASSIFICATION</p><h2 data-i18n="verdictDistribution">Verdict distribution</h2></div></div>
