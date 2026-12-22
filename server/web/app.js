@@ -7,12 +7,12 @@ const messages = {
     eyebrow: "DISTRIBUTED NETWORK MEASUREMENTS",
     headline: "Network observability<br><span>across independent vantage points.</span>",
     lead: "Aggregated measurements from the CheckRKNTools research network. A heuristic anomaly is an observation, not proof of intentional blocking.",
-    timeRange: "Time range", overviewStats: "Overview statistics", totalScans: "Total scans",
+    timeRange: "Time range", analyticsFilters: "Analytics filters", dateFrom: "From", dateTo: "To", providerFilter: "Provider", allProviders: "All providers", bucketFilter: "Aggregation", bucket15m: "15 minutes", bucket1h: "1 hour", bucket6h: "6 hours", bucket1d: "1 day", applyFilters: "Apply filters", filterLimit: "Maximum selectable period: 366 days. Dates are interpreted in UTC.", overviewStats: "Overview statistics", totalScans: "Total scans",
     measurements: "Measurements", aggregateRegistered: "Aggregate count · registered agents",
     activeAgents: "Active agents", registeredAgents: "Registered agents",
     recentAnomalies: "Recent anomalies", last24Hours: "Last 24 hours",
     completedJobs: "Completed jobs", measurementVolume: "MEASUREMENT VOLUME",
-    activityOverTime: "Activity over time", last24: "Last 24 hours", last7: "Last 7 days", last30: "Last 30 days",
+    activityOverTime: "Activity over time", last24: "Last 24 hours", last7: "Last 7 days", last30: "Last 30 days", last90: "Last 90 days",
     measurementChart: "Measurement volume chart", loadingMeasurements: "Loading measurements…",
     anomalies: "Anomalies", timeseriesPrivacy: "Time buckets and verdict categories include measurements from registered agents.",
     anomalyAnalysis: "ANOMALY ANALYSIS", anomalyRateTrend: "Anomaly rate over time",
@@ -41,12 +41,12 @@ const messages = {
     eyebrow: "РАСПРЕДЕЛЁННЫЕ СЕТЕВЫЕ ИЗМЕРЕНИЯ",
     headline: "Наблюдаемость сети<br><span>из независимых точек измерения.</span>",
     lead: "Агрегированные измерения исследовательской сети CheckRKNTools. Эвристическая аномалия — это наблюдение, а не доказательство намеренной блокировки.",
-    timeRange: "Период", overviewStats: "Общая статистика", totalScans: "Всего сканирований",
+    timeRange: "Период", analyticsFilters: "Фильтры аналитики", dateFrom: "Начало", dateTo: "Окончание", providerFilter: "Провайдер", allProviders: "Все провайдеры", bucketFilter: "Интервал агрегации", bucket15m: "15 минут", bucket1h: "1 час", bucket6h: "6 часов", bucket1d: "1 день", applyFilters: "Применить фильтры", filterLimit: "Максимальный период: 366 дней. Даты интерпретируются в UTC.", overviewStats: "Общая статистика", totalScans: "Всего сканирований",
     measurements: "Измерения", aggregateRegistered: "Агрегированные данные · зарегистрированные агенты",
     activeAgents: "Активные агенты", registeredAgents: "Зарегистрированные агенты",
     recentAnomalies: "Недавние аномалии", last24Hours: "За последние 24 часа",
     completedJobs: "Завершённые задания", measurementVolume: "ОБЪЁМ ИЗМЕРЕНИЙ",
-    activityOverTime: "Активность во времени", last24: "Последние 24 часа", last7: "Последние 7 дней", last30: "Последние 30 дней",
+    activityOverTime: "Активность во времени", last24: "Последние 24 часа", last7: "Последние 7 дней", last30: "Последние 30 дней", last90: "Последние 90 дней",
     measurementChart: "График объёма измерений", loadingMeasurements: "Загрузка измерений…",
     anomalies: "Аномалии", timeseriesPrivacy: "Временные интервалы и категории вердиктов включают измерения зарегистрированных агентов.",
     anomalyAnalysis: "АНАЛИЗ АНОМАЛИЙ", anomalyRateTrend: "Доля аномалий во времени",
@@ -81,6 +81,30 @@ try {
 const number = value => new Intl.NumberFormat(language === "ru" ? "ru-RU" : "en-US").format(Number(value || 0));
 const safe = value => String(value ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
 const t = key => messages[language][key] || messages.en[key] || key;
+
+function localDateString(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return year + "-" + month + "-" + day;
+}
+function setDateRange(days) {
+  const today = new Date();
+  const from = new Date(today);
+  from.setDate(from.getDate() - days + 1);
+  document.getElementById("filter-from").value = localDateString(from);
+  document.getElementById("filter-to").value = localDateString(today);
+  document.getElementById("filter-bucket").value = days <= 1 ? "1 hour" : days <= 7 ? "6 hours" : "1 day";
+}
+function analyticsQuery() {
+  const params = new URLSearchParams({
+    from: document.getElementById("filter-from").value,
+    to: document.getElementById("filter-to").value,
+    bucket: document.getElementById("filter-bucket").value,
+    provider: document.getElementById("filter-provider").value
+  });
+  return "?" + params.toString();
+}
 
 async function get(path) {
   const response = await fetch(path, {headers: {"Accept":"application/json"}});
@@ -182,13 +206,21 @@ function renderComparison(items) {
 }
 
 async function refresh() {
-  setText("series-note", t(selectedRange === "24h" ? "last24" : selectedRange === "7d" ? "last7" : "last30"));
+  const query = analyticsQuery();
+  setText("series-note", document.getElementById("filter-from").value + " — " + document.getElementById("filter-to").value);
   try {
     const [overview, series, verdicts, providers, comparison] = await Promise.all([
-      get(API + "/overview"), get(API + "/timeseries?range=" + selectedRange),
-      get(API + "/verdicts?range=" + selectedRange), get(API + "/providers?range=" + selectedRange),
-      get(API + "/comparison?range=" + selectedRange)
+      get(API + "/overview"), get(API + "/analytics" + query),
+      get(API + "/analytics/verdicts" + query), get(API + "/analytics/providers" + query),
+      get(API + "/analytics/comparison" + query)
     ]);
+    const providerSelect = document.getElementById("filter-provider");
+    const selectedProvider = providerSelect.value;
+    providerSelect.innerHTML = ['<option value="">' + safe(t("allProviders")) + '</option>']
+      .concat((series.providers || []).map(name => '<option value="' + safe(name) + '">' + safe(name) + '</option>')).join("");
+    if ((series.providers || []).includes(selectedProvider)) providerSelect.value = selectedProvider;
+    else providerSelect.value = "";
+
     setText("scans", number(overview.scans_total));
     setText("results", number(overview.results_total));
     setText("agents", number(overview.active_agents));
@@ -211,14 +243,22 @@ async function refresh() {
 
 document.querySelectorAll("[data-range]").forEach(button => button.addEventListener("click", () => {
   selectedRange = button.dataset.range;
+  const days = selectedRange === "24h" ? 1 : selectedRange === "7d" ? 7 : selectedRange === "30d" ? 30 : 90;
+  setDateRange(days);
   document.querySelectorAll("[data-range]").forEach(item => item.classList.toggle("active", item === button));
   refresh();
 }));
+document.getElementById("apply-filters").addEventListener("click", () => {
+  selectedRange = "custom";
+  document.querySelectorAll("[data-range]").forEach(item => item.classList.remove("active"));
+  refresh();
+});
 document.getElementById("language-toggle").addEventListener("click", () => {
   language = language === "en" ? "ru" : "en";
   try { localStorage.setItem("checkrkn-dashboard-language", language); } catch {}
   applyLanguage();
 });
 
+setDateRange(1);
 applyLanguage();
 setInterval(refresh, 30000);
