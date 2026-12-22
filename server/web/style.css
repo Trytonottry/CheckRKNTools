@@ -51,3 +51,15 @@
   .comparison-list { grid-template-columns: 1fr; }
   .comparison-meta { font-size: .76rem; }
 }
+
+.language-toggle{border:1px solid var(--line);border-radius:7px;background:var(--panel2);color:var(--text);padding:6px 9px;font-size:10px;font-weight:800;letter-spacing:.08em;cursor:pointer}
+.language-toggle:hover{border-color:var(--blue);color:#fff}
+.topbar-right{flex-wrap:wrap}
+.stats{grid-template-columns:repeat(5,minmax(0,1fr))}
+.compact-chart{height:190px}
+.provider-bars{display:grid;gap:15px;margin-top:22px}
+.provider-bar-row{display:grid;grid-template-columns:minmax(90px,130px) 1fr 54px;align-items:center;gap:10px;font-size:11px}
+.provider-fill{background:linear-gradient(90deg,#347caa,#58c7bd)}
+.chart-labels strong{color:var(--text);font-variant-numeric:tabular-nums}
+@media(max-width:900px){.stats{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:760px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.provider-bar-row{grid-template-columns:85px 1fr 45px;gap:7px}.topbar-right{gap:7px}}
