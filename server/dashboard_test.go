@@ -90,8 +90,15 @@ func TestPublicDashboardTimeseriesAcceptsBoundedRange(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
 	}
-	if !strings.Contains(response.Body.String(), "SNI") && strings.Contains(response.Body.String(), "token") {
-		t.Fatal("unexpected response content")
+	var got struct {
+		Range string                    `json:"range"`
+		Items []db.PublicDashboardBucket `json:"items"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Range != "7d" || len(got.Items) != 1 || got.Items[0].Results != 12 {
+		t.Fatalf("unexpected timeseries response: %+v", got)
 	}
 }
 
