@@ -1,5 +1,20 @@
 # Work Log — production-readiness push
 
+## 2026-12-22 — Public dashboard and CI verification
+
+- Implemented the public research dashboard in the existing `checkrkn-server` process; static frontend assets are embedded in the Go binary.
+- Added read-only aggregate API endpoints for overview, time series, verdict distribution, provider aggregates and provider comparison.
+- Added fixed range validation, bounded query timeouts, 30-second frontend polling, browser security headers and three-distinct-agent cohort suppression.
+- Added handler tests for JSON responses, privacy-field absence, range validation and embedded UI delivery.
+- Added DB-backed query and small-cohort suppression tests.
+- CI #216 initially failed at `gofmt` for `pkg/db/public_dashboard_test.go`; the same test also had an incorrect store cleanup order.
+- Fixed formatting and changed test cleanup to `t.Cleanup(store.Close)` so fixture cleanup runs before the DB pool closes.
+- Commit `f29e2c2200e63e206f1911c72043dab7c83f6a58` passed CI #217 on 2026-12-22.
+- Dashboard remains unaccepted against the operator's production database and is not publicly deployed. Next: local preview against a disposable/backup DB clone, review aggregate output/privacy, inspect query plans and latency, then decide on public exposure.
+- Latest published release remains v0.2.0; v0.2.1 is planned and must be tagged only from a CI-green master commit after documentation reconciliation.
+
+# Work Log — production-readiness push
+
 ## 2026-12-17 — DNS and Grafana integration
 
 - Merged PR #21 (distributed DNS measurements) into master at 91a489a.
