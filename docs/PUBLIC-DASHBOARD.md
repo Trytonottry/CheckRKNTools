@@ -1,0 +1,33 @@
+# Public research dashboard
+
+The CheckRKNTools server serves a read-only public research dashboard at `/` and aggregate JSON endpoints under `/api/v1/public/dashboard/`.
+
+## Endpoints
+
+- `GET /api/v1/public/dashboard/overview` — aggregate scan, result, active-agent and recent anomaly counters.
+- `GET /api/v1/public/dashboard/timeseries?range=24h|7d|30d` — bounded measurement and anomaly time buckets.
+- `GET /api/v1/public/dashboard/verdicts?range=24h|7d|30d` — verdict counts.
+- `GET /api/v1/public/dashboard/providers?range=24h|7d|30d` — provider aggregates.
+
+The public API is read-only. It does not expose agent identifiers, names, hostnames, public IP addresses, target IP addresses, raw observations, job specifications, enrollment data, credentials, or failure details. Provider groups with fewer than three scans are suppressed. The overview's active-agent count is an aggregate count of active agents seen in the last 24 hours.
+
+## Deployment
+
+The dashboard is embedded in the `checkrkn-server` binary and is served by the existing HTTP listener. No separate frontend runtime, database, or public database listener is required. Put the API listener behind a TLS reverse proxy and expose only HTTPS.
+
+Example Nginx location:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
+```
+
+Apply request-rate limits at the reverse proxy before exposing the service publicly. Keep the PostgreSQL listener private and use a database role limited to the application's required operations. The current server process applies schema migrations at startup, so a separate read-only database role is not yet suitable for the existing server binary.
+
+## Interpretation
+
+Verdicts are measurements and heuristics, not proof of intentional blocking. Time ranges use server-side receive timestamps. Provider suppression is a basic aggregation threshold, not a formal anonymity guarantee. Review publication policy and aggregation thresholds before advertising the portal as an anonymized dataset.
