@@ -82,24 +82,28 @@ const number = value => new Intl.NumberFormat(language === "ru" ? "ru-RU" : "en-
 const safe = value => String(value ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
 const t = key => messages[language][key] || messages.en[key] || key;
 
-function localDateString(date) {
+function localDateTimeString(date) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
-  return year + "-" + month + "-" + day;
+  const hours = String(date.getHours()).padStart(2, "0");
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  return year + "-" + month + "-" + day + "T" + hours + ":" + minutes;
 }
 function setDateRange(days) {
-  const today = new Date();
-  const from = new Date(today);
-  from.setDate(from.getDate() - days + 1);
-  document.getElementById("filter-from").value = localDateString(from);
-  document.getElementById("filter-to").value = localDateString(today);
-  document.getElementById("filter-bucket").value = days <= 1 ? "1 hour" : days <= 7 ? "6 hours" : "1 day";
+  const to = new Date();
+  const from = new Date(to);
+  from.setDate(from.getDate() - days);
+  document.getElementById("filter-from").value = localDateTimeString(from);
+  document.getElementById("filter-to").value = localDateTimeString(to);
+  document.getElementById("filter-bucket").value = days <= 1 ? "15 minutes" : days <= 7 ? "1 hour" : days <= 30 ? "6 hours" : "1 day";
 }
 function analyticsQuery() {
+  const fromValue = document.getElementById("filter-from").value;
+  const toValue = document.getElementById("filter-to").value;
   const params = new URLSearchParams({
-    from: document.getElementById("filter-from").value,
-    to: document.getElementById("filter-to").value,
+    from: fromValue ? new Date(fromValue).toISOString() : "",
+    to: toValue ? new Date(toValue).toISOString() : "",
     bucket: document.getElementById("filter-bucket").value,
     provider: document.getElementById("filter-provider").value
   });
