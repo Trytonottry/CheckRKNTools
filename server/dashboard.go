@@ -97,9 +97,13 @@ func parseDashboardFilters(r *http.Request) (dashboardFilters, error) {
 		return parsed.UTC(), nil
 	}
 	from, err := parseBound(fromText, false)
-	if err != nil { return dashboardFilters{}, errors.New("from must be YYYY-MM-DD or RFC3339 timestamp") }
+	if err != nil {
+		return dashboardFilters{}, errors.New("from must be YYYY-MM-DD or RFC3339 timestamp")
+	}
 	to, err := parseBound(toText, true)
-	if err != nil { return dashboardFilters{}, errors.New("to must be YYYY-MM-DD or RFC3339 timestamp") }
+	if err != nil {
+		return dashboardFilters{}, errors.New("to must be YYYY-MM-DD or RFC3339 timestamp")
+	}
 	if !to.After(from) {
 		return dashboardFilters{}, errors.New("to must not be earlier than from")
 	}
@@ -152,7 +156,9 @@ func (a *api) handlePublicOverview(w http.ResponseWriter, r *http.Request) {
 
 func (a *api) handlePublicTimeseries(w http.ResponseWriter, r *http.Request) {
 	store, ok := a.publicStore(w)
-	if !ok { return }
+	if !ok {
+		return
+	}
 	duration, bucket, err := dashboardRange(r)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_range", err.Error())
@@ -170,7 +176,9 @@ func (a *api) handlePublicTimeseries(w http.ResponseWriter, r *http.Request) {
 
 func (a *api) handlePublicVerdicts(w http.ResponseWriter, r *http.Request) {
 	store, ok := a.publicStore(w)
-	if !ok { return }
+	if !ok {
+		return
+	}
 	duration, _, err := dashboardRange(r)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_range", err.Error())
@@ -188,7 +196,9 @@ func (a *api) handlePublicVerdicts(w http.ResponseWriter, r *http.Request) {
 
 func (a *api) handlePublicProviders(w http.ResponseWriter, r *http.Request) {
 	store, ok := a.publicStore(w)
-	if !ok { return }
+	if !ok {
+		return
+	}
 	duration, _, err := dashboardRange(r)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_range", err.Error())
@@ -206,7 +216,9 @@ func (a *api) handlePublicProviders(w http.ResponseWriter, r *http.Request) {
 
 func (a *api) handlePublicProviderComparison(w http.ResponseWriter, r *http.Request) {
 	store, ok := a.publicStore(w)
-	if !ok { return }
+	if !ok {
+		return
+	}
 	duration, _, err := dashboardRange(r)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_range", err.Error())
@@ -224,7 +236,9 @@ func (a *api) handlePublicProviderComparison(w http.ResponseWriter, r *http.Requ
 
 func (a *api) dashboardFilterRequest(w http.ResponseWriter, r *http.Request) (publicDashboardStore, dashboardFilters, bool) {
 	store, ok := a.publicStore(w)
-	if !ok { return nil, dashboardFilters{}, false }
+	if !ok {
+		return nil, dashboardFilters{}, false
+	}
 	filters, err := parseDashboardFilters(r)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_filters", err.Error())
@@ -235,7 +249,9 @@ func (a *api) dashboardFilterRequest(w http.ResponseWriter, r *http.Request) (pu
 
 func (a *api) handlePublicAnalytics(w http.ResponseWriter, r *http.Request) {
 	store, f, ok := a.dashboardFilterRequest(w, r)
-	if !ok { return }
+	if !ok {
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 	result, err := store.PublicDashboardAnalytics(ctx, f.From, f.To, f.Bucket, f.Provider)
@@ -248,7 +264,9 @@ func (a *api) handlePublicAnalytics(w http.ResponseWriter, r *http.Request) {
 
 func (a *api) handlePublicAnalyticsVerdicts(w http.ResponseWriter, r *http.Request) {
 	store, f, ok := a.dashboardFilterRequest(w, r)
-	if !ok { return }
+	if !ok {
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 	result, err := store.PublicDashboardVerdictsFiltered(ctx, f.From, f.To, f.Provider)
@@ -261,7 +279,9 @@ func (a *api) handlePublicAnalyticsVerdicts(w http.ResponseWriter, r *http.Reque
 
 func (a *api) handlePublicAnalyticsProviders(w http.ResponseWriter, r *http.Request) {
 	store, f, ok := a.dashboardFilterRequest(w, r)
-	if !ok { return }
+	if !ok {
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 	result, err := store.PublicDashboardProvidersFiltered(ctx, f.From, f.To, f.Provider)
@@ -274,7 +294,9 @@ func (a *api) handlePublicAnalyticsProviders(w http.ResponseWriter, r *http.Requ
 
 func (a *api) handlePublicAnalyticsComparison(w http.ResponseWriter, r *http.Request) {
 	store, f, ok := a.dashboardFilterRequest(w, r)
-	if !ok { return }
+	if !ok {
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 	result, err := store.PublicDashboardComparisonFiltered(ctx, f.From, f.To, f.Provider)
