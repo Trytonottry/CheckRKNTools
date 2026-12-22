@@ -58,3 +58,10 @@ Privacy suppression is applied at two levels:
 - A provider/verdict bucket is returned only when at least three distinct agents contributed that verdict.
 
 The response contains provider label, verdict, distinct-agent count, measurement count and the verdict's share of classified measurements for that provider. It does not contain agent IDs, hostnames, source addresses, target addresses or raw observations. This threshold reduces small-cohort disclosure but is not a formal anonymity guarantee; provider labels and cohort sizes can still be identifying in sparse deployments.
+
+
+## Aggregate suppression across public charts
+
+The public time series and verdict distribution now require at least three distinct, non-null agents in each published time bucket or verdict group. Results are joined to their parent scan to establish the contributing agent cohort; measurements without an associated agent are excluded from these public aggregates.
+
+This is a small-cohort disclosure reduction, not formal anonymity. A provider label, rare verdict, or combination of public values may still be identifying in a sparse deployment. The public dashboard should be treated as aggregate research telemetry, not as a privacy-preserving publication guarantee.
