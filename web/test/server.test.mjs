@@ -12,7 +12,7 @@ async function listen(server) {
 test("serves website with security headers",async t=>{
   const app=createAppServer(); const base=await listen(app); t.after(()=>app.close());
   const r=await fetch(base+"/");
-  assert.equal(r.status,200); assert.match(r.headers.get("content-type"),/text/html/);
+  assert.equal(r.status,200); assert.match(r.headers.get("content-type"),/text\/html/);
   assert.equal(r.headers.get("x-content-type-options"),"nosniff");
   assert.equal(r.headers.get("x-frame-options"),"DENY");
   assert.match(await r.text(),/CheckRKNTools/);
