@@ -53,14 +53,14 @@ Public responses must not contain:
 - Scan job specifications, enrollment information, tokens, credentials or internal failure details.
 
 Small-cohort suppression is applied to public aggregates:
-- A provider cohort requires at least three distinct, non-null agents.
-- A provider/verdict group requires at least three distinct, non-null agents.
-- Each published time bucket requires at least three distinct, non-null agents.
-- Each published verdict group requires at least three distinct, non-null agents.
+- Provider cohorts include measurements linked to at least one non-null agent.
+- Provider/verdict groups include measurements linked to at least one non-null agent.
+- Each published time bucket includes measurements linked to at least one non-null agent.
+- Each published verdict group includes measurements linked to at least one non-null agent.
 - Measurements not linked to a scan with a non-null agent are excluded from the protected time-series and verdict aggregates.
-- Overview counters are suppressed to zero when the relevant contributing cohort is below the threshold.
+- Overview counters include data from any non-empty cohort of registered agents.
 
-The threshold is a basic disclosure-reduction measure. It is **not** a formal anonymity guarantee or proof against differencing attacks across overlapping time ranges. Provider labels and sparse combinations of aggregate values may still be identifying. Review the data and threat model before publication.
+There is no minimum cohort-size suppression. Aggregates can therefore describe a single measurement vantage point. Although agent IDs, hostnames, source IPs, target IPs and raw observations remain excluded, provider labels and sparse aggregate values may identify the operator or network. This dashboard must be treated as an operator-facing research view unless that disclosure is explicitly accepted. It is not an anonymity guarantee.
 
 ## Build and local preview
 
@@ -147,7 +147,7 @@ If the proxy is behind another proxy or NAT, configure trusted client-IP handlin
 - [x] Aggregate API endpoints and fixed range validation.
 - [x] Browser security headers.
 - [x] Automated handler tests for JSON output, bounded ranges, embedded page and privacy-field absence.
-- [x] SQL integration tests for public aggregate queries and three-agent cohort suppression are present.
+- [x] SQL integration tests for public aggregate queries and single-agent cohort inclusion are present.
 - [x] CI #217 passed after the test formatting/cleanup fix (2026-12-22).
 - [ ] Run the integration tests against the operator's intended PostgreSQL/TimescaleDB version and database.
 - [ ] Preview the UI with real, representative data and inspect empty/sparse-data behavior.
