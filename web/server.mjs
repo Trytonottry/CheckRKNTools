@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(ROOT, "public");
 const API_PREFIX = "/api/v1/public/dashboard/";
+const DASHBOARD_ROUTES = new Set(["overview","timeseries","verdicts","providers","comparison"]);
 const MIME = new Map([
   [".html","text/html; charset=utf-8"],[".css","text/css; charset=utf-8"],
   [".js","text/javascript; charset=utf-8"],[".svg","image/svg+xml"],
@@ -57,7 +58,11 @@ export function createAppServer({publicDir=PUBLIC_DIR,upstream=process.env.GO_AP
     try { url=new URL(req.url || "/", "http://localhost"); }
     catch { return send(res,400,"Bad Request"); }
     if(url.pathname==="/healthz") return send(res,200,JSON.stringify({status:"ok"}),"application/json; charset=utf-8");
-    if(url.pathname.startsWith(API_PREFIX)) return proxy(req,res,upstreamURL);
+    if(url.pathname.startsWith(API_PREFIX)) {
+      const endpoint=url.pathname.slice(API_PREFIX.length);
+      if(!DASHBOARD_ROUTES.has(endpoint)) return send(res,404,"Not Found");
+      return proxy(req,res,upstreamURL);
+    }
     if(url.pathname==="/dashboard") {
       res.writeHead(308,{Location:"/dashboard/","Cache-Control":"no-store"}); return res.end();
     }
