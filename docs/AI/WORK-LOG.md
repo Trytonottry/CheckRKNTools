@@ -2,6 +2,9 @@
 
 ## 2026-12-22 — Public dashboard and CI verification
 
+- Follow-up change: removed the three-agent minimum cohort from dashboard SQL aggregates so a single registered agent is visible. Updated DB integration coverage to assert single-agent time buckets, verdicts, providers and provider/verdict comparison. Updated both dashboard frontends and operator/public disclosure documentation.
+- Single-agent aggregates are not anonymous; provider labels and sparse data can identify the measurement vantage point. Treat the endpoint as operator-facing unless this disclosure is accepted.
+
 - Implemented the public research dashboard in the existing `checkrkn-server` process; static frontend assets are embedded in the Go binary.
 - Added read-only aggregate API endpoints for overview, time series, verdict distribution, provider aggregates and provider comparison.
 - Added fixed range validation, bounded query timeouts, 30-second frontend polling, browser security headers and three-distinct-agent cohort suppression.
