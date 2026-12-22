@@ -149,7 +149,7 @@ Build and run the server as described above, with `database.url` configured. The
 http://127.0.0.1:8080/
 ```
 
-The JSON API is under `/api/v1/public/dashboard/`. Public responses contain aggregates only; agent identifiers, hostnames, source/target IPs, raw observations, job specifications and credentials are not published. Small groups are suppressed unless at least three distinct agents contribute to the relevant aggregate. This is a disclosure-reduction measure, **not** a formal anonymity guarantee.
+The JSON API is under `/api/v1/public/dashboard/`. Public responses contain aggregates only; agent identifiers, hostnames, source/target IPs, raw observations, job specifications and credentials are not published. Aggregates are included when at least one registered agent contributes. The dashboard does not apply minimum-cohort suppression; provider labels and sparse aggregates may identify a measurement vantage point. Treat it as operator-facing unless this disclosure is explicitly accepted.
 
 The dashboard is implemented in master and covered by automated tests. It has not yet been accepted against the operator's production database or deployed publicly. Before internet exposure, use a TLS reverse proxy, apply API rate limiting, keep PostgreSQL private, back up the database, and validate the aggregate output. See [Public dashboard operations and API](docs/PUBLIC-DASHBOARD.md).
 
