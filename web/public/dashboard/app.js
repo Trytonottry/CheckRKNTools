@@ -218,8 +218,10 @@ async function refresh() {
     const selectedProvider = providerSelect.value;
     providerSelect.innerHTML = ['<option value="">' + safe(t("allProviders")) + '</option>']
       .concat((series.providers || []).map(name => '<option value="' + safe(name) + '">' + safe(name) + '</option>')).join("");
-    if ((series.providers || []).includes(selectedProvider)) providerSelect.value = selectedProvider;
-    else providerSelect.value = "";
+    if (selectedProvider && !(series.providers || []).includes(selectedProvider)) {
+      providerSelect.insertAdjacentHTML("beforeend", '<option value="' + safe(selectedProvider) + '">' + safe(selectedProvider) + '</option>');
+    }
+    providerSelect.value = selectedProvider;
 
     setText("scans", number(overview.scans_total));
     setText("results", number(overview.results_total));
