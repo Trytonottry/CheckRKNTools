@@ -44,12 +44,18 @@ function renderProviders(items) {
   if (!items.length) { root.innerHTML = '<div class="empty">No provider groups meet the publication threshold.</div>'; return; }
   root.innerHTML = items.map(x => '<div class="provider-row"><span>'+safe(x.provider)+'</span><strong>'+number(x.scans)+'</strong></div>').join("");
 }
+function renderComparison(items) {
+  const root = document.getElementById("comparison");
+  if (!items.length) { root.innerHTML = '<div class="empty">Not enough independent vantage points for a public comparison yet.</div>'; return; }
+  root.innerHTML = items.map(x => '<div class="comparison-row"><div class="comparison-main"><strong>'+safe(x.provider)+'</strong><span>'+safe(x.verdict)+'</span></div><div class="comparison-bar"><div class="comparison-fill" style="width:'+Math.max(0,Math.min(100,Number(x.share_percent)))+'%"></div></div><div class="comparison-meta"><span>'+number(x.measurements)+' measurements</span><span>'+number(x.agents)+' agents</span><strong>'+Number(x.share_percent).toFixed(1)+'%</strong></div></div>').join("");
+}
 async function refresh() {
   setText("series-note", selectedRange === "24h" ? "Last 24 hours" : selectedRange === "7d" ? "Last 7 days" : "Last 30 days");
   try {
-    const [overview, series, verdicts, providers] = await Promise.all([
+    const [overview, series, verdicts, providers, comparison] = await Promise.all([
       get(API+"/overview"), get(API+"/timeseries?range="+selectedRange),
-      get(API+"/verdicts?range="+selectedRange), get(API+"/providers?range="+selectedRange)
+      get(API+"/verdicts?range="+selectedRange), get(API+"/providers?range="+selectedRange),
+      get(API+"/comparison?range="+selectedRange)
     ]);
     setText("scans", number(overview.scans_total));
     setText("results", number(overview.results_total));
@@ -59,8 +65,10 @@ async function refresh() {
     renderTimeseries(series.items || []);
     renderVerdicts(verdicts.items || []);
     renderProviders(providers.items || []);
+    renderComparison(comparison.items || []);
   } catch (error) {
     document.getElementById("timeseries").innerHTML = '<div class="empty">Dashboard data is temporarily unavailable. Retry shortly.</div>';
+    document.getElementById("comparison").innerHTML = '<div class="empty">Provider comparison is temporarily unavailable.</div>';
     console.error("dashboard refresh failed", error);
   }
 }
