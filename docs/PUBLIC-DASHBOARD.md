@@ -27,7 +27,7 @@ The page at `GET /` currently displays:
 - Provider outcome comparison, including measurements, contributing agents and verdict share.
 - A methodology/disclaimer note that heuristic verdicts are not proof of intentional blocking.
 
-Supported ranges are fixed server-side values: `24h`, `7d`, `30d`. The UI refreshes automatically every 30 seconds.
+The UI provides quick ranges (`24h`, `7d`, `30d`, `90d`) and custom start/end timestamps. Browser-local date/time values are converted to RFC3339 UTC before requests. The provider selector is populated from provider labels observed in the selected period. Aggregation intervals are selectable (`15 minutes`, `1 hour`, `6 hours`, `1 day`). The UI refreshes automatically every 30 seconds.
 
 ## API
 
@@ -39,9 +39,13 @@ All endpoints are read-only and use the `/api/v1/public/dashboard/` prefix.
 | `GET /api/v1/public/dashboard/timeseries?range=24h|7d|30d` | Bounded time buckets for measurements and anomalies |
 | `GET /api/v1/public/dashboard/verdicts?range=24h|7d|30d` | Aggregate verdict distribution |
 | `GET /api/v1/public/dashboard/providers?range=24h|7d|30d` | Provider-level scan aggregates |
-| `GET /api/v1/public/dashboard/comparison?range=24h|7d|30d` | Provider/verdict comparison across contributing agents |
+| `GET /api/v1/public/dashboard/comparison?range=24h|7d|30d` | Legacy provider/verdict comparison across contributing agents |
+| `GET /api/v1/public/dashboard/analytics?from=RFC3339&to=RFC3339&bucket=1+hour&provider=...` | Time series, anomalies and available provider labels |
+| `GET /api/v1/public/dashboard/analytics/verdicts?...` | Filtered verdict distribution |
+| `GET /api/v1/public/dashboard/analytics/providers?...` | Filtered provider activity |
+| `GET /api/v1/public/dashboard/analytics/comparison?...` | Filtered provider/verdict comparison |
 
-Unsupported range values are rejected with HTTP 400. Database operations have bounded server-side timeouts. API errors do not return SQL details. Responses are JSON.
+The analytics endpoints require `from` and `to` as either `YYYY-MM-DD` dates (the end date is inclusive) or RFC3339 timestamps (the end timestamp is inclusive to microsecond precision). They accept an optional provider label and a fixed aggregation interval. Ranges longer than 366 days, future ranges, invalid intervals, provider labels longer than 128 bytes, and requests that would exceed 2,000 time buckets are rejected with HTTP 400. SQL intervals are selected from a server-side allowlist and all values are bound parameters. Database operations have bounded server-side timeouts. API errors do not return SQL details. Responses are JSON.
 
 ## Aggregate disclosure controls
 
@@ -96,6 +100,7 @@ Quick API smoke test:
     curl -fsS 'http://127.0.0.1:8080/api/v1/public/dashboard/verdicts?range=24h'
     curl -fsS 'http://127.0.0.1:8080/api/v1/public/dashboard/providers?range=24h'
     curl -fsS 'http://127.0.0.1:8080/api/v1/public/dashboard/comparison?range=24h'
+    curl -fsS 'http://127.0.0.1:8080/api/v1/public/dashboard/analytics?from=2026-12-01T00:00:00Z&to=2026-12-22T00:00:00Z&bucket=6+hours'
 
 ## HTTP security headers
 
