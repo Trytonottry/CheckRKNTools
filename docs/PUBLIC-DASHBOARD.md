@@ -1,22 +1,119 @@
 # Public research dashboard
 
-The CheckRKNTools server serves a read-only public research dashboard at `/` and aggregate JSON endpoints under `/api/v1/public/dashboard/`.
+## Status
 
-## Endpoints
+The dashboard is implemented on `master` and embedded into the `checkrkn-server` binary. It is a read-only public research view over aggregate data from the existing PostgreSQL/TimescaleDB store.
 
-- `GET /api/v1/public/dashboard/overview` — aggregate scan, result, active-agent and recent anomaly counters.
-- `GET /api/v1/public/dashboard/timeseries?range=24h|7d|30d` — bounded measurement and anomaly time buckets.
-- `GET /api/v1/public/dashboard/verdicts?range=24h|7d|30d` — verdict counts.
-- `GET /api/v1/public/dashboard/providers?range=24h|7d|30d` — provider scan aggregates.
-- `GET /api/v1/public/dashboard/comparison?range=24h|7d|30d` — provider-level verdict comparison with distinct-agent suppression.
+It is **not yet production-accepted or publicly deployed**. Automated CI verifies formatting, Go tests/builds and the repository's integration/deployment workflow; an operator preview against the intended database and a review of real output are still required.
 
-The public API is read-only. It does not expose agent identifiers, names, hostnames, public IP addresses, target IP addresses, raw observations, job specifications, enrollment data, credentials, or failure details. Provider groups with fewer than three distinct agents are suppressed. The overview's active-agent count is an aggregate count of active agents seen in the last 24 hours.
+## Architecture
 
-## Deployment
+- Existing CheckRKNTools Server is the only backend and API.
+- Existing PostgreSQL + TimescaleDB is the only data store.
+- The frontend consists of embedded static HTML, CSS and vanilla JavaScript with inline SVG charts.
+- No React, npm runtime, CDN assets, separate frontend service or browser-to-database connection is used.
+- The frontend polls the API every 30 seconds; no SSE/WebSocket connection is required.
+- Dashboard routes are registered by the existing server HTTP mux and served on `server.listen_addr`.
 
-The dashboard is embedded in the `checkrkn-server` binary and is served by the existing HTTP listener. No separate frontend runtime, database, or public database listener is required. The server applies restrictive browser security headers (CSP, frame denial, referrer policy and permissions policy). The stylesheet policy permits inline style attributes because the chart bars use measured widths; scripts remain restricted to same-origin files. Put the API listener behind a TLS reverse proxy and expose only HTTPS.
+The browser must only call the public dashboard API. It must never receive database credentials or connect to PostgreSQL directly.
 
-Example Nginx configuration (place `limit_req_zone` in the `http` context):
+## User interface
+
+The page at `GET /` currently displays:
+- Overview counters: total scans, measurements, active agents and recent anomalies.
+- Activity time series for supported time ranges.
+- Verdict distribution.
+- Observed provider aggregates.
+- Provider outcome comparison, including measurements, contributing agents and verdict share.
+- A methodology/disclaimer note that heuristic verdicts are not proof of intentional blocking.
+
+Supported ranges are fixed server-side values: `24h`, `7d`, `30d`. The UI refreshes automatically every 30 seconds.
+
+## API
+
+All endpoints are read-only and use the `/api/v1/public/dashboard/` prefix.
+
+| Method and path | Purpose |
+|---|---|
+| `GET /api/v1/public/dashboard/overview` | Aggregate counters and update timestamp |
+| `GET /api/v1/public/dashboard/timeseries?range=24h|7d|30d` | Bounded time buckets for measurements and anomalies |
+| `GET /api/v1/public/dashboard/verdicts?range=24h|7d|30d` | Aggregate verdict distribution |
+| `GET /api/v1/public/dashboard/providers?range=24h|7d|30d` | Provider-level scan aggregates |
+| `GET /api/v1/public/dashboard/comparison?range=24h|7d|30d` | Provider/verdict comparison across contributing agents |
+
+Unsupported range values are rejected with HTTP 400. Database operations have bounded server-side timeouts. API errors do not return SQL details. Responses are JSON.
+
+## Aggregate disclosure controls
+
+Public responses must not contain:
+- Agent IDs, names or hostnames.
+- Agent source/public IP addresses.
+- Target IP addresses or raw target lists.
+- Raw observations, per-target results or per-agent rows.
+- Scan job specifications, enrollment information, tokens, credentials or internal failure details.
+
+Small-cohort suppression is applied to public aggregates:
+- A provider cohort requires at least three distinct, non-null agents.
+- A provider/verdict group requires at least three distinct, non-null agents.
+- Each published time bucket requires at least three distinct, non-null agents.
+- Each published verdict group requires at least three distinct, non-null agents.
+- Measurements not linked to a scan with a non-null agent are excluded from the protected time-series and verdict aggregates.
+- Overview counters are suppressed to zero when the relevant contributing cohort is below the threshold.
+
+The threshold is a basic disclosure-reduction measure. It is **not** a formal anonymity guarantee or proof against differencing attacks across overlapping time ranges. Provider labels and sparse combinations of aggregate values may still be identifying. Review the data and threat model before publication.
+
+## Build and local preview
+
+From the repository root:
+
+    go build -mod=readonly -o checkrkn-server ./server
+
+Configure the existing server database connection and a loopback listener in `config.yaml`:
+
+    database:
+      url: "postgres://USER:PASSWORD@127.0.0.1:5432/checkrkn_db?sslmode=disable"
+    server:
+      listen_addr: "127.0.0.1:8080"
+
+Start against a disposable database clone or a backed-up test database first. The server applies pending schema migrations at startup:
+
+    ./checkrkn-server -config config.yaml
+
+Open:
+
+    http://127.0.0.1:8080/
+
+From a remote workstation, keep the service bound to loopback and use an SSH tunnel:
+
+    ssh -L 8080:127.0.0.1:8080 user@SERVER
+
+Then browse to `http://127.0.0.1:8080/`.
+
+Quick API smoke test:
+
+    curl -fsS http://127.0.0.1:8080/api/v1/public/dashboard/overview
+    curl -fsS 'http://127.0.0.1:8080/api/v1/public/dashboard/timeseries?range=24h'
+    curl -fsS 'http://127.0.0.1:8080/api/v1/public/dashboard/verdicts?range=24h'
+    curl -fsS 'http://127.0.0.1:8080/api/v1/public/dashboard/providers?range=24h'
+    curl -fsS 'http://127.0.0.1:8080/api/v1/public/dashboard/comparison?range=24h'
+
+## HTTP security headers
+
+The server applies:
+- `X-Content-Type-Options: nosniff`
+- `X-Frame-Options: DENY`
+- `Referrer-Policy: strict-origin-when-cross-origin`
+- `Permissions-Policy: camera=(), microphone=(), geolocation=()`
+- Content Security Policy restricting scripts and connections to same-origin resources, denying objects/frames and limiting form actions.
+- `Cache-Control: no-store` as a default; public dashboard API handlers set their own short-lived cache policy.
+
+The CSP permits inline style attributes because the frontend adjusts chart bar widths at runtime. Scripts remain same-origin. Revisit this policy if frontend behavior changes.
+
+## Public deployment
+
+Do not expose the listener directly to the internet. Use a TLS reverse proxy and apply rate limiting to the public dashboard API. Keep PostgreSQL private and restrict access to the server host. The server currently applies schema migrations at startup, so a separate read-only database role is not suitable for this binary without an architectural change.
+
+Example Nginx fragment (put `limit_req_zone` in the `http` context; configure certificates and TLS separately):
 
 ```nginx
 limit_req_zone $binary_remote_addr zone=dashboard_api:10m rate=5r/s;
@@ -42,26 +139,22 @@ server {
 }
 ```
 
-Apply request-rate limits at the reverse proxy before exposing the service publicly. Keep the PostgreSQL listener private and use a database role limited to the application's required operations. The current server process applies schema migrations at startup, so a separate read-only database role is not yet suitable for the existing server binary.
+If the proxy is behind another proxy or NAT, configure trusted client-IP handling deliberately; otherwise all requests may share the proxy's source address for rate limiting. Do not trust arbitrary client-supplied forwarding headers.
+
+## Verification and acceptance checklist
+
+- [x] Frontend embedded in the server binary.
+- [x] Aggregate API endpoints and fixed range validation.
+- [x] Browser security headers.
+- [x] Automated handler tests for JSON output, bounded ranges, embedded page and privacy-field absence.
+- [x] SQL integration tests for public aggregate queries and three-agent cohort suppression are present.
+- [x] CI #217 passed after the test formatting/cleanup fix (2026-12-22).
+- [ ] Run the integration tests against the operator's intended PostgreSQL/TimescaleDB version and database.
+- [ ] Preview the UI with real, representative data and inspect empty/sparse-data behavior.
+- [ ] Verify API response bodies contain no identifying fields using the real database.
+- [ ] Validate SQL query plans and latency at expected data volume.
+- [ ] Deploy behind TLS and rate limiting; verify external exposure and proxy client-IP handling.
 
 ## Interpretation
 
-Verdicts are measurements and heuristics, not proof of intentional blocking. Time ranges use server-side receive timestamps. Provider suppression is a basic aggregation threshold, not a formal anonymity guarantee. Review publication policy and aggregation thresholds before advertising the portal as an anonymized dataset.
-
-
-## Provider-level vantage comparison
-
-`GET /api/v1/public/dashboard/comparison?range=24h|7d|30d` returns classified measurement aggregates grouped by the provider label recorded with each scan. It is intended for coarse comparison of outcomes across network vantage cohorts, not attribution of an individual connection.
-
-Privacy suppression is applied at two levels:
-- A provider cohort must contain at least three distinct non-null agent IDs in the selected period.
-- A provider/verdict bucket is returned only when at least three distinct agents contributed that verdict.
-
-The response contains provider label, verdict, distinct-agent count, measurement count and the verdict's share of classified measurements for that provider. It does not contain agent IDs, hostnames, source addresses, target addresses or raw observations. This threshold reduces small-cohort disclosure but is not a formal anonymity guarantee; provider labels and cohort sizes can still be identifying in sparse deployments.
-
-
-## Aggregate suppression across public charts
-
-The public time series and verdict distribution now require at least three distinct, non-null agents in each published time bucket or verdict group. Results are joined to their parent scan to establish the contributing agent cohort; measurements without an associated agent are excluded from these public aggregates.
-
-This is a small-cohort disclosure reduction, not formal anonymity. A provider label, rare verdict, or combination of public values may still be identifying in a sparse deployment. The public dashboard should be treated as aggregate research telemetry, not as a privacy-preserving publication guarantee.
+All displayed verdicts are measurements or heuristics. A timeout, DNS error, provider-level correlation or classifier result is not proof of intentional blocking. Time ranges use server-side measurement/receive timestamps as implemented by the API. Public aggregate data should be treated as research telemetry, not a privacy-preserving or authoritative censorship registry.
