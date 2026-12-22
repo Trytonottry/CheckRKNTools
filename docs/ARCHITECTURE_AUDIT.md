@@ -95,3 +95,20 @@ For v0.2.0, CI passed on the release tag. The CI database baseline is TimescaleD
 7. Richer vantage analytics and retention/compression policy.
 
 See [RELEASE-READINESS.md](RELEASE-READINESS.md), [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) and [AI/IMPLEMENTATION-STATUS.md](AI/IMPLEMENTATION-STATUS.md) for acceptance details.
+
+
+## Public research dashboard (2026-12-22)
+
+The current master includes a public read-only dashboard embedded in the existing `checkrkn-server` binary. The frontend is static HTML/CSS/vanilla JavaScript with inline SVG; it has no separate runtime or datastore. The browser reads only the server's aggregate API.
+
+Implemented surfaces:
+- `GET /` serves the embedded dashboard.
+- `GET /api/v1/public/dashboard/overview`
+- `GET /api/v1/public/dashboard/timeseries?range=24h|7d|30d`
+- `GET /api/v1/public/dashboard/verdicts?range=24h|7d|30d`
+- `GET /api/v1/public/dashboard/providers?range=24h|7d|30d`
+- `GET /api/v1/public/dashboard/comparison?range=24h|7d|30d`
+
+The API applies bounded ranges/timeouts and aggregate suppression requiring at least three distinct non-null agents for public time buckets, verdict groups and provider cohorts. Browser security headers are applied by the server. This threshold is not a formal anonymity guarantee.
+
+CI #217 passed on 2026-12-22 after correcting Go formatting and integration-test cleanup order. Handler tests and DB-backed query/suppression tests exist. However, the dashboard has not yet been previewed against the operator's intended database, reviewed with real data, load-tested, or deployed publicly. CI is not production acceptance.
