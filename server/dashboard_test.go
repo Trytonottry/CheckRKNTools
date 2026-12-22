@@ -115,3 +115,25 @@ func TestPublicDashboardServesEmbeddedIndex(t *testing.T) {
 		t.Fatal("embedded dashboard index was not served")
 	}
 }
+
+func TestPublicDashboardSecurityHeaders(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	response := httptest.NewRecorder()
+	securityHeaders(mux).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/", nil))
+
+	want := map[string]string{
+		"X-Content-Type-Options":  "nosniff",
+		"X-Frame-Options":         "DENY",
+		"Referrer-Policy":         "strict-origin-when-cross-origin",
+		"Permissions-Policy":      "camera=(), microphone=(), geolocation=()",
+		"Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+	}
+	for header, expected := range want {
+		if got := response.Header().Get(header); got != expected {
+			t.Errorf("%s = %q, want %q", header, got, expected)
+		}
+	}
+}
