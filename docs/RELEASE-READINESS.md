@@ -1,6 +1,6 @@
 # Release readiness — v0.2.1
 
-**Current code baseline:** master at f29e2c2200e63e206f1911c72043dab7c83f6a58 (2026-12-22); documentation reconciliation is in progress.  
+**Code baseline:** master at f29e2c2200e63e206f1911c72043dab7c83f6a58 (2026-12-22). Documentation reconciliation committed through 680120f6d16158f153cce76b4a3cee960c6e9d59.  
 **Previous published release:** https://github.com/Trytonottry/CheckRKNTools/releases/tag/v0.2.0  
 **Intended next tag:** v0.2.1.
 
@@ -54,7 +54,7 @@ CI validates code and deployment-stack behavior; it does not establish these ope
 - [x] PR #21 DNS changes merged to master.
 - [x] PR #22 Grafana startup fix merged to master.
 - [x] Current master CI passed after both merges.
-- [ ] Documentation reconciliation committed to master.
+- [x] Documentation reconciliation committed to master.
 - [ ] v0.2.1 tag created on the CI-green master commit.
 - [ ] Tag-triggered release workflow passed.
 - [ ] Four role/architecture archives and SHA256SUMS published and verified.
