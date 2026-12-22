@@ -53,7 +53,7 @@ The Go server remains the sole owner of measurements, agents, jobs, migrations a
 
 ## systemd
 
-Install the repository under `/opt/checkrkntools`, create a dedicated unprivileged `checkrkn-web` account, and install `deploy/checkrkntools-web.service`. Put overrides in `/etc/checkrkntools/web.env`:
+Install the repository under `/opt/CheckRKNTools`, create a dedicated unprivileged `checkrkn-web` account, and install `deploy/checkrkntools-web.service`. Put overrides in `/etc/checkrkntools/web.env`:
 
 ```ini
 HOST=127.0.0.1
