@@ -57,12 +57,15 @@ func (s *TSDBStore) PublicOverview(ctx context.Context) (PublicDashboardOverview
 // the server's fixed bucket intervals; this value is still a SQL parameter.
 func (s *TSDBStore) PublicTimeseries(ctx context.Context, since time.Time, bucket string) ([]PublicDashboardBucket, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT time_bucket($1::interval, time) AS bucket,
+		SELECT time_bucket($1::interval, r.time) AS bucket,
 		       COUNT(*) AS results,
-		       COUNT(*) FILTER (WHERE verdict <> '' AND verdict <> 'OK') AS anomalies
-		FROM results
-		WHERE time >= $2
+		       COUNT(*) FILTER (WHERE r.verdict <> '' AND r.verdict <> 'OK') AS anomalies
+		FROM results r
+		JOIN scans s ON s.id = r.scan_id
+		WHERE r.time >= $2
+		  AND s.agent_id IS NOT NULL
 		GROUP BY bucket
+		HAVING COUNT(DISTINCT s.agent_id) >= 3
 		ORDER BY bucket
 		LIMIT 1000
 	`, bucket, since)
@@ -86,11 +89,15 @@ func (s *TSDBStore) PublicTimeseries(ctx context.Context, since time.Time, bucke
 
 func (s *TSDBStore) PublicVerdicts(ctx context.Context, since time.Time) ([]PublicDashboardVerdict, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT verdict, COUNT(*)
-		FROM results
-		WHERE time >= $1 AND verdict <> ''
-		GROUP BY verdict
-		ORDER BY COUNT(*) DESC, verdict
+		SELECT r.verdict, COUNT(*)
+		FROM results r
+		JOIN scans s ON s.id = r.scan_id
+		WHERE r.time >= $1
+		  AND r.verdict <> ''
+		  AND s.agent_id IS NOT NULL
+		GROUP BY r.verdict
+		HAVING COUNT(DISTINCT s.agent_id) >= 3
+		ORDER BY COUNT(*) DESC, r.verdict
 		LIMIT 20
 	`, since)
 	if err != nil {
