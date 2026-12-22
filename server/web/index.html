@@ -33,16 +33,16 @@
     </section>
 
     <section class="stats" aria-label="Overview statistics">
-      <article class="stat"><span>Total scans</span><strong id="scans">—</strong><small>Aggregate count · 3+ agents</small></article>
-      <article class="stat"><span>Measurements</span><strong id="results">—</strong><small>Aggregate count · 3+ agents</small></article>
-      <article class="stat"><span>Active agents</span><strong id="agents">—</strong><small>3+ active agents required</small></article>
-      <article class="stat"><span>Recent anomalies</span><strong id="anomalies">—</strong><small>3+ contributing agents required</small></article>
+      <article class="stat"><span>Total scans</span><strong id="scans">—</strong><small>Aggregate count · registered agents</small></article>
+      <article class="stat"><span>Measurements</span><strong id="results">—</strong><small>Aggregate count · registered agents</small></article>
+      <article class="stat"><span>Active agents</span><strong id="agents">—</strong><small>Registered agents</small></article>
+      <article class="stat"><span>Recent anomalies</span><strong id="anomalies">—</strong><small>Registered agents</small></article>
     </section>
 
     <section class="panel">
       <div class="panel-heading"><div><p class="eyebrow">MEASUREMENT VOLUME</p><h2>Activity over time</h2></div><span class="panel-note" id="series-note">Last 24 hours</span></div>
       <div id="timeseries" class="chart" role="img" aria-label="Measurement volume chart"><div class="loading">Loading measurements…</div></div>
-      <div class="legend"><span><i class="legend-blue"></i>Measurements</span><span><i class="legend-red"></i>Anomalies</span></div><p class="privacy-note">Time buckets and verdict categories with fewer than three distinct contributing agents are omitted.</p>
+      <div class="legend"><span><i class="legend-blue"></i>Measurements</span><span><i class="legend-red"></i>Anomalies</span></div><p class="privacy-note">Time buckets and verdict categories include measurements from registered agents.</p>
     </section>
 
     <div class="columns">
@@ -53,13 +53,13 @@
       <section class="panel">
         <div class="panel-heading"><div><p class="eyebrow">NETWORK CONTEXT</p><h2>Observed providers</h2></div></div>
         <div id="providers" class="provider-list"><div class="loading">Loading providers…</div></div>
-        <p class="privacy-note">Provider groups with fewer than three distinct agents are suppressed.</p>
+        <p class="privacy-note">Provider groups include measurements from registered agents.</p>
       </section>
     </div>
 
     <section class="panel comparison-panel">
-      <div class="panel-heading"><div><p class="eyebrow">CROSS-VANTAGE ANALYSIS</p><h2>Provider outcome comparison</h2></div><span class="panel-note">3+ independent agents per bucket</span></div>
-      <p class="comparison-intro">Verdict distribution across provider cohorts. Only provider/verdict groups supported by at least three distinct agents are shown.</p>
+      <div class="panel-heading"><div><p class="eyebrow">CROSS-VANTAGE ANALYSIS</p><h2>Provider outcome comparison</h2></div><span class="panel-note">Single-agent cohorts included</span></div>
+      <p class="comparison-intro">Verdict distribution across provider cohorts. Provider/verdict groups are shown when at least one registered agent contributes measurements.</p>
       <div id="comparison" class="comparison-list"><div class="loading">Loading provider comparison…</div></div>
     </section>
 
