@@ -80,18 +80,23 @@ func parseDashboardFilters(r *http.Request) (dashboardFilters, error) {
 	if fromText == "" || toText == "" {
 		return dashboardFilters{}, errors.New("from and to are required (YYYY-MM-DD)")
 	}
-	from, err := time.Parse("2006-01-02", fromText)
-	if err != nil {
-		return dashboardFilters{}, errors.New("from must use YYYY-MM-DD")
+	parseBound := func(value string, isEnd bool) (time.Time, error) {
+		if parsed, parseErr := time.Parse(time.RFC3339, value); parseErr == nil {
+			if isEnd { parsed = parsed.Add(time.Microsecond) }
+			return parsed.UTC(), nil
+		}
+		parsed, parseErr := time.Parse("2006-01-02", value)
+		if parseErr != nil { return time.Time{}, parseErr }
+		if isEnd { parsed = parsed.AddDate(0, 0, 1) }
+		return parsed.UTC(), nil
 	}
-	toDate, err := time.Parse("2006-01-02", toText)
-	if err != nil {
-		return dashboardFilters{}, errors.New("to must use YYYY-MM-DD")
-	}
-	if toDate.Before(from) {
+	from, err := parseBound(fromText, false)
+	if err != nil { return dashboardFilters{}, errors.New("from must be YYYY-MM-DD or RFC3339 timestamp") }
+	to, err := parseBound(toText, true)
+	if err != nil { return dashboardFilters{}, errors.New("to must be YYYY-MM-DD or RFC3339 timestamp") }
+	if !to.After(from) {
 		return dashboardFilters{}, errors.New("to must not be earlier than from")
 	}
-	to := toDate.AddDate(0, 0, 1)
 	if to.Sub(from) > 366*24*time.Hour {
 		return dashboardFilters{}, errors.New("date range must not exceed 366 days")
 	}
@@ -121,7 +126,7 @@ func parseDashboardFilters(r *http.Request) (dashboardFilters, error) {
 	if len(provider) > 128 {
 		return dashboardFilters{}, errors.New("provider filter is too long")
 	}
-	return dashboardFilters{From: from.UTC(), To: to.UTC(), Bucket: bucket, Provider: provider}, nil
+	return dashboardFilters{From: from, To: to, Bucket: bucket, Provider: provider}, nil
 }
 
 func (a *api) handlePublicOverview(w http.ResponseWriter, r *http.Request) {
