@@ -143,7 +143,6 @@ func (s *TSDBStore) PublicProviders(ctx context.Context, since time.Time) ([]Pub
 	return out, nil
 }
 
-
 // PublicDashboardComparison describes provider-level verdict aggregates. A
 // provider/verdict pair is returned only when at least three distinct agents
 // contributed measurements to that pair.
