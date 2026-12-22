@@ -33,4 +33,7 @@ func TestPublicDashboardQueries(t *testing.T) {
 	if _, err := store.PublicProviders(ctx, time.Now().Add(-24*time.Hour)); err != nil {
 		t.Fatalf("PublicProviders: %v", err)
 	}
+	if _, err := store.PublicProviderComparison(ctx, time.Now().Add(-24*time.Hour)); err != nil {
+		t.Fatalf("PublicProviderComparison: %v", err)
+	}
 }
