@@ -5,19 +5,19 @@ The public site runs as a separate unprivileged Node.js process. The Go server r
 ## Install
 
 1. Install Node.js 22+.
-2. Install the CheckRKNTools repository at `/opt/checkrkntools`.
+2. Install the CheckRKNTools repository at `/opt/CheckRKNTools`.
 3. Create a system account and make the application files readable:
 
    ```sh
    sudo useradd --system --home /nonexistent --shell /usr/sbin/nologin checkrkn-web
-   sudo chown -R root:root /opt/checkrkntools/web
+   sudo chown -R root:root /opt/CheckRKNTools/web
    sudo -u checkrkn-web node --version
    ```
 
 4. Run tests:
 
    ```sh
-   cd /opt/checkrkntools/web
+   cd /opt/CheckRKNTools/web
    sudo -u checkrkn-web npm test
    ```
 
@@ -25,7 +25,7 @@ The public site runs as a separate unprivileged Node.js process. The Go server r
 
    ```sh
    sudo install -d -m 0750 -o root -g checkrkn-web /etc/checkrkntools
-   sudo install -m 0644 /opt/checkrkntools/deploy/checkrkntools-web.service /etc/systemd/system/
+   sudo install -m 0644 /opt/CheckRKNTools/deploy/checkrkntools-web.service /etc/systemd/system/
    sudo tee /etc/checkrkntools/web.env >/dev/null <<'EOF'
 HOST=127.0.0.1
 PORT=3000
