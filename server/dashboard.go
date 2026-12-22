@@ -125,9 +125,9 @@ func parseDashboardFilters(r *http.Request) (dashboardFilters, error) {
 	maxBuckets := time.Duration(2000)
 	bucketDuration := map[string]time.Duration{
 		"15 minutes": 15 * time.Minute,
-		"1 hour": time.Hour,
-		"6 hours": 6 * time.Hour,
-		"1 day": 24 * time.Hour,
+		"1 hour":     time.Hour,
+		"6 hours":    6 * time.Hour,
+		"1 day":      24 * time.Hour,
 	}[bucket]
 	if duration > maxBuckets*bucketDuration {
 		return dashboardFilters{}, errors.New("selected aggregation interval would exceed 2000 data points")
