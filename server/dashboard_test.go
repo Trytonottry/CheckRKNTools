@@ -52,6 +52,14 @@ func (s *dashboardTestStore) PublicDashboardProvidersFiltered(context.Context, t
 	return []db.PublicDashboardProvider{{Provider: "Example ISP", Scans: 4}}, nil
 }
 
+func (s *dashboardTestStore) PublicDashboardHeatmap(context.Context, time.Time, time.Time, string) ([]db.PublicDashboardHeatmapCell, error) {
+	return []db.PublicDashboardHeatmapCell{{Weekday: 1, Hour: 13, Results: 10, Anomalies: 2}}, nil
+}
+
+func (s *dashboardTestStore) PublicDashboardProviderAnomalies(context.Context, time.Time, time.Time, string) ([]db.PublicDashboardProviderAnomalies, error) {
+	return []db.PublicDashboardProviderAnomalies{{Provider: "Example ISP", Measurements: 100, Anomalies: 12, AnomalyRate: 12, TopVerdict: "SNI_BLOCK_SUSPECTED", TopVerdictCount: 8}}, nil
+}
+
 func (s *dashboardTestStore) PublicDashboardComparisonFiltered(context.Context, time.Time, time.Time, string) ([]db.PublicDashboardComparison, error) {
 	return []db.PublicDashboardComparison{{Provider: "Example ISP", Verdict: "OK", Agents: 4, Measurements: 20, Share: 80}}, nil
 }
@@ -230,5 +238,37 @@ func TestPublicDashboardAnalyticsRejectsInvalidOrUnboundedFilters(t *testing.T) 
 				t.Fatalf("status = %d, want %d; body=%s", response.Code, http.StatusBadRequest, response.Body.String())
 			}
 		})
+	}
+}
+
+func TestPublicDashboardHeatmapReturnsAggregateCells(t *testing.T) {
+	app, _ := newDashboardTestAPI()
+	response := httptest.NewRecorder()
+	app.handlePublicAnalyticsHeatmap(response, httptest.NewRequest(http.MethodGet, "/api/v1/public/dashboard/analytics/heatmap?from=2026-12-01&to=2026-12-22&bucket=1+day", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+	for _, forbidden := range []string{"agent_id", "hostname", "target_ip"} {
+		if strings.Contains(response.Body.String(), forbidden) {
+			t.Fatalf("heatmap unexpectedly contains %q", forbidden)
+		}
+	}
+}
+
+func TestPublicDashboardProviderAnomaliesReturnsAggregateMetrics(t *testing.T) {
+	app, _ := newDashboardTestAPI()
+	response := httptest.NewRecorder()
+	app.handlePublicAnalyticsProviderAnomalies(response, httptest.NewRequest(http.MethodGet, "/api/v1/public/dashboard/analytics/provider-anomalies?from=2026-12-01&to=2026-12-22&bucket=1+day", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+	var got struct {
+		Items []db.PublicDashboardProviderAnomalies `json:"items"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Items) != 1 || got.Items[0].Anomalies != 12 || got.Items[0].AnomalyRate != 12 {
+		t.Fatalf("unexpected provider anomaly response: %+v", got)
 	}
 }
