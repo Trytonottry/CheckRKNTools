@@ -210,9 +210,9 @@ function renderComparison(items) {
 }
 
 async function refresh() {
-  const query = analyticsQuery();
   setText("series-note", document.getElementById("filter-from").value + " — " + document.getElementById("filter-to").value);
   try {
+    const query = analyticsQuery();
     const [overview, series, verdicts, providers, comparison] = await Promise.all([
       get(API + "/overview"), get(API + "/analytics" + query),
       get(API + "/analytics/verdicts" + query), get(API + "/analytics/providers" + query),
