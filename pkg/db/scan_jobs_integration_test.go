@@ -388,7 +388,6 @@ func TestHeartbeatWithEmptyCapabilitiesPreservesStoredCapabilities(t *testing.T)
 	}
 }
 
-
 func TestStartScanJobCancelsWhenTargetAuthorizationWasRevoked(t *testing.T) {
 	store := newReliabilityTestStore(t)
 	ctx := context.Background()
