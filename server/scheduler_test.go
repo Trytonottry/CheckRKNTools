@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -170,5 +171,65 @@ func TestForEachScheduledBatchRejectsInvalidTarget(t *testing.T) {
 
 	if visited != 0 {
 		t.Fatalf("callback should not receive incomplete batch, visited=%d", visited)
+	}
+}
+
+type fakeBulkIPList struct {
+	ips []string
+}
+
+func (f fakeBulkIPList) ForEachScanTargetIP(_ context.Context, _ int64, visit func(string) error) error {
+	for _, ip := range f.ips {
+		if err := visit(ip); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func makePublicTestIPs(count int) []string {
+	ips := make([]string, 0, count)
+	for i := 0; i < count; i++ {
+		ips = append(ips, fmt.Sprintf("198.18.%d.%d", (i/256)%256, i%256))
+	}
+	return ips
+}
+
+func TestForEachBulkIPBatchRespectsTargetLimit(t *testing.T) {
+	var sizes []int
+	count, err := forEachBulkIPBatch(context.Background(),
+		fakeBulkIPList{ips: makePublicTestIPs(models.MaxScanJobTargets + 1)}, 1, []int{443},
+		func(_ int, targets []string) error {
+			sizes = append(sizes, len(targets))
+			return nil
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != 2 || len(sizes) != 2 ||
+		sizes[0] != models.MaxScanJobTargets || sizes[1] != 1 {
+		t.Fatalf("unexpected bulk target batches: count=%d sizes=%v", count, sizes)
+	}
+}
+
+func TestForEachBulkIPBatchRespectsCheckLimit(t *testing.T) {
+	ports := make([]int, 32)
+	for i := range ports {
+		ports[i] = 1000 + i
+	}
+	targetsPerBatch := models.MaxScanJobChecks / len(ports)
+	var sizes []int
+	count, err := forEachBulkIPBatch(context.Background(),
+		fakeBulkIPList{ips: makePublicTestIPs(targetsPerBatch + 1)}, 1, ports,
+		func(_ int, targets []string) error {
+			sizes = append(sizes, len(targets))
+			return nil
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != 2 || len(sizes) != 2 ||
+		sizes[0] != targetsPerBatch || sizes[1] != 1 {
+		t.Fatalf("unexpected bulk check batches: count=%d sizes=%v", count, sizes)
 	}
 }
