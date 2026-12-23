@@ -387,3 +387,45 @@ func TestHeartbeatWithEmptyCapabilitiesPreservesStoredCapabilities(t *testing.T)
 		t.Fatalf("stored capabilities = %v, want [tcp_tls]", kinds)
 	}
 }
+
+
+func TestStartScanJobCancelsWhenTargetAuthorizationWasRevoked(t *testing.T) {
+	store := newReliabilityTestStore(t)
+	ctx := context.Background()
+	agentID := newReliabilityTestAgent(t, store, "revoked-target")
+	rule, err := store.CreateScanTargetRule(ctx, ScanTargetRule{
+		Kind: "ip", Value: "1.1.1.1", Action: "allow", ListName: "start-authorization-test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.DeleteScanTargetRule(ctx, rule.ID) })
+
+	jobID, created, err := store.CreateScanJob(ctx, reliabilityTestSpec(), agentID, "", "integration-test")
+	if err != nil || !created {
+		t.Fatalf("create authorized job: created=%v err=%v", created, err)
+	}
+	job, err := store.ClaimNextScanJob(ctx, agentID)
+	if err != nil || job == nil || job.ID != jobID {
+		t.Fatalf("claim job = %#v, error = %v", job, err)
+	}
+	if err := store.DeleteScanTargetRule(ctx, rule.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.StartScanJob(ctx, jobID, agentID, job.Attempt); !errors.Is(err, ErrScanTargetDenied) {
+		t.Fatalf("start after authorization revocation = %v, want ErrScanTargetDenied", err)
+	}
+	var status, failureReason string
+	var assignedAgent *string
+	if err := store.pool.QueryRow(ctx, `
+		SELECT status, failure_reason, assigned_agent_id::text
+		FROM scan_jobs WHERE id = $1
+	`, jobID).Scan(&status, &failureReason, &assignedAgent); err != nil {
+		t.Fatal(err)
+	}
+	if status != "cancelled" || failureReason != "target authorization revoked before start" || assignedAgent != nil {
+		t.Fatalf("unauthorized job was not cancelled cleanly: status=%q reason=%q agent=%v",
+			status, failureReason, assignedAgent)
+	}
+}
