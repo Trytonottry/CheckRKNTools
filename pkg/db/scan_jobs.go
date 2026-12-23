@@ -457,7 +457,6 @@ func agentSupportedKinds(capabilitiesJSON []byte) []string {
 	return kinds
 }
 
-
 // CreatedScanJob identifies a job inserted for one agent by the scheduler.
 type CreatedScanJob struct {
 	ID      string
