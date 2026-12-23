@@ -30,7 +30,7 @@ Only add targets for which the operator has explicit authorization. A domain rul
 
 For large exact-IP lists, use the versioned bulk store rather than creating millions of rows in `scan_target_rules`. The importer streams the input through PostgreSQL `COPY`; invalid addresses abort the transaction, duplicates are counted and collapsed, and the new version is activated only after the complete import succeeds. Previous versions remain available for rollback.
 
-The input format is one public unicast IP address per line. Blank lines and lines beginning with `#` are ignored. CIDRs, hostnames, private/reserved addresses and IP:port entries are rejected. The SHA-256 recorded by the importer is calculated over normalized line contents with LF separators.
+The input format is one public unicast IP address per line. Blank lines and lines beginning with `#` are ignored. CIDRs, hostnames, private, loopback, link-local, unspecified and multicast addresses, and IP:port entries are rejected by the same target validator used for jobs. The SHA-256 recorded by the importer is calculated over normalized line contents with LF separators.
 
 Import and inspect versions:
 
