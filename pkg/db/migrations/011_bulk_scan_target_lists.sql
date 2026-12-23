@@ -1,5 +1,5 @@
 -- Versioned bulk IP target lists.
--- Entries are exact public IPs; the active versions participate in the
+-- Entries are exact public IPs and active versions participate in the
 -- existing global allowlist semantics. Manual deny rules continue to win.
 
 CREATE TABLE IF NOT EXISTS scan_target_ip_lists (
