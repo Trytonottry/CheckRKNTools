@@ -19,6 +19,8 @@ import (
 // bulk allowlist. Existing versions remain available for rollback.
 const bulkScanTargetActivationLockKey int64 = 0x43484B524E495031
 
+var normalizedLineFeed = []byte{'\\n'}
+
 type ScanTargetIPListImportOptions struct {
 	ListName    string
 	Source      string
@@ -50,11 +52,13 @@ type scanTargetIPCopySource struct {
 func (s *scanTargetIPCopySource) Next() bool {
 	for s.scanner.Scan() {
 		s.line++
-		raw := s.scanner.Text()
-		_, _ = s.hash.Write([]byte(raw))
-		_, _ = s.hash.Write([]byte{'\n'})
+		raw := s.scanner.Bytes()
+		_, _ = s.hash.Write(raw)
+		_, _ = s.hash.Write(normalizedLineFeed)
 
-		value := strings.TrimSpace(strings.SplitN(raw, "#", 2)[0])
+		line := string(raw)
+		value, _, _ := strings.Cut(line, "#")
+		value = strings.TrimSpace(value)
 		if value == "" {
 			continue
 		}
