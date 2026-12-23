@@ -223,6 +223,12 @@ func (s *TSDBStore) StartScanJob(ctx context.Context, jobID, agentID string, att
 	}
 	defer tx.Rollback(ctx)
 
+	// Shared lock allows concurrent starts but excludes the short activation
+	// phase of a bulk-list replacement.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared($1)`, bulkScanTargetActivationLockKey); err != nil {
+		return fmt.Errorf("lock allowlist authorization: %w", err)
+	}
+
 	var specJSON []byte
 	err = tx.QueryRow(ctx, `
 		SELECT spec FROM scan_jobs
