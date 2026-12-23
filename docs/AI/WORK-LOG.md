@@ -9,6 +9,8 @@
 - Scheduler can select job_scheduler.target_list, pins the active list version and streams it into existing target/check-bounded jobs. A slot is processed once per server process to avoid rescanning millions of targets on every scheduler tick.
 - Batch authorization uses indexed SQL for bulk membership and exact manual IP rules; only CIDR/domain rules are loaded into Go. Manual IP/CIDR/domain semantics remain compatible; deny wins globally across list names and sources.
 - Added explicit bulk-list deactivation; retained versions remain available for rollback.
+- Scheduler now filters exact-IP and CIDR-denied targets individually against the pinned active list version. A single denied address no longer discards the rest of a 10,000-target batch; a deactivated pinned version yields no targets.
+- Version history and CLI output expose source, provenance and confirmer metadata.
 - Scheduler config now rejects simultaneous target_file + target_list and DNS + target_list; documented the mutually exclusive source selection.
 - Moved final authorization to StartScanJob. The server validates the persisted job and starts/cancels it under a shared lock coordinated with allowlist mutations. Current agents no longer download the global allowlist; legacy endpoint remains for older agents.
 - Added DB import/rollback/deny-precedence tests and scheduler batch-bound tests. Full-scale 4-million-entry acceptance/performance testing has not been run; storage, WAL, import time and batch latency still require measurement on a representative database.
