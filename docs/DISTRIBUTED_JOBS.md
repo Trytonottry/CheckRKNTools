@@ -8,7 +8,7 @@ Agents initiate outbound requests to the Control Plane. No inbound agent listene
 
 ## Authorization: target allowlist
 
-Jobs are default-deny. Before a job is inserted, the server checks every target against active `scan_target_rules` (migration 009). The agent independently fetches the active rules for each job and repeats the authorization check before executing it.
+Jobs are default-deny. Before a job is inserted, the server checks every target against active manual rules (`scan_target_rules`, migration 009) and active bulk IP lists (migration 011). Immediately before execution, the server rechecks the persisted job specification and transitions the lease to `running` under a shared authorization lock. Agents no longer download the global allowlist; the server is authoritative for the final authorization decision.
 
 Supported rule kinds are `ip`, `cidr`, and `domain`. Deny rules override allow rules. Domain rules authorize the hostname; the agent resolves the hostname during validation, but does not require each CDN-resolved address to have a separate IP rule. IP-literal targets are checked directly. Dataset imports never create allowlist rules.
 
@@ -25,6 +25,52 @@ Manage rules with the server CLI:
 ```
 
 Only add targets for which the operator has explicit authorization. A domain rule is an authorization decision for the name, not a DNS pinning guarantee.
+
+## Bulk IP target lists
+
+For large exact-IP lists, use the versioned bulk store rather than creating millions of rows in `scan_target_rules`. The importer streams the input through PostgreSQL `COPY`; invalid addresses abort the transaction, duplicates are counted and collapsed, and the new version is activated only after the complete import succeeds. Previous versions remain available for rollback.
+
+The input format is one public unicast IP address per line. Blank lines and lines beginning with `#` are ignored. CIDRs, hostnames, private, loopback, link-local, unspecified and multicast addresses, and IP:port entries are rejected by the same target validator used for jobs. The SHA-256 recorded by the importer is calculated over normalized line contents with LF separators.
+
+Import and inspect versions:
+
+```bash
+./checkrkn-server allowlist import-ips --config config.yaml \
+  --file /srv/checkrkntools/targets.txt --list research-2026 \
+  --by operator --source "approved target inventory" \
+  --provenance "authorization reference"
+
+./checkrkn-server allowlist versions --config config.yaml --list research-2026
+```
+
+To stop authorizing every address in a bulk list without deleting its
+history:
+
+```bash
+./checkrkn-server allowlist deactivate --config config.yaml --list research-2026
+```
+
+To restore a previous version (including a deactivated list):
+
+```bash
+./checkrkn-server allowlist rollback --config config.yaml \
+  --list research-2026 --version 1
+```
+
+To use the active version as the scheduler's target source, configure:
+
+```yaml
+job_scheduler:
+  enabled: false
+  target_list: "research-2026"
+  # target_file must be omitted when target_list is set.
+```
+
+The scheduler pins the active list version for one scheduling pass and streams it into the existing bounded jobs. `MaxScanJobTargets` and `MaxScanJobChecks` are unchanged. Each batch is authorized once when enqueued for all active agents, then reauthorized by the server immediately before each agent starts it. Exact manual IP rules and bulk membership are checked with indexed SQL lookups; only CIDR/domain rules are loaded into Go for matching. Bulk-list membership is additive across independently active list names and with manual IP/CIDR allow rules; any matching manual deny rule still wins. For bulk lists, individually denied or no-longer-active IPs are removed from the batch; the batch is skipped only if no targets remain. A denied configured hostname (domain, control domain or speed-test URL) still prevents that batch from being enqueued. Default-deny remains in force.
+
+**Rollout requirement:** deploy the updated server and update every eligible agent to **v0.3.2 or newer** before setting `job_scheduler.target_list`. Older agents still perform local validation using the legacy rules endpoint and cannot see bulk-list entries. The scheduler now fails closed if any eligible active agent reports a version below v0.3.2 or an unrecognized development version. Do not enable the bulk scheduler until all eligible agents have checked in with a compatible version.
+
+A bulk list is an authorization source and, when selected by `job_scheduler.target_list`, a scheduler target source. It does not import or modify external research datasets.
 
 ## Server configuration
 
@@ -79,7 +125,7 @@ Profiles:
 
 1. The agent claims one job through the authenticated polling API.
 2. The server issues a lease and attempt number; attempt numbers fence stale workers.
-3. The agent revalidates the job against the current allowlist before scanner execution.
+3. The server revalidates the persisted job specification against the current allowlist atomically with the transition to running.
 4. On Linux, scanner cancellation kills the dedicated process group; parent-death signaling covers abrupt agent termination. Non-Linux fallback does not provide the same descendant-process guarantee.
 5. The scanner writes completed probes to a JSONL journal. The agent writes a completed report to its spool before upload.
 6. The server validates that results match the immutable job and atomically persists scan/results and job completion.
@@ -99,7 +145,7 @@ Distributed probe kinds include `tcp_tls` and `dns`. DNS jobs execute directly i
 - `POST /api/v1/agents/jobs/{jobID}/start` — acknowledge attempt start.
 - `POST /api/v1/agents/jobs/{jobID}/complete` — submit and persist report.
 - `POST /api/v1/agents/jobs/{jobID}/fail` — report failure and schedule retry.
-- `GET /api/v1/agents/allowlist` — fetch active target rules for agent-side validation.
+- `GET /api/v1/agents/allowlist` — legacy endpoint for older agents; it returns manual rules only. Current agents rely on server-side authorization at job start.
 
 Expose remote-agent API access only over HTTPS. Plain HTTP is permitted only for isolated LAN development when explicitly enabled in agent configuration.
 

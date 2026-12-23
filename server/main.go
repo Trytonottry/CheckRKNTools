@@ -41,6 +41,7 @@ type serverConfig struct {
 	Scheduler struct {
 		Enabled          bool     `yaml:"enabled"`
 		TargetFile       string   `yaml:"target_file"`
+		TargetList       string   `yaml:"target_list"`
 		TimesUTC         []string `yaml:"times_utc"`
 		Profile          string   `yaml:"profile"`
 		Ports            []int    `yaml:"ports"`
@@ -118,10 +119,18 @@ func loadServerConfig(path string) (serverConfig, error) {
 		cfg.Server.ListenAddr = "127.0.0.1:8080"
 	}
 	if cfg.Scheduler.Enabled {
-		if cfg.Scheduler.TargetFile == "" {
+		cfg.Scheduler.TargetList = strings.TrimSpace(cfg.Scheduler.TargetList)
+		cfg.Scheduler.TargetFile = strings.TrimSpace(cfg.Scheduler.TargetFile)
+		if cfg.Scheduler.TargetList != "" && cfg.Scheduler.TargetFile != "" {
+			return cfg, errors.New("job_scheduler.target_list and target_file are mutually exclusive")
+		}
+		if cfg.Scheduler.TargetList != "" && strings.EqualFold(cfg.Scheduler.Kind, models.ProbeKindDNS) {
+			return cfg, errors.New("job_scheduler.target_list cannot be used with kind=dns")
+		}
+		if cfg.Scheduler.TargetList == "" && cfg.Scheduler.TargetFile == "" {
 			cfg.Scheduler.TargetFile = "ips.txt"
 		}
-		if !filepath.IsAbs(cfg.Scheduler.TargetFile) {
+		if cfg.Scheduler.TargetFile != "" && !filepath.IsAbs(cfg.Scheduler.TargetFile) {
 			cfg.Scheduler.TargetFile = filepath.Join(filepath.Dir(path), cfg.Scheduler.TargetFile)
 		}
 		if len(cfg.Scheduler.TimesUTC) == 0 {
@@ -386,7 +395,7 @@ func runAdminCommand(args []string) error {
 	case "allowlist":
 		return runAllowlistAdminCommand(store, args[1:], configPath)
 	default:
-		return errors.New("usage: checkrkn-server enroll create|agents list|agents revoke|jobs create|jobs list|allowlist add|list|remove")
+		return errors.New("usage: checkrkn-server enroll create|agents list|agents revoke|jobs create|jobs list|allowlist add|list|remove|import-ips|versions|rollback|deactivate")
 	}
 }
 
@@ -694,10 +703,10 @@ func (a *api) handleJobs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, models.AgentJobsResponse{Jobs: jobs})
 }
 
-// handleAgentAllowlist serves the active scan-target rules so agents can
-// re-verify job targets independently before execution (defense in depth —
-// the server already gates job creation, but the agent must not trust that
-// the delivered spec is still authorized, e.g. rules changed after enqueue).
+// handleAgentAllowlist is retained for compatibility with older agents.
+// It serves only manual rules from scan_target_rules; bulk IP lists are
+// intentionally never serialized through this legacy endpoint. Current
+// agents rely on the authoritative server-side check in handleJobStart.
 func (a *api) handleAgentAllowlist(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodGet) {
 		return
@@ -742,6 +751,10 @@ func (a *api) handleJobStart(w http.ResponseWriter, r *http.Request) {
 	if err := a.store.StartScanJob(r.Context(), r.PathValue("jobID"), agent.ID, request.Attempt); err != nil {
 		if errors.Is(err, db.ErrScanJobNotAssigned) || errors.Is(err, db.ErrScanJobNotFound) {
 			writeError(w, http.StatusConflict, "job_lease_lost", "job is no longer leased to this agent")
+			return
+		}
+		if errors.Is(err, db.ErrScanTargetDenied) {
+			writeError(w, http.StatusForbidden, "scan_target_denied", "one or more job targets are no longer authorized")
 			return
 		}
 		log.Printf("start scan job for agent %s: %v", agent.ID, err)
@@ -1014,10 +1027,87 @@ func convertToReport(p models.ReportPayload) *models.Report {
 //	checkrkn-server allowlist remove --id N
 func runAllowlistAdminCommand(store *db.TSDBStore, args []string, configPath string) error {
 	if len(args) == 0 {
-		return errors.New("usage: checkrkn-server allowlist add|list|remove")
+		return errors.New("usage: checkrkn-server allowlist add|list|remove|import-ips|versions|rollback")
 	}
 	ctx := context.Background()
 	switch args[0] {
+	case "import-ips":
+		fs := flag.NewFlagSet("allowlist import-ips", flag.ContinueOnError)
+		filePath := fs.String("file", "", "Input file: one public IP address per line")
+		list := fs.String("list", "", "Logical bulk allowlist name")
+		source := fs.String("source", "", "Source identifier or URL")
+		by := fs.String("by", "", "Operator identity confirming the list")
+		prov := fs.String("provenance", "", "Authorization provenance")
+		_ = fs.String("config", configPath, "Path to config.yaml")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *filePath == "" || *list == "" {
+			return errors.New("--file and --list are required")
+		}
+		file, err := os.Open(*filePath)
+		if err != nil {
+			return fmt.Errorf("open IP list: %w", err)
+		}
+		defer file.Close()
+		result, err := store.ImportScanTargetIPList(ctx, file, db.ScanTargetIPListImportOptions{
+			ListName: *list, Source: *source, ConfirmedBy: *by, Provenance: *prov,
+		})
+		if err != nil {
+			return err
+		}
+		fmt.Printf("activated allowlist %q version %d: %d unique IPs, %d duplicates, sha256=%s\n",
+			result.ListName, result.Version, result.RecordCount, result.DuplicateCount, result.SourceSHA256)
+		return nil
+	case "versions":
+		fs := flag.NewFlagSet("allowlist versions", flag.ContinueOnError)
+		list := fs.String("list", "", "Filter by logical bulk allowlist name")
+		_ = fs.String("config", configPath, "Path to config.yaml")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		versions, err := store.ListScanTargetIPListVersions(ctx, *list)
+		if err != nil {
+			return err
+		}
+		for _, item := range versions {
+			fmt.Printf("list=%-24s version=%-5d status=%-7s ips=%-10d duplicates=%-8d by=%q source=%q provenance=%q sha256=%s\n",
+				item.ListName, item.Version, item.Status, item.RecordCount, item.DuplicateCount,
+				item.ConfirmedBy, item.Source, item.Provenance, item.SourceSHA256)
+		}
+		fmt.Printf("%d bulk list version(s)\n", len(versions))
+		return nil
+	case "deactivate":
+		fs := flag.NewFlagSet("allowlist deactivate", flag.ContinueOnError)
+		list := fs.String("list", "", "Logical bulk allowlist name to deactivate")
+		_ = fs.String("config", configPath, "Path to config.yaml")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *list == "" {
+			return errors.New("--list is required")
+		}
+		if err := store.DeactivateScanTargetIPList(ctx, *list); err != nil {
+			return err
+		}
+		fmt.Printf("deactivated bulk allowlist %q; retained versions remain available for rollback\n", *list)
+		return nil
+	case "rollback":
+		fs := flag.NewFlagSet("allowlist rollback", flag.ContinueOnError)
+		list := fs.String("list", "", "Logical bulk allowlist name")
+		version := fs.Int64("version", 0, "Previously imported version to activate")
+		_ = fs.String("config", configPath, "Path to config.yaml")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *list == "" || *version < 1 {
+			return errors.New("--list and a positive --version are required")
+		}
+		if err := store.ActivateScanTargetIPListVersion(ctx, *list, *version); err != nil {
+			return err
+		}
+		fmt.Printf("activated allowlist %q version %d\n", *list, *version)
+		return nil
 	case "add":
 		fs := flag.NewFlagSet("allowlist add", flag.ContinueOnError)
 		kind := fs.String("kind", "", "Rule kind: ip, cidr or domain")
@@ -1081,6 +1171,6 @@ func runAllowlistAdminCommand(store *db.TSDBStore, args []string, configPath str
 		fmt.Printf("allowlist rule %d deactivated\n", *id)
 		return nil
 	default:
-		return errors.New("usage: checkrkn-server allowlist add|list|remove")
+		return errors.New("usage: checkrkn-server allowlist add|list|remove|import-ips|versions|rollback")
 	}
 }

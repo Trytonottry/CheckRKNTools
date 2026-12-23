@@ -37,8 +37,16 @@ func (s *TSDBStore) CreateScanTargetRule(ctx context.Context, in ScanTargetRule)
 	if in.ListName == "" {
 		in.ListName = "default"
 	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin scan target rule update: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, bulkScanTargetActivationLockKey); err != nil {
+		return nil, fmt.Errorf("lock scan target rule update: %w", err)
+	}
 	var out ScanTargetRule
-	err = s.pool.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		INSERT INTO scan_target_rules
 			(kind, value, action, list_name, note, provenance,
 			 confirmed_by, confirmed_at, active)
@@ -61,6 +69,9 @@ func (s *TSDBStore) CreateScanTargetRule(ctx context.Context, in ScanTargetRule)
 		&out.Active, &out.CreatedAt, &out.UpdatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("create scan target rule: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit scan target rule: %w", err)
 	}
 	return &out, nil
 }
@@ -103,13 +114,24 @@ func (s *TSDBStore) ListScanTargetRules(ctx context.Context, listName string, ac
 
 // DeleteScanTargetRule deactivates a rule by id (soft delete keeps history).
 func (s *TSDBStore) DeleteScanTargetRule(ctx context.Context, id int64) error {
-	tag, err := s.pool.Exec(ctx,
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin scan target rule deletion: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, bulkScanTargetActivationLockKey); err != nil {
+		return fmt.Errorf("lock scan target rule deletion: %w", err)
+	}
+	tag, err := tx.Exec(ctx,
 		`UPDATE scan_target_rules SET active = FALSE, updated_at = NOW() WHERE id = $1 AND active`, id)
 	if err != nil {
 		return fmt.Errorf("delete scan target rule: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return fmt.Errorf("scan target rule %d not found", id)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit scan target rule deletion: %w", err)
 	}
 	return nil
 }

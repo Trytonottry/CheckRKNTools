@@ -6,12 +6,26 @@
 
 This document describes the source state at the reviewed master commit. Deployment acceptance limitations are tracked separately in [RELEASE-READINESS.md](RELEASE-READINESS.md).
 
+## Subsequent implementation note — 2026-12-23
+
+The reviewed baseline above predates the bulk target-list work. Current master adds:
+
+- Migration 011: immutable versioned bulk exact-IP lists stored as PostgreSQL INET rows with exact-match indexes.
+- Streaming COPY import, strict validation, SQL deduplication, source SHA-256/provenance, atomic activation and explicit rollback.
+- Scheduler selection through job_scheduler.target_list; the active version is pinned and streamed into the existing bounded jobs.
+- Indexed set-based SQL checks for bulk membership and exact manual IP rules; only CIDR/domain rules are loaded into Go. Default-deny and deny precedence are preserved globally.
+- Bulk scheduler batches remove individually denied IPs and verify that the pinned source version remains active; an empty filtered batch is skipped.
+- Bulk lists can be deactivated without deleting version history; rollback can reactivate retained versions. Version history exposes source, provenance and confirmer metadata.
+- Server-side reauthorization at job start, coordinated with allowlist mutations. Current agents no longer download the global ruleset; legacy agents must be upgraded before bulk-only targets are scheduled.
+
+The 4-million-entry full-scale benchmark has not yet been performed. Import duration, peak memory, table/index growth, WAL volume, and per-batch authorization latency remain acceptance measurements.
+
 ## Components
 
 | Component | Location | Responsibility |
 |---|---|---|
 | Control Plane | `server/` | HTTP API, agent registry, enrollment, job queue, scheduler, allowlist administration, metrics |
-| Agent | `agent/` | Enrollment, heartbeat, job polling/execution, allowlist re-check, scanner supervision, JSONL journal/spool, result delivery |
+| Agent | `agent/` | Enrollment, heartbeat, job polling, server-authorized start, scanner supervision, JSONL journal/spool, result delivery |
 | Scanner | `ip_checker.go`, `diagnose.go`, `journal.go` | TCP/TLS/HTTP measurements, throughput checks, verdicts, network context, journal |
 | Telegram bot | `bot/` | Local scanner execution and reporting; separate from distributed queue |
 | Persistence | `pkg/db/` | PostgreSQL + TimescaleDB schema, migrations, jobs, datasets, allowlists and observations |
@@ -26,7 +40,7 @@ This document describes the source state at the reviewed master commit. Deployme
 2. Job creation validates the requested targets against the active allowlist. Uncovered targets are rejected.
 3. Eligible agents poll over outbound authenticated HTTPS. The server filters jobs by the agent's registered capabilities.
 4. A claim is protected by a lease and attempt number; stale attempts are fenced.
-5. The agent fetches active allowlist rules and re-checks the job before execution.
+5. Immediately before execution, the agent asks the server to start the leased job; the server reauthorizes the persisted specification under the allowlist mutation lock. Current agents do not download the global ruleset.
 6. The scanner records completed work in a local JSONL journal/spool. The agent delivers the report.
 7. The server validates the report and atomically persists scan/results and job completion.
 

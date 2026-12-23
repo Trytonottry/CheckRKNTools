@@ -18,7 +18,8 @@
 - Сетевой контекст: reverse DNS, GeoIP, WHOIS и ASN.
 - Распределённые измерения через центральный сервер и агентов в независимых сетях.
 - PostgreSQL + TimescaleDB, типизированные TCP/HTTP/DNS observations, датасеты и сравнение точек наблюдения (`vantage_comparison`), Prometheus, Grafana и встроенный публичный агрегированный Dashboard.
-- Telegram-бот для локальных проверок, отчётов и сравнения точек (`/compare`).
+- Массовые списки точных IP-целей: потоковый импорт через PostgreSQL COPY, дедупликация, версии и атомарный rollback; scheduler читает активный список пакетами без загрузки всего набора в память.
+- [Telegram-бот](https://t.me/mokerknbot) для самостоятельной регистрации агентов (`/connect`), просмотра своих агентов (`/agents`) и отзыва регистрации (`/agent-revoke`); административные команды сканера доступны только операторам.
 - Экспериментальный экспорт датасета и обучение модели.
 
 ## Архитектура
@@ -36,11 +37,12 @@ docs/                                    архитектура, огранич�
 
 ### Поток измерений
 
-1. Control Plane создаёт задание.
+1. Control Plane создаёт задание и проверяет цели по активному allowlist.
 2. Агент получает его по исходящему соединению, используя lease и номер попытки.
-3. Сканер записывает прогресс и результаты в локальный JSONL journal/spool.
-4. Агент отправляет отчёт серверу.
-5. Сервер сохраняет данные и завершает задание в одной транзакции.
+3. Непосредственно перед запуском сервер повторно проверяет сохранённую спецификацию; актуальные правила не скачиваются агентом.
+4. Сканер записывает прогресс и результаты в локальный JSONL journal/spool.
+5. Агент отправляет отчёт серверу.
+6. Сервер сохраняет данные и завершает задание в одной транзакции.
 
 Каждый подходящий активный агент независимо проверяет полный назначенный набор целей. Это позволяет сравнивать результаты разных сетей. Агентам не нужны входящие публичные порты.
 
@@ -134,7 +136,7 @@ DNS-задание создаётся через `jobs create --kind dns --query
 
 ## Подключение Linux-агента
 
-Откройте личный чат с Telegram-ботом проекта и отправьте `/connect my-node`. Бот выдаст одноразовый токен и готовую команду установки. Установщик поддерживает Linux с systemd на amd64 и arm64, скачивает последний релиз, проверяет SHA-256, создаёт отдельного системного пользователя и включает службу. Токен вводится в скрытом запросе, а не передаётся аргументом командной строки. Подробности: [Быстрый старт агента](docs/AGENT-QUICKSTART.md).
+Откройте личный чат с [@mokerknbot](https://t.me/mokerknbot) и отправьте `/connect my-node`. Бот выдаст одноразовый токен и готовую команду установки. Команда `/agents` показывает ваши агенты, а `/agent-revoke AGENT_ID` отзывает выбранный агент. Установщик поддерживает Linux с systemd на amd64 и arm64, скачивает последний релиз, проверяет SHA-256, создаёт отдельного системного пользователя и включает службу. Токен вводится в скрытом запросе, а не передаётся аргументом командной строки. Подробности: [Быстрый старт агента](docs/AGENT-QUICKSTART.md).
 
 ## Docker Compose
 
@@ -252,7 +254,7 @@ Dashboard покрыт автоматическими тестами. Перед
 - Dataset ingestion, provenance, PostgreSQL snapshots, automatic refresh и diff реализованы; корреляция датасетов с измерениями (Stage 7) ещё не реализована.
 - Обучение ML-модели остаётся экспериментальным; метки, полученные из собственных вердиктов сканера, не являются независимой ground truth.
 
-Публичный сайт и Node.js gateway: `docs/WEB-DEPLOYMENT.md`. Публичный Dashboard и правила публикации данных: `docs/PUBLIC-DASHBOARD.md`. Target allowlist: `docs/INSTALL.md` и `docs/RELEASE-READINESS.md`. План выпуска и обновления v0.3.0: [Release readiness](docs/RELEASE-READINESS-v0.3.0.md). История изменений: [CHANGELOG](CHANGELOG.md). Подробности архитектуры и статуса: [Architecture status](docs/ARCHITECTURE_AUDIT.md), [Module gap analysis](docs/MODULE_GAP_ANALYSIS.md), [Implementation plan](docs/IMPLEMENTATION_PLAN.md).
+Публичный сайт и Node.js gateway: `docs/WEB-DEPLOYMENT.md`. Публичный Dashboard и правила публикации данных: `docs/PUBLIC-DASHBOARD.md`. Target allowlist: `docs/INSTALL.md` и `docs/RELEASE-READINESS.md`. Развёртывание Telegram-бота: [BOT-DEPLOYMENT.md](docs/BOT-DEPLOYMENT.md). Исторический план выпуска v0.3.0: [Release readiness](docs/RELEASE-READINESS-v0.3.0.md). История изменений: [CHANGELOG](CHANGELOG.md). Подробности архитектуры и статуса: [Architecture status](docs/ARCHITECTURE_AUDIT.md), [Module gap analysis](docs/MODULE_GAP_ANALYSIS.md), [Implementation plan](docs/IMPLEMENTATION_PLAN.md).
 
 ## Участие в разработке
 

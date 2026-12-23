@@ -22,7 +22,7 @@ A single timeout, verdict, or dataset match is not proof of intentional blocking
 - **Reliable job execution** with agent enrollment, capability negotiation, leases, attempt fencing, bounded batches, retries, and result delivery.
 - **Crash/restart recovery** through the agent's local JSONL journal and spool.
 - **PostgreSQL and TimescaleDB persistence**, typed TCP/HTTP/DNS observations, dataset snapshots and basic cross-vantage comparison.
-- **Prometheus/Grafana monitoring**, an embedded public aggregate research dashboard, and a Telegram bot for checks, reports, and comparisons.
+- **Prometheus/Grafana monitoring**, an embedded public aggregate research dashboard, and a [Telegram bot](https://t.me/mokerknbot) for self-service agent enrollment and administration.
 
 ## Architecture
 
@@ -156,7 +156,7 @@ The dashboard is covered by automated tests. Before changing the public deployme
 
 ## Connecting your Linux agent
 
-Open a private chat with the project Telegram bot and send `/connect my-node`. The bot returns a one-time enrollment token and a ready-to-copy installation command. The installer supports systemd-based Linux on amd64 and arm64, downloads the latest release, verifies its SHA-256 checksum, creates a restricted service account and enables the service. The token is entered through a hidden prompt, not a shell argument. See [Agent quick start](docs/AGENT-QUICKSTART.md).
+Open a private chat with [@mokerknbot](https://t.me/mokerknbot) and send `/connect my-node`. The bot returns a one-time enrollment token and a ready-to-copy installation command. Use `/agents` to list your agents and `/agent-revoke AGENT_ID` to revoke one of your own agents. The installer supports systemd-based Linux on amd64 and arm64, downloads the latest release, verifies its SHA-256 checksum, creates a restricted service account and enables the service. The token is entered through a hidden prompt, not a shell argument. See [Agent quick start](docs/AGENT-QUICKSTART.md).
 
 ## Docker Compose
 
@@ -210,7 +210,7 @@ A throughput test runs once per scanner invocation, not once per IP. Private-net
 
 Dataset ingestion is implemented (Stage 2): pinned upstream adapters, provenance-preserving snapshots, PostgreSQL persistence, automatic refresh, and snapshot diffing. Dataset-to-measurement correlation (Stage 7) is not yet implemented.
 
-Dataset membership must not be treated as authorization to scan a target. Research datasets and operator-approved target allowlists (`scan_target_rules`, enforced server- and agent-side) are separate concepts.
+Dataset membership must not be treated as authorization to scan a target. Research datasets and operator-approved target allowlists (`scan_target_rules` plus versioned bulk IP lists) are separate concepts. Current agents rely on server-side authorization immediately before job start; legacy agents must be upgraded before bulk-only target lists are scheduled.
 
 The repository also contains an experimental model-training workflow:
 
@@ -257,7 +257,7 @@ snapshot is stored as a new version. Malformed input lines are recorded in
 - Current target validation restricts scan targets to public IP addresses; concurrency and timeouts limit measurement load.
 - Do not submit large target lists or run high-volume measurements without the agent/network owner's consent.
 
-Target allowlists are implemented and enforced both when the server creates a job and when an agent verifies it before execution. Rules support IP, CIDR, and domain entries; deny rules take precedence and the policy is default-deny. Domain rules authorize the hostname; resolved CDN IPs are not individually required to have separate rules. Imported datasets never grant scan permission. Nmap integration is not currently implemented; any future service inspection must be opt-in, narrowly scoped, auditable, and restricted to explicitly authorized targets. A traceroute result or imported dataset must never automatically authorize scanning.
+Target allowlists are enforced when the server creates a job and rechecked atomically by the server immediately before execution. Manual rules support IP, CIDR, and domain entries; versioned bulk lists support millions of exact public IPs. Deny rules take precedence and the policy is default-deny. Domain rules authorize the hostname; resolved CDN IPs are not individually required to have separate rules. Imported datasets never grant scan permission. Nmap integration is not currently implemented; any future service inspection must be opt-in, narrowly scoped, auditable, and restricted to explicitly authorized targets. A traceroute result or imported dataset must never automatically authorize scanning.
 
 ## Testing and CI
 
@@ -289,11 +289,11 @@ The current `master` branch contains the distributed Server/Agent foundation, re
 | Multi-source automatic dataset refresh and snapshot diff | Implemented |
 | DNS distributed measurements | Implemented in source; operator acceptance pending |
 | UDP and QUIC probes | Planned |
-| Target allowlists | Implemented (server + agent enforcement, default-deny) |
+| Target allowlists | Implemented (server-side, default-deny; versioned bulk IP lists) |
 | Dataset-to-measurement correlation | Planned (Stage 7) |
 | Nmap service inspection | Not implemented; gated on explicit authorization controls |
 | v0.2.1 release | Published; historical release record |
-| v0.3.0 release candidate | Dashboard analytics, Telegram agent onboarding and ownership, and Linux agent installer implemented; tag/publication pending |
+| v0.3.0 | Dashboard analytics, Telegram agent onboarding and ownership, and Linux agent installer published |
 
 The strategic roadmap is in [`docs/ROADMAP.md`](docs/ROADMAP.md). The implementation matrix is in [`docs/AI/IMPLEMENTATION-STATUS.md`](docs/AI/IMPLEMENTATION-STATUS.md), and the detailed near-term plan is in [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md).
 
@@ -323,7 +323,8 @@ See [System Requirements](docs/SYSTEM-REQUIREMENTS.md) for role-specific OS, CPU
 - [Distributed Scan Jobs](docs/DISTRIBUTED_JOBS.md)
 - [Public research dashboard](docs/PUBLIC-DASHBOARD.md) — API, aggregate privacy rules and data publication constraints
 - [Node.js website](docs/WEB-DEPLOYMENT.md) — unified public site, Dashboard gateway and systemd deployment
-- [v0.3.0 release readiness](docs/RELEASE-READINESS-v0.3.0.md) — release, migration, rollout and acceptance checklist
+- [Telegram bot deployment](docs/BOT-DEPLOYMENT.md) — systemd deployment, configuration and proxy setup
+- [v0.3.0 release readiness](docs/RELEASE-READINESS-v0.3.0.md) — historical release, migration and rollout notes
 - [Changelog](CHANGELOG.md) — release history and unreleased changes
 
 ## Contributing

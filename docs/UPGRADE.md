@@ -13,16 +13,23 @@ pending migrations automatically at startup inside transactions.
    migration errors; the server refuses to start if a migration fails.
 5. Verify `curl http://127.0.0.1:8080/health` and `checkrkn-server jobs list`.
 6. Upgrade agents one at a time: replace `checkrkn-agent` + `ip_checker`,
-   `systemctl restart checkrkn-agent`. Old agents keep working — the job
-   protocol is backward compatible; new probe kinds are gated by capability
-   negotiation, so a new server never assigns a probe an old agent lacks.
+   then run `systemctl restart checkrkn-agent`. Before enabling
+   `job_scheduler.target_list`, ensure every scheduled agent runs a build
+   that acknowledges job start through `POST /api/v1/agents/jobs/{id}/start`.
+   Agents must report version 0.3.2 or newer before bulk target scheduling is
+   enabled. The scheduler rejects a bulk scheduling pass if any eligible
+   active agent reports an older, missing or unrecognized version. Older
+   agents still depend on the legacy manual-rules endpoint and cannot see
+   bulk IP-list entries.
 
 ## Compatibility notes
 
-- Migration chain is linear: 001–009 as of v0.2.0. Each migration runs in a
-  transaction; a failed migration aborts startup without partial state.
-- `dataset_*` tables and `scan_target_rules` are new in v0.2.0; empty on
-  upgrade, populated by `dataset-import` / `allowlist add`.
+- The migration chain is linear through 011. Migrations run transactionally;
+  a failed migration aborts startup without partial schema changes.
+- Migration 011 adds versioned bulk exact-IP lists. Existing manual
+  `scan_target_rules` remain intact; bulk imports do not rewrite them.
+- Back up PostgreSQL/TimescaleDB before applying migration 011. Large bulk
+  imports are separate operator actions after the server upgrade.
 - After upgrading to v0.2.0, **all scan jobs require allowlist rules** —
   this is a behavior change, not a bug. Seed rules before creating jobs.
 

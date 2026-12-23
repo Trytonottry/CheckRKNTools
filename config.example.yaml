@@ -48,9 +48,12 @@ server:
   metrics_listen_addr: "127.0.0.1:9091"
 
 # Server-side distributed scan schedule. Disabled until explicitly enabled.
+# Choose exactly one target source: target_file OR target_list.
 job_scheduler:
   enabled: false
   target_file: "ips.txt"
+  # For a versioned bulk IP list, comment target_file and set:
+  # target_list: "research-2026"
   times_utc:
     - "04:00"
     - "12:00"

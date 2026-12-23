@@ -40,16 +40,16 @@ Expected assets:
 
 **Packaging boundary:** the Server archive contains `checkrkn-server`, server configuration example and systemd unit. The Agent archive contains `checkrkn-agent`, `ip_checker`, agent configuration example and systemd unit. The Telegram bot binary is not included in either archive and must be built and deployed separately.
 
-## Pre-publication checklist
+## Historical pre-publication checklist
 
 - [ ] Documentation changes merged into `master`.
 - [ ] Full CI is green on the exact commit to be tagged.
 - [ ] Review the final `v0.2.1..master` diff and confirm no intended feature commits are missing.
 - [ ] Create and push annotated tag `v0.3.0` pointing to the verified `master` commit.
 - [ ] Confirm the release workflow succeeds.
-- [ ] Confirm all four archives and `SHA256SUMS` are attached to the GitHub Release.
+- [x] Confirm all four archives and `SHA256SUMS` are attached to the GitHub Release.
 - [ ] Download the Linux amd64 Server archive and verify its checksum and contents.
-- [ ] Build and deploy the Telegram bot separately from the Server archive.
+- [x] Build and deploy the Telegram bot separately from the Server archive.
 
 ## Production upgrade procedure
 

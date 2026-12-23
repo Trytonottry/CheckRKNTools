@@ -168,3 +168,5 @@ lists/ips copy.txt
 *.bundle
 /bin/
 __pycache__/
+/compose.yaml
+/build/

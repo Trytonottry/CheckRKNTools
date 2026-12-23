@@ -1,5 +1,23 @@
 # Work Log — production-readiness push
 
+## 2026-12-23 — Scalable bulk IP target lists
+
+- Added migration 011 with immutable, versioned bulk IP lists and indexed PostgreSQL INET entries.
+- Added strict streaming import using PostgreSQL COPY; IP validation is bounded-memory, duplicates are collapsed in SQL, and source SHA-256 plus provenance/count metadata are retained.
+- Activation and rollback are atomic. Prior versions remain available; the global authorization lock is held only during the activation transition, not during the large import/indexed insert.
+- Added CLI commands: allowlist import-ips, versions and rollback.
+- Scheduler can select job_scheduler.target_list, pins the active list version and streams it into existing target/check-bounded jobs. A slot is processed once per server process to avoid rescanning millions of targets on every scheduler tick.
+- Batch authorization uses indexed SQL for bulk membership and exact manual IP rules; only CIDR/domain rules are loaded into Go. Manual IP/CIDR/domain semantics remain compatible; deny wins globally across list names and sources.
+- Added explicit bulk-list deactivation; retained versions remain available for rollback.
+- Scheduler now filters exact-IP and CIDR-denied targets individually against the pinned active list version. A single denied address no longer discards the rest of a 10,000-target batch; a deactivated pinned version yields no targets.
+- Agent protocol version is now 0.3.2. Bulk scheduling fails closed if any eligible active agent is older, missing a version or reports a development/non-semver version; this prevents legacy agents from silently rejecting bulk-only targets.
+- Version history and CLI output expose source, provenance and confirmer metadata.
+- Scheduler config now rejects simultaneous target_file + target_list and DNS + target_list; documented the mutually exclusive source selection.
+- Moved final authorization to StartScanJob. The server validates the persisted job and starts/cancels it under a shared lock coordinated with allowlist mutations. Current agents no longer download the global allowlist; legacy endpoint remains for older agents.
+- Added DB import/rollback/deny-precedence tests and scheduler batch-bound tests. Full-scale 4-million-entry acceptance/performance testing has not been run; storage, WAL, import time and batch latency still require measurement on a representative database.
+- Added integration coverage for additive active lists, cross-list manual deny precedence, deactivation/reactivation, exact-IP allow+deny SQL decisions and configuration validation.
+- CI is running against the implementation commits; do not treat this feature as production-accepted until the complete workflow is green and all agents are upgraded.
+
 ## 2026-12-22 — Public dashboard and CI verification
 
 - Follow-up change: removed the three-agent minimum cohort from dashboard SQL aggregates so a single registered agent is visible. Updated DB integration coverage to assert single-agent time buckets, verdicts, providers and provider/verdict comparison. Updated both dashboard frontends and operator/public disclosure documentation.

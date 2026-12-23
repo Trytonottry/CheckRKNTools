@@ -79,3 +79,24 @@ func TestAgentCapabilitiesMigrationIsAdditive(t *testing.T) {
 		t.Errorf("agent capabilities migration must be nullable for existing agents: %s", statements[0])
 	}
 }
+
+func TestBulkScanTargetListsMigrationIsVersionedAndIndexed(t *testing.T) {
+	for _, required := range []string{
+		"CREATE TABLE IF NOT EXISTS scan_target_ip_lists",
+		"UNIQUE (list_name, version)",
+		"WHERE status = 'active'",
+		"CREATE TABLE IF NOT EXISTS scan_target_ip_entries",
+		"ip INET NOT NULL",
+		"idx_scan_target_ip_entries_lookup",
+		"idx_scan_target_rules_active_ip_value",
+		"ON DELETE CASCADE",
+	} {
+		if !strings.Contains(bulkScanTargetListsMigration, required) {
+			t.Errorf("bulk target list migration is missing %q", required)
+		}
+	}
+	statements := splitMigrationStatements(bulkScanTargetListsMigration)
+	if len(statements) != 6 {
+		t.Fatalf("got %d statements, expected exactly 6", len(statements))
+	}
+}

@@ -91,6 +91,7 @@ type serverFileConfig struct {
 type jobSchedulerFileConfig struct {
 	Enabled          bool     `yaml:"enabled"`
 	TargetFile       string   `yaml:"target_file"`
+	TargetList       string   `yaml:"target_list"`
 	TimesUTC         []string `yaml:"times_utc"`
 	Profile          string   `yaml:"profile"`
 	Ports            []int    `yaml:"ports"`
@@ -105,14 +106,21 @@ type jobSchedulerFileConfig struct {
 	RunTimeout       string   `yaml:"run_timeout"`
 }
 
+type datasetRefreshFileConfig struct {
+	Enabled  bool     `yaml:"enabled"`
+	Interval string   `yaml:"interval"`
+	Sources  []string `yaml:"sources"`
+}
+
 type fileConfig struct {
-	Telegram     telegramFileConfig     `yaml:"telegram"`
-	Files        filesFileConfig        `yaml:"files"`
-	Checker      checkerFileConfig      `yaml:"checker"`
-	Scheduler    schedulerFileConfig    `yaml:"scheduler"`
-	Database     databaseFileConfig     `yaml:"database"`
-	Server       serverFileConfig       `yaml:"server"`
-	JobScheduler jobSchedulerFileConfig `yaml:"job_scheduler"`
+	Telegram       telegramFileConfig       `yaml:"telegram"`
+	Files          filesFileConfig          `yaml:"files"`
+	Checker        checkerFileConfig        `yaml:"checker"`
+	Scheduler      schedulerFileConfig      `yaml:"scheduler"`
+	Database       databaseFileConfig       `yaml:"database"`
+	Server         serverFileConfig         `yaml:"server"`
+	JobScheduler   jobSchedulerFileConfig   `yaml:"job_scheduler"`
+	DatasetRefresh datasetRefreshFileConfig `yaml:"dataset_refresh"`
 }
 
 func defaultFileConfig() fileConfig {

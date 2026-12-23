@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(ROOT, "public");
 const API_PREFIX = "/api/v1/public/dashboard/";
-const DASHBOARD_ROUTES = new Set(["overview","timeseries","verdicts","providers","comparison"]);
+const DASHBOARD_ROUTES = new Set(["overview","timeseries","verdicts","providers","comparison","analytics","analytics/verdicts","analytics/providers","analytics/comparison","analytics/heatmap","analytics/provider-anomalies"]);
 const MIME = new Map([
   [".html","text/html; charset=utf-8"],[".css","text/css; charset=utf-8"],
   [".js","text/javascript; charset=utf-8"],[".svg","image/svg+xml"],
