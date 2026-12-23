@@ -2,7 +2,7 @@
 
 ## Status
 
-The dashboard is implemented on `master` and embedded into the `checkrkn-server` binary. It is a read-only public research view over aggregate data from the existing PostgreSQL/TimescaleDB store.
+The dashboard frontend is maintained in the public web tree and mirrored into the Go server's embedded `server/web` assets. The built `checkrkn-server` serves the dashboard and API. It is a read-only public research view over aggregate data from the existing PostgreSQL/TimescaleDB store.
 
 It is **not yet production-accepted or publicly deployed**. Automated CI verifies formatting, Go tests/builds and the repository's integration/deployment workflow; an operator preview against the intended database and a review of real output are still required.
 
@@ -21,13 +21,15 @@ The browser must only call the public dashboard API. It must never receive datab
 
 The page at `GET /` currently displays:
 - Overview counters: total scans, measurements, active agents and recent anomalies.
-- Activity time series for supported time ranges.
+- A plain-language activity chart showing completed checks over time, with a visible count axis and separate legend.
+- A percentage chart showing how often checks produced unusual results, using a fixed 0–100% scale.
+- Short explanations next to charts for visitors without networking or infrastructure experience.
 - Verdict distribution.
 - Observed provider aggregates.
 - Provider outcome comparison, including measurements, contributing agents and verdict share.
 - A methodology/disclaimer note that heuristic verdicts are not proof of intentional blocking.
 
-The UI provides quick ranges (`24h`, `7d`, `30d`, `90d`) and custom start/end timestamps. Browser-local date/time values are converted to RFC3339 UTC before requests. The provider selector is populated from provider labels observed in the selected period. Aggregation intervals are selectable (`15 minutes`, `1 hour`, `6 hours`, `1 day`). The UI refreshes automatically every 30 seconds.
+The UI provides quick ranges (`24h`, `7d`, `30d`, `90d`) and custom start/end timestamps. Chart axes show units and readable time labels; hover tooltips expose exact values. The measurement chart shows counts, while the anomaly chart shows percentages. These metrics use different scales and should not be compared directly. Browser-local date/time values are converted to RFC3339 UTC before requests. The provider selector is populated from provider labels observed in the selected period. Aggregation intervals are selectable (`15 minutes`, `1 hour`, `6 hours`, `1 day`). The UI refreshes automatically every 30 seconds.
 
 ## API
 
