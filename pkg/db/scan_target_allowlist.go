@@ -146,7 +146,7 @@ func activeManualExactIPRules(
 		SELECT host(target.ip::inet), bool_or(rule.action = 'allow'), bool_or(rule.action = 'deny')
 		FROM unnest($1::text[]) AS target(ip)
 		JOIN scan_target_rules AS rule
-		  ON rule.active AND rule.kind = 'ip' AND rule.value::inet = target.ip::inet
+		  ON rule.active AND rule.kind = 'ip' AND rule.value = host(target.ip::inet)
 		GROUP BY target.ip
 	`, ips)
 	if err != nil {
