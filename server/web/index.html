@@ -65,14 +65,16 @@
 
     <section class="panel">
       <div class="panel-heading"><div><p class="eyebrow" data-i18n="measurementVolume">MEASUREMENT VOLUME</p><h2 data-i18n="activityOverTime">Activity over time</h2></div><span class="panel-note" id="series-note">Last 24 hours</span></div>
-      <p class="chart-explainer" data-i18n="chartHowToRead">Each point represents one time interval. Higher values mean more checks were made.</p>\n      <div id="timeseries" class="chart" role="img" aria-label="Measurement volume chart" data-i18n-aria="measurementChart"><div class="loading" data-i18n="loadingMeasurements">Loading measurements…</div></div>
+      <p class="chart-explainer" data-i18n="chartHowToRead">Each point represents one time interval. Higher values mean more checks were made.</p>
+      <div id="timeseries" class="chart" role="img" aria-label="Measurement volume chart" data-i18n-aria="measurementChart"><div class="loading" data-i18n="loadingMeasurements">Loading measurements…</div></div>
       <div class="legend"><span><i class="legend-blue"></i><span data-i18n="allChecksLegend">All checks</span></span><span><i class="legend-red"></i><span data-i18n="unusualChecksLegend">Checks with unusual results</span></span></div>
       <p class="privacy-note" data-i18n="timeseriesPrivacy">Time buckets and verdict categories include measurements from registered agents.</p>
     </section>
 
     <section class="panel">
       <div class="panel-heading"><div><p class="eyebrow" data-i18n="anomalyAnalysis">ANOMALY ANALYSIS</p><h2 data-i18n="anomalyRateTrend">Anomaly rate over time</h2></div><span class="panel-note" data-i18n="derivedMetric">Derived from measurements in each time bucket</span></div>
-      <p class="chart-explainer" data-i18n="anomalyHowToRead">This chart shows the percentage of checks with unusual results, not their number.</p>\n      <div id="anomaly-rate" class="chart compact-chart" role="img" aria-label="Anomaly rate over time" data-i18n-aria="anomalyRateChart"><div class="loading" data-i18n="loadingAnalytics">Loading analytics…</div></div>
+      <p class="chart-explainer" data-i18n="anomalyHowToRead">This chart shows the percentage of checks with unusual results, not their number.</p>
+      <div id="anomaly-rate" class="chart compact-chart" role="img" aria-label="Anomaly rate over time" data-i18n-aria="anomalyRateChart"><div class="loading" data-i18n="loadingAnalytics">Loading analytics…</div></div>
       <p class="privacy-note" data-i18n="anomalyRateNote">Rate = non-OK verdicts divided by all measurements in the same time bucket. This is a heuristic signal, not proof of blocking.</p>
     </section>
 
