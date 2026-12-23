@@ -346,6 +346,9 @@ type ScanTargetIPListVersion struct {
 	RecordCount    int64
 	DuplicateCount int64
 	SourceSHA256   string
+	Source         string
+	Provenance     string
+	ConfirmedBy    string
 	CreatedAt      time.Time
 	ActivatedAt    *time.Time
 	RetiredAt      *time.Time
@@ -354,7 +357,8 @@ type ScanTargetIPListVersion struct {
 func (s *TSDBStore) ListScanTargetIPListVersions(ctx context.Context, listName string) ([]ScanTargetIPListVersion, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, list_name, version, status, record_count, duplicate_count,
-		       source_sha256, created_at, activated_at, retired_at
+		       source_sha256, source, provenance, confirmed_by,
+		       created_at, activated_at, retired_at
 		FROM scan_target_ip_lists
 		WHERE ($1 = '' OR list_name = $1)
 		ORDER BY list_name, version DESC
@@ -368,6 +372,7 @@ func (s *TSDBStore) ListScanTargetIPListVersions(ctx context.Context, listName s
 		var item ScanTargetIPListVersion
 		if err := rows.Scan(&item.ID, &item.ListName, &item.Version, &item.Status,
 			&item.RecordCount, &item.DuplicateCount, &item.SourceSHA256,
+			&item.Source, &item.Provenance, &item.ConfirmedBy,
 			&item.CreatedAt, &item.ActivatedAt, &item.RetiredAt); err != nil {
 			return nil, fmt.Errorf("scan bulk IP target version: %w", err)
 		}
