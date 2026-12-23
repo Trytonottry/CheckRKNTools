@@ -250,6 +250,20 @@ func (s *TSDBStore) StartScanJob(ctx context.Context, jobID, agentID string, att
 		return fmt.Errorf("%w: %v", ErrScanJobInvalid, err)
 	}
 	if err := checkScanJobAllowed(ctx, tx, spec); err != nil {
+		if errors.Is(err, ErrScanTargetDenied) {
+			if _, cancelErr := tx.Exec(ctx, `
+				UPDATE scan_jobs
+				SET status = 'cancelled', completed_at = NOW(),
+				    assigned_agent_id = NULL, lease_expires_at = NULL,
+				    failure_reason = 'target authorization revoked before start'
+				WHERE id = $1 AND assigned_agent_id = $2 AND attempt_count = $3
+			`, jobID, agentID, attempt); cancelErr != nil {
+				return fmt.Errorf("cancel job with revoked target authorization: %w", cancelErr)
+			}
+			if commitErr := tx.Commit(ctx); commitErr != nil {
+				return fmt.Errorf("commit cancellation of unauthorized scan job: %w", commitErr)
+			}
+		}
 		return err
 	}
 
