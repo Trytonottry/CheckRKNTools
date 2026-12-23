@@ -10,6 +10,7 @@
 - Batch authorization uses indexed SQL for bulk membership and exact manual IP rules; only CIDR/domain rules are loaded into Go. Manual IP/CIDR/domain semantics remain compatible; deny wins globally across list names and sources.
 - Added explicit bulk-list deactivation; retained versions remain available for rollback.
 - Scheduler now filters exact-IP and CIDR-denied targets individually against the pinned active list version. A single denied address no longer discards the rest of a 10,000-target batch; a deactivated pinned version yields no targets.
+- Agent protocol version is now 0.3.2. Bulk scheduling fails closed if any eligible active agent is older, missing a version or reports a development/non-semver version; this prevents legacy agents from silently rejecting bulk-only targets.
 - Version history and CLI output expose source, provenance and confirmer metadata.
 - Scheduler config now rejects simultaneous target_file + target_list and DNS + target_list; documented the mutually exclusive source selection.
 - Moved final authorization to StartScanJob. The server validates the persisted job and starts/cancels it under a shared lock coordinated with allowlist mutations. Current agents no longer download the global allowlist; legacy endpoint remains for older agents.
