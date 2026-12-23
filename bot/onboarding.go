@@ -52,8 +52,8 @@ func (b *Bot) handleAgentCommand(ctx context.Context, m *Message, command string
 }
 
 func (b *Bot) cmdConnectAgent(ctx context.Context, m *Message, args []string) {
-	if len(args) != 1 {
-		b.reply(ctx, m, "Использование: <code>/connect my-home-server</code>\nИмя: 1–64 символа, латиница, цифры, точка, дефис или подчёркивание.")
+	if len(args) != 1 || len(args[0]) > 63 {
+		b.reply(ctx, m, "Использование: <code>/connect my-home-server</code>\nИмя: 1–63 символа, латиница, цифры, точка, дефис или подчёркивание.")
 		return
 	}
 	token, err := b.db.CreateEnrollmentTokenForOwner(ctx, args[0], m.From.ID, publicEnrollmentTTL)
