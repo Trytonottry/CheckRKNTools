@@ -210,7 +210,7 @@ A throughput test runs once per scanner invocation, not once per IP. Private-net
 
 Dataset ingestion is implemented (Stage 2): pinned upstream adapters, provenance-preserving snapshots, PostgreSQL persistence, automatic refresh, and snapshot diffing. Dataset-to-measurement correlation (Stage 7) is not yet implemented.
 
-Dataset membership must not be treated as authorization to scan a target. Research datasets and operator-approved target allowlists (`scan_target_rules`, enforced server- and agent-side) are separate concepts.
+Dataset membership must not be treated as authorization to scan a target. Research datasets and operator-approved target allowlists (`scan_target_rules` plus versioned bulk IP lists) are separate concepts. Current agents rely on server-side authorization immediately before job start; legacy agents must be upgraded before bulk-only target lists are scheduled.
 
 The repository also contains an experimental model-training workflow:
 
@@ -257,7 +257,7 @@ snapshot is stored as a new version. Malformed input lines are recorded in
 - Current target validation restricts scan targets to public IP addresses; concurrency and timeouts limit measurement load.
 - Do not submit large target lists or run high-volume measurements without the agent/network owner's consent.
 
-Target allowlists are implemented and enforced both when the server creates a job and when an agent verifies it before execution. Rules support IP, CIDR, and domain entries; deny rules take precedence and the policy is default-deny. Domain rules authorize the hostname; resolved CDN IPs are not individually required to have separate rules. Imported datasets never grant scan permission. Nmap integration is not currently implemented; any future service inspection must be opt-in, narrowly scoped, auditable, and restricted to explicitly authorized targets. A traceroute result or imported dataset must never automatically authorize scanning.
+Target allowlists are enforced when the server creates a job and rechecked atomically by the server immediately before execution. Manual rules support IP, CIDR, and domain entries; versioned bulk lists support millions of exact public IPs. Deny rules take precedence and the policy is default-deny. Domain rules authorize the hostname; resolved CDN IPs are not individually required to have separate rules. Imported datasets never grant scan permission. Nmap integration is not currently implemented; any future service inspection must be opt-in, narrowly scoped, auditable, and restricted to explicitly authorized targets. A traceroute result or imported dataset must never automatically authorize scanning.
 
 ## Testing and CI
 
@@ -289,7 +289,7 @@ The current `master` branch contains the distributed Server/Agent foundation, re
 | Multi-source automatic dataset refresh and snapshot diff | Implemented |
 | DNS distributed measurements | Implemented in source; operator acceptance pending |
 | UDP and QUIC probes | Planned |
-| Target allowlists | Implemented (server + agent enforcement, default-deny) |
+| Target allowlists | Implemented (server-side, default-deny; versioned bulk IP lists) |
 | Dataset-to-measurement correlation | Planned (Stage 7) |
 | Nmap service inspection | Not implemented; gated on explicit authorization controls |
 | v0.2.1 release | Published; historical release record |
