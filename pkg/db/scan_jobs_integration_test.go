@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -428,7 +429,6 @@ func TestStartScanJobCancelsWhenTargetAuthorizationWasRevoked(t *testing.T) {
 			status, failureReason, assignedAgent)
 	}
 }
-
 
 func TestStartScanJobCancelsWhenBulkTargetListIsDeactivated(t *testing.T) {
 	store := newReliabilityTestStore(t)
