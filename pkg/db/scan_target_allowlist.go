@@ -148,7 +148,7 @@ func activeBulkAllowedIPs(ctx context.Context, queryer scanTargetRuleQueryer, ip
 		return allowed, nil
 	}
 	rows, err := queryer.Query(ctx, `
-		SELECT DISTINCT entry.ip::text
+		SELECT DISTINCT host(entry.ip)
 		FROM unnest($1::text[]) AS target(ip)
 		JOIN scan_target_ip_entries AS entry ON entry.ip = target.ip::inet
 		JOIN scan_target_ip_lists AS list ON list.id = entry.list_id
