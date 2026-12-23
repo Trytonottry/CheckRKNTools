@@ -292,7 +292,8 @@ The current `master` branch contains the distributed Server/Agent foundation, re
 | Target allowlists | Implemented (server + agent enforcement, default-deny) |
 | Dataset-to-measurement correlation | Planned (Stage 7) |
 | Nmap service inspection | Not implemented; gated on explicit authorization controls |
-| v0.2.1 release | Published; clean installation and lab acceptance remain |
+| v0.2.1 release | Published; historical release record |
+| v0.3.0 release candidate | Dashboard analytics, Telegram agent onboarding and ownership, and Linux agent installer implemented; tag/publication pending |
 
 The strategic roadmap is in [`docs/ROADMAP.md`](docs/ROADMAP.md). The implementation matrix is in [`docs/AI/IMPLEMENTATION-STATUS.md`](docs/AI/IMPLEMENTATION-STATUS.md), and the detailed near-term plan is in [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md).
 
@@ -305,7 +306,7 @@ Current limitations include:
 - DNS is implemented as a distributed probe kind; UDP and QUIC/HTTP3 are not implemented as separate distributed probe kinds.
 - Dataset-to-measurement correlation (Stage 7) is not implemented.
 - Nmap integration is not implemented.
-- The public Dashboard is implemented but has not yet been validated against the operator's production database or exposed publicly.
+- Dashboard code and aggregate API are implemented and covered by automated tests. Production exposure, real-database review, TLS/rate limiting and disclosure acceptance are operator-managed deployment checks; CI cannot verify the live environment.
 - Clean-VM installation from the published archives, multi-network production validation, sustained-load alerting, and WAL/PITR remain operator-infrastructure tasks.
 
 ## System requirements
@@ -322,6 +323,8 @@ See [System Requirements](docs/SYSTEM-REQUIREMENTS.md) for role-specific OS, CPU
 - [Distributed Scan Jobs](docs/DISTRIBUTED_JOBS.md)
 - [Public research dashboard](docs/PUBLIC-DASHBOARD.md) — API, aggregate privacy rules and data publication constraints
 - [Node.js website](docs/WEB-DEPLOYMENT.md) — unified public site, Dashboard gateway and systemd deployment
+- [v0.3.0 release readiness](docs/RELEASE-READINESS-v0.3.0.md) — release, migration, rollout and acceptance checklist
+- [Changelog](CHANGELOG.md) — release history and unreleased changes
 
 ## Contributing
 
