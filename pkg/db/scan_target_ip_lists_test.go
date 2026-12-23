@@ -70,7 +70,6 @@ func TestScanTargetIPCopySourceHashNormalizesLineEndings(t *testing.T) {
 	}
 }
 
-
 func TestImportScanTargetIPListActivatesAtomicallyAndRollsBack(t *testing.T) {
 	url := os.Getenv("TEST_DB_URL")
 	if url == "" {
