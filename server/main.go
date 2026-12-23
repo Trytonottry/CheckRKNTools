@@ -395,7 +395,7 @@ func runAdminCommand(args []string) error {
 	case "allowlist":
 		return runAllowlistAdminCommand(store, args[1:], configPath)
 	default:
-		return errors.New("usage: checkrkn-server enroll create|agents list|agents revoke|jobs create|jobs list|allowlist add|list|remove|import-ips|versions|rollback")
+		return errors.New("usage: checkrkn-server enroll create|agents list|agents revoke|jobs create|jobs list|allowlist add|list|remove|import-ips|versions|rollback|deactivate")
 	}
 }
 
@@ -1075,6 +1075,21 @@ func runAllowlistAdminCommand(store *db.TSDBStore, args []string, configPath str
 				item.ListName, item.Version, item.Status, item.RecordCount, item.DuplicateCount, item.SourceSHA256)
 		}
 		fmt.Printf("%d bulk list version(s)\n", len(versions))
+		return nil
+	case "deactivate":
+		fs := flag.NewFlagSet("allowlist deactivate", flag.ContinueOnError)
+		list := fs.String("list", "", "Logical bulk allowlist name to deactivate")
+		_ = fs.String("config", configPath, "Path to config.yaml")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *list == "" {
+			return errors.New("--list is required")
+		}
+		if err := store.DeactivateScanTargetIPList(ctx, *list); err != nil {
+			return err
+		}
+		fmt.Printf("deactivated bulk allowlist %q; retained versions remain available for rollback\\n", *list)
 		return nil
 	case "rollback":
 		fs := flag.NewFlagSet("allowlist rollback", flag.ContinueOnError)
