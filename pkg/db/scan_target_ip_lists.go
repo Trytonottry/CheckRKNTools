@@ -191,3 +191,55 @@ func (s *TSDBStore) ImportScanTargetIPList(ctx context.Context, input io.Reader,
 		DuplicateCount: rawCount - uniqueCount,
 	}, nil
 }
+
+
+// ActiveScanTargetIPList identifies the immutable active version selected by a
+// scheduler run. The list ID pins subsequent streaming reads to that version.
+type ActiveScanTargetIPList struct {
+	ID           int64
+	ListName     string
+	Version      int64
+	RecordCount  int64
+	SourceSHA256 string
+}
+
+func (s *TSDBStore) GetActiveScanTargetIPList(ctx context.Context, listName string) (*ActiveScanTargetIPList, error) {
+	var list ActiveScanTargetIPList
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, list_name, version, record_count, source_sha256
+		FROM scan_target_ip_lists
+		WHERE list_name = $1 AND status = 'active'
+	`, strings.TrimSpace(listName)).Scan(
+		&list.ID, &list.ListName, &list.Version, &list.RecordCount, &list.SourceSHA256,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("load active bulk IP list %q: %w", listName, err)
+	}
+	return &list, nil
+}
+
+// ForEachScanTargetIP streams one immutable list version in deterministic IP
+// order. The callback must not retain the supplied string beyond the call.
+func (s *TSDBStore) ForEachScanTargetIP(ctx context.Context, listID int64, visit func(string) error) error {
+	rows, err := s.pool.Query(ctx, `
+		SELECT ip::text FROM scan_target_ip_entries
+		WHERE list_id = $1 ORDER BY ip
+	`, listID)
+	if err != nil {
+		return fmt.Errorf("query bulk IP list %d: %w", listID, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ip string
+		if err := rows.Scan(&ip); err != nil {
+			return fmt.Errorf("scan bulk IP list %d: %w", listID, err)
+		}
+		if err := visit(ip); err != nil {
+			return err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate bulk IP list %d: %w", listID, err)
+	}
+	return nil
+}
