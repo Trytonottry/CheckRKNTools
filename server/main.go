@@ -1048,7 +1048,7 @@ func runAllowlistAdminCommand(store *db.TSDBStore, args []string, configPath str
 		if err != nil {
 			return err
 		}
-		fmt.Printf("activated allowlist %q version %d: %d unique IPs, %d duplicates, sha256=%s\\n",
+		fmt.Printf("activated allowlist %q version %d: %d unique IPs, %d duplicates, sha256=%s\n",
 			result.ListName, result.Version, result.RecordCount, result.DuplicateCount, result.SourceSHA256)
 		return nil
 	case "rollback":
@@ -1065,7 +1065,7 @@ func runAllowlistAdminCommand(store *db.TSDBStore, args []string, configPath str
 		if err := store.ActivateScanTargetIPListVersion(ctx, *list, *version); err != nil {
 			return err
 		}
-		fmt.Printf("activated allowlist %q version %d\\n", *list, *version)
+		fmt.Printf("activated allowlist %q version %d\n", *list, *version)
 		return nil
 	case "add":
 		fs := flag.NewFlagSet("allowlist add", flag.ContinueOnError)
@@ -1130,6 +1130,6 @@ func runAllowlistAdminCommand(store *db.TSDBStore, args []string, configPath str
 		fmt.Printf("allowlist rule %d deactivated\n", *id)
 		return nil
 	default:
-		return errors.New("usage: checkrkn-server allowlist add|list|remove|import-ips")
+		return errors.New("usage: checkrkn-server allowlist add|list|remove|import-ips|rollback")
 	}
 }
