@@ -1071,9 +1071,9 @@ func runAllowlistAdminCommand(store *db.TSDBStore, args []string, configPath str
 			return err
 		}
 		for _, item := range versions {
-			fmt.Printf("list=%-24s version=%-5d status=%-7s ips=%-10d duplicates=%-8d by=%q source=%q sha256=%s\n",
+			fmt.Printf("list=%-24s version=%-5d status=%-7s ips=%-10d duplicates=%-8d by=%q source=%q provenance=%q sha256=%s\n",
 				item.ListName, item.Version, item.Status, item.RecordCount, item.DuplicateCount,
-				item.ConfirmedBy, item.Source, item.SourceSHA256)
+				item.ConfirmedBy, item.Source, item.Provenance, item.SourceSHA256)
 		}
 		fmt.Printf("%d bulk list version(s)\n", len(versions))
 		return nil
