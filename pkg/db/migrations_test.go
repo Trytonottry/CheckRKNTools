@@ -95,7 +95,7 @@ func TestBulkScanTargetListsMigrationIsVersionedAndIndexed(t *testing.T) {
 		}
 	}
 	statements := splitMigrationStatements(bulkScanTargetListsMigration)
-	if len(statements) < 5 {
+	if len(statements) != 5 {
 		t.Fatalf("got %d statements, expected at least 5", len(statements))
 	}
 }
