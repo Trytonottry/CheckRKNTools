@@ -236,7 +236,7 @@ function renderVerdicts(items) {
   const root = document.getElementById("verdicts");
   if (!items.length) { root.innerHTML = emptyMessage("noClassified"); return; }
   const max = Math.max(1, ...items.map(x => Number(x.count)));
-  root.innerHTML = items.map(x => '<div class="bar-row"><span class="bar-label" title="' + safe(friendlyVerdict(x.verdict)) + '">' + safe(x.verdict) + '</span><div class="bar-track"><div class="bar-fill" style="width:' + Math.max(1, Number(x.count) / max * 100) + '%"></div></div><span class="bar-value">' + number(x.count) + '</span></div>').join("");
+  root.innerHTML = items.map(x => '<div class="bar-row"><span class="bar-label" title="' + safe(friendlyVerdict(x.verdict)) + '">' + safe(friendlyVerdict(x.verdict)) + '</span><div class="bar-track"><div class="bar-fill" style="width:' + Math.max(1, Number(x.count) / max * 100) + '%"></div></div><span class="bar-value">' + number(x.count) + '</span></div>').join("");
 }
 
 function renderProviders(items) {
@@ -249,7 +249,7 @@ function renderProviders(items) {
 function renderComparison(items) {
   const root = document.getElementById("comparison");
   if (!items.length) { root.innerHTML = emptyMessage("noComparison"); return; }
-  root.innerHTML = items.map(x => '<div class="comparison-row"><div class="comparison-main"><strong>' + safe(x.provider) + '</strong><span>' + safe(x.verdict) + '</span></div><div class="comparison-bar"><div class="comparison-fill" style="width:' + Math.max(0, Math.min(100, Number(x.share_percent))) + '%"></div></div><div class="comparison-meta"><span>' + number(x.measurements) + ' ' + safe(t("measurementsShort")) + '</span><span>' + number(x.agents) + ' ' + safe(t("agentsShort")) + '</span><strong>' + Number(x.share_percent).toFixed(1) + '%</strong></div></div>').join("");
+  root.innerHTML = items.map(x => '<div class="comparison-row"><div class="comparison-main"><strong>' + safe(x.provider) + '</strong><span>' + safe(friendlyVerdict(x.verdict)) + '</span></div><div class="comparison-bar"><div class="comparison-fill" style="width:' + Math.max(0, Math.min(100, Number(x.share_percent))) + '%"></div></div><div class="comparison-meta"><span>' + number(x.measurements) + ' ' + safe(t("measurementsShort")) + '</span><span>' + number(x.agents) + ' ' + safe(t("agentsShort")) + '</span><strong>' + Number(x.share_percent).toFixed(1) + '%</strong></div></div>').join("");
 }
 
 async function refresh() {
