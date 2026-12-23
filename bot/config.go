@@ -91,6 +91,7 @@ type serverFileConfig struct {
 type jobSchedulerFileConfig struct {
 	Enabled          bool     `yaml:"enabled"`
 	TargetFile       string   `yaml:"target_file"`
+	TargetList       string   `yaml:"target_list"`
 	TimesUTC         []string `yaml:"times_utc"`
 	Profile          string   `yaml:"profile"`
 	Ports            []int    `yaml:"ports"`
