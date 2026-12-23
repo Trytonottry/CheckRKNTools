@@ -56,7 +56,7 @@ To use the active version as the scheduler's target source, configure:
 job_scheduler:
   enabled: false
   target_list: "research-2026"
-  # target_file is ignored when target_list is set.
+  # target_file must be omitted when target_list is set.
 ```
 
 The scheduler pins the active list version for one scheduling pass and streams it into the existing bounded jobs. `MaxScanJobTargets` and `MaxScanJobChecks` are unchanged. Each batch is authorized once when enqueued for all active agents, then reauthorized by the server immediately before each agent starts it. Bulk-list membership is additive with manual IP/CIDR allow rules; any matching manual deny rule still wins. A denied target causes its whole batch to be skipped by the scheduler. Configured job hostnames (domain, control domain and speed-test URLs) still require matching manual domain rules. Default-deny remains in force.
