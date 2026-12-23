@@ -1089,7 +1089,7 @@ func runAllowlistAdminCommand(store *db.TSDBStore, args []string, configPath str
 		if err := store.DeactivateScanTargetIPList(ctx, *list); err != nil {
 			return err
 		}
-		fmt.Printf("deactivated bulk allowlist %q; retained versions remain available for rollback\\n", *list)
+		fmt.Printf("deactivated bulk allowlist %q; retained versions remain available for rollback\n", *list)
 		return nil
 	case "rollback":
 		fs := flag.NewFlagSet("allowlist rollback", flag.ContinueOnError)
