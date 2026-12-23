@@ -121,7 +121,30 @@ func TestImportScanTargetIPListActivatesAtomicallyAndRollsBack(t *testing.T) {
 	if err := store.CheckScanJobAllowed(context.Background(), specFor("8.8.8.8")); !errors.Is(err, ErrScanTargetDenied) {
 		t.Fatalf("manual deny must override bulk allow, got %v", err)
 	}
+	filtered, err := store.FilterActiveBulkIPTargets(context.Background(), first.ID, []string{"8.8.8.8", "1.1.1.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(filtered) != 1 || filtered[0] != "1.1.1.1" {
+		t.Fatalf("bulk scheduler should omit only the exact denied IP: %#v", filtered)
+	}
 	if err := store.DeleteScanTargetRule(context.Background(), deny.ID); err != nil {
+		t.Fatal(err)
+	}
+	cidrDeny, err := store.CreateScanTargetRule(context.Background(), ScanTargetRule{
+		Kind: "cidr", Value: "1.1.1.0/24", Action: "deny", ListName: listName, ConfirmedBy: "test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	filtered, err = store.FilterActiveBulkIPTargets(context.Background(), first.ID, []string{"8.8.8.8", "1.1.1.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(filtered) != 1 || filtered[0] != "8.8.8.8" {
+		t.Fatalf("bulk scheduler should omit only the CIDR-denied IP: %#v", filtered)
+	}
+	if err := store.DeleteScanTargetRule(context.Background(), cidrDeny.ID); err != nil {
 		t.Fatal(err)
 	}
 
