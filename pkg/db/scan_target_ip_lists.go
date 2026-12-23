@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"hash"
 	"io"
 	"net"
 	"net/netip"
@@ -40,7 +41,7 @@ type ScanTargetIPListImportResult struct {
 // the source file's CRLF/LF convention.
 type scanTargetIPCopySource struct {
 	scanner *bufio.Scanner
-	hash    interface{ Write([]byte) (int, error); Sum([]byte) []byte }
+	hash    hash.Hash
 	line    int64
 	ip      netip.Prefix
 	err     error
