@@ -1014,10 +1014,38 @@ func convertToReport(p models.ReportPayload) *models.Report {
 //	checkrkn-server allowlist remove --id N
 func runAllowlistAdminCommand(store *db.TSDBStore, args []string, configPath string) error {
 	if len(args) == 0 {
-		return errors.New("usage: checkrkn-server allowlist add|list|remove")
+		return errors.New("usage: checkrkn-server allowlist add|list|remove|import-ips")
 	}
 	ctx := context.Background()
 	switch args[0] {
+	case "import-ips":
+		fs := flag.NewFlagSet("allowlist import-ips", flag.ContinueOnError)
+		filePath := fs.String("file", "", "Input file: one public IP address per line")
+		list := fs.String("list", "", "Logical bulk allowlist name")
+		source := fs.String("source", "", "Source identifier or URL")
+		by := fs.String("by", "", "Operator identity confirming the list")
+		prov := fs.String("provenance", "", "Authorization provenance")
+		_ = fs.String("config", configPath, "Path to config.yaml")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *filePath == "" || *list == "" {
+			return errors.New("--file and --list are required")
+		}
+		file, err := os.Open(*filePath)
+		if err != nil {
+			return fmt.Errorf("open IP list: %w", err)
+		}
+		defer file.Close()
+		result, err := store.ImportScanTargetIPList(ctx, file, db.ScanTargetIPListImportOptions{
+			ListName: *list, Source: *source, ConfirmedBy: *by, Provenance: *prov,
+		})
+		if err != nil {
+			return err
+		}
+		fmt.Printf("activated allowlist %q version %d: %d unique IPs, %d duplicates, sha256=%s\\n",
+			result.ListName, result.Version, result.RecordCount, result.DuplicateCount, result.SourceSHA256)
+		return nil
 	case "add":
 		fs := flag.NewFlagSet("allowlist add", flag.ContinueOnError)
 		kind := fs.String("kind", "", "Rule kind: ip, cidr or domain")
@@ -1081,6 +1109,6 @@ func runAllowlistAdminCommand(store *db.TSDBStore, args []string, configPath str
 		fmt.Printf("allowlist rule %d deactivated\n", *id)
 		return nil
 	default:
-		return errors.New("usage: checkrkn-server allowlist add|list|remove")
+		return errors.New("usage: checkrkn-server allowlist add|list|remove|import-ips")
 	}
 }
