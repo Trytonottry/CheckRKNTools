@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -41,7 +42,7 @@ type scanTargetIPCopySource struct {
 	scanner *bufio.Scanner
 	hash    interface{ Write([]byte) (int, error); Sum([]byte) []byte }
 	line    int64
-	ip      string
+	ip      netip.Prefix
 	err     error
 }
 
@@ -63,7 +64,12 @@ func (s *scanTargetIPCopySource) Next() bool {
 			s.err = fmt.Errorf("line %d: %q is not a public unicast IP address", s.line, value)
 			return false
 		}
-		s.ip = ip.String()
+		addr, err := netip.ParseAddr(ip.String())
+		if err != nil {
+			s.err = fmt.Errorf("line %d: normalize IP: %w", s.line, err)
+			return false
+		}
+		s.ip = netip.PrefixFrom(addr, addr.BitLen())
 		return true
 	}
 	if err := s.scanner.Err(); err != nil {
