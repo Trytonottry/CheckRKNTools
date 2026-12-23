@@ -87,6 +87,10 @@ with `allowlist remove --id N`. The server enforces the list when a job is creat
 job immediately before execution. Agents no longer download the global
 allowlist; the server is authoritative for the final authorization decision.
 
+For large exact-IP inventories, use the versioned bulk import and scheduler
+workflow documented in [Distributed Jobs](DISTRIBUTED_JOBS.md#bulk-ip-target-lists).
+Do not create millions of individual `allowlist add` rules.
+
 ## Docker Compose (database + dashboards only)
 
 `deploy/docker-compose.yml` provides TimescaleDB, Grafana and Prometheus.
