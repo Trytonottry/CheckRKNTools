@@ -217,7 +217,7 @@ func (s *TSDBStore) ClaimNextScanJob(ctx context.Context, agentID string) (*mode
 func (s *TSDBStore) StartScanJob(ctx context.Context, jobID, agentID string, attempt int) error {
 	// Use one repeatable-read transaction so the authorization decision and
 	// transition to running observe one consistent allowlist version.
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin scan job start: %w", err)
 	}
