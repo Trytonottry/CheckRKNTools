@@ -425,7 +425,6 @@ func TestHandleReportsRejectInvalidRunConfig(t *testing.T) {
 	}
 }
 
-
 func TestLoadServerConfigBulkTargetSourceValidation(t *testing.T) {
 	tests := []struct {
 		name    string
