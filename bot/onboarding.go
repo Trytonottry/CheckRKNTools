@@ -69,7 +69,7 @@ func (b *Bot) cmdConnectAgent(ctx context.Context, m *Message, args []string) {
 
 Токен показывается только один раз. Не публикуйте его и не отправляйте третьим лицам.
 
-На Linux скачайте официальный <code>scripts/install-agent.sh</code>, запустите его с параметрами <code>--server-url https://api.alastor.lol --name %s</code> и вставьте токен в интерактивный запрос установщика.
+На Linux выполните:\n<code>curl -fsSLO https://raw.githubusercontent.com/Trytonottry/CheckRKNTools/master/scripts/install-agent.sh</code>\n<code>sudo bash install-agent.sh --server-url https://api.alastor.lol --name %s</code>\nВставьте токен в интерактивный запрос установщика.
 
 После успешной регистрации токен больше не нужен. Статус узла: /agents`,
 		esc(token.Name), token.ExpiresAt.UTC().Format("2006-01-02 15:04:05"), esc(token.Token), esc(token.Name)))
