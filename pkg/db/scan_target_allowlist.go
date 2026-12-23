@@ -30,12 +30,15 @@ func (s *TSDBStore) CheckScanJobAllowed(ctx context.Context, spec models.ScanJob
 }
 
 func checkScanJobAllowed(ctx context.Context, queryer scanTargetRuleQueryer, spec models.ScanJobSpec) error {
+	// Exact IP rules are queried with the same indexed set-membership pattern
+	// as bulk lists. Only CIDR and domain rules are loaded into Go.
 	rows, err := queryer.Query(ctx, `
 		SELECT id, kind, value, action, list_name, active
-		FROM scan_target_rules WHERE active
+		FROM scan_target_rules
+		WHERE active AND kind IN ('cidr', 'domain')
 	`)
 	if err != nil {
-		return fmt.Errorf("load allowlist rules: %w", err)
+		return fmt.Errorf("load CIDR/domain allowlist rules: %w", err)
 	}
 	rules := make([]allowlist.Rule, 0)
 	for rows.Next() {
@@ -62,11 +65,15 @@ func checkScanJobAllowed(ctx context.Context, queryer scanTargetRuleQueryer, spe
 			ips = append(ips, ip.String())
 		}
 	}
+	exactRules, err := activeManualExactIPRules(ctx, queryer, ips)
+	if err != nil {
+		return fmt.Errorf("check exact IP allowlist rules: %w", err)
+	}
 	bulkAllowed, err := activeBulkAllowedIPs(ctx, queryer, ips)
 	if err != nil {
 		return fmt.Errorf("check bulk IP allowlist: %w", err)
 	}
-	return checkSpecAgainstRulesAndBulk(spec, rules, bulkAllowed)
+	return checkSpecAgainstRulesBulkAndExact(spec, rules, bulkAllowed, exactRules)
 }
 
 // checkSpecAgainstRules is the pure manual-rule matching core, separated for tests.
@@ -74,17 +81,40 @@ func checkSpecAgainstRules(spec models.ScanJobSpec, rules []allowlist.Rule) erro
 	return checkSpecAgainstRulesAndBulk(spec, rules, nil)
 }
 
+type exactIPRuleDecision struct {
+	Allowed bool
+	Denied  bool
+}
+
+// checkSpecAgainstRulesAndBulk is the pure matcher used by unit tests and
+// retains the original semantics when exactRules is nil.
 func checkSpecAgainstRulesAndBulk(spec models.ScanJobSpec, rules []allowlist.Rule, bulkAllowed map[string]bool) error {
+	return checkSpecAgainstRulesBulkAndExact(spec, rules, bulkAllowed, nil)
+}
+
+func checkSpecAgainstRulesBulkAndExact(
+	spec models.ScanJobSpec,
+	rules []allowlist.Rule,
+	bulkAllowed map[string]bool,
+	exactRules map[string]exactIPRuleDecision,
+) error {
 	for _, raw := range spec.Targets {
-		// Targets are IP literals (optionally "IP PORT"); extract the IP.
-		ipText := strings.Fields(raw)[0]
+		fields := strings.Fields(raw)
+		if len(fields) == 0 {
+			return fmt.Errorf("%w: empty target", ErrScanTargetDenied)
+		}
+		ipText := fields[0]
 		if ip := net.ParseIP(ipText); ip != nil {
-			if r := allowlist.CheckIP(ip.String(), rules); !r.Allowed {
-				// Explicit manual deny rules retain global precedence over bulk
-				// allowlist membership. A bulk match only fills default-deny.
-				if strings.HasPrefix(r.Reason, "denied by ") || !bulkAllowed[ip.String()] {
-					return fmt.Errorf("%w: target %s (%s)", ErrScanTargetDenied, ip.String(), r.Reason)
-				}
+			canonical := ip.String()
+			cidrResult := allowlist.CheckIP(canonical, rules)
+			exact := exactRules[canonical]
+			// Deny always wins across exact, CIDR and bulk sources. Any
+			// explicit allow (exact/CIDR/bulk) satisfies default-deny.
+			if exact.Denied || strings.HasPrefix(cidrResult.Reason, "denied by ") {
+				return fmt.Errorf("%w: target %s (explicit deny rule)", ErrScanTargetDenied, canonical)
+			}
+			if !exact.Allowed && !cidrResult.Allowed && !bulkAllowed[canonical] {
+				return fmt.Errorf("%w: target %s (no matching allow rule)", ErrScanTargetDenied, canonical)
 			}
 			continue
 		}
@@ -99,6 +129,45 @@ func checkSpecAgainstRulesAndBulk(spec models.ScanJobSpec, rules []allowlist.Rul
 		}
 	}
 	return nil
+}
+
+// activeManualExactIPRules checks only the exact IP rules referenced by this
+// job. It avoids transferring a potentially large exact-IP ruleset to Go.
+func activeManualExactIPRules(
+	ctx context.Context,
+	queryer scanTargetRuleQueryer,
+	ips []string,
+) (map[string]exactIPRuleDecision, error) {
+	out := make(map[string]exactIPRuleDecision)
+	if len(ips) == 0 {
+		return out, nil
+	}
+	rows, err := queryer.Query(ctx, `
+		SELECT host(target.ip::inet), bool_or(rule.action = 'allow'), bool_or(rule.action = 'deny')
+		FROM unnest($1::text[]) AS target(ip)
+		JOIN scan_target_rules AS rule
+		  ON rule.active AND rule.kind = 'ip' AND rule.value::inet = target.ip::inet
+		GROUP BY target.ip
+	`, ips)
+	if err != nil {
+		return nil, fmt.Errorf("query exact manual IP rules: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ip string
+		var decision exactIPRuleDecision
+		if err := rows.Scan(&ip, &decision.Allowed, &decision.Denied); err != nil {
+			return nil, fmt.Errorf("scan exact manual IP rule: %w", err)
+		}
+		parsed := net.ParseIP(ip)
+		if parsed != nil {
+			out[parsed.String()] = decision
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate exact manual IP rules: %w", err)
+	}
+	return out, nil
 }
 
 // specHostnames extracts hostname fields that agents will connect to.
