@@ -84,6 +84,16 @@ func enqueueScheduledSlots(ctx context.Context, store *db.TSDBStore, cfg serverC
 	if len(active) == 0 {
 		return false, nil
 	}
+	if cfg.Scheduler.TargetList != "" {
+		for _, agent := range active {
+			if !agentSupportsBulkIPTargets(agent.Version) {
+				return false, fmt.Errorf(
+					"bulk target list scheduling requires agent version >= %s; agent %s reports %q",
+					minBulkTargetAgentVersion, agent.ID, agent.Version,
+				)
+			}
+		}
+	}
 
 	// Pin one immutable target-list version for the complete scheduling pass.
 	var snapshot *targetSnapshot
@@ -366,6 +376,44 @@ func forEachBulkIPBatch(
 		return 0, fmt.Errorf("bulk target list is empty")
 	}
 	return batchIndex, nil
+}
+
+const minBulkTargetAgentVersion = "0.3.2"
+
+// agentSupportsBulkIPTargets fails closed for missing, development or
+// pre-0.3.2 versions. Releases before 0.3.2 still download the legacy
+// allowlist and cannot authorize targets from versioned bulk IP lists.
+func agentSupportsBulkIPTargets(version string) bool {
+	parse := func(raw string) ([3]int, bool) {
+		var parts [3]int
+		raw = strings.TrimSpace(strings.TrimPrefix(raw, "v"))
+		if raw == "" || strings.ContainsAny(raw, "-+") {
+			return parts, false
+		}
+		fields := strings.Split(raw, ".")
+		if len(fields) != len(parts) {
+			return parts, false
+		}
+		for i, field := range fields {
+			value, err := strconv.Atoi(field)
+			if err != nil || value < 0 {
+				return parts, false
+			}
+			parts[i] = value
+		}
+		return parts, true
+	}
+	got, ok := parse(version)
+	if !ok {
+		return false
+	}
+	required, _ := parse(minBulkTargetAgentVersion)
+	for i := range got {
+		if got[i] != required[i] {
+			return got[i] > required[i]
+		}
+	}
+	return true
 }
 
 func agentEligibleForScheduling(agent db.AgentRecord, now time.Time) bool {
