@@ -432,8 +432,8 @@ func TestLoadServerConfigBulkTargetSourceValidation(t *testing.T) {
 		wantErr string
 	}{
 		{
-			name:    "target list and target file are mutually exclusive",
-			config:  `database:
+			name: "target list and target file are mutually exclusive",
+			config: `database:
   url: postgres://localhost/checkrkn
 job_scheduler:
   enabled: true
@@ -443,8 +443,8 @@ job_scheduler:
 			wantErr: "mutually exclusive",
 		},
 		{
-			name:    "bulk target list cannot be used for DNS jobs",
-			config:  `database:
+			name: "bulk target list cannot be used for DNS jobs",
+			config: `database:
   url: postgres://localhost/checkrkn
 job_scheduler:
   enabled: true
@@ -454,8 +454,8 @@ job_scheduler:
 			wantErr: "cannot be used with kind=dns",
 		},
 		{
-			name:    "bulk target list is accepted without default target file",
-			config:  `database:
+			name: "bulk target list is accepted without default target file",
+			config: `database:
   url: postgres://localhost/checkrkn
 job_scheduler:
   enabled: true
