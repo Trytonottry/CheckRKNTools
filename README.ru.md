@@ -18,7 +18,7 @@
 - Сетевой контекст: reverse DNS, GeoIP, WHOIS и ASN.
 - Распределённые измерения через центральный сервер и агентов в независимых сетях.
 - PostgreSQL + TimescaleDB, типизированные TCP/HTTP/DNS observations, датасеты и сравнение точек наблюдения (`vantage_comparison`), Prometheus, Grafana и встроенный публичный агрегированный Dashboard.
-- Telegram-бот для локальных проверок, отчётов и сравнения точек (`/compare`).
+- [Telegram-бот](https://t.me/mokerknbot) для самостоятельной регистрации агентов (`/connect`), просмотра своих агентов (`/agents`) и отзыва регистрации (`/agent-revoke`); административные команды сканера доступны только операторам.
 - Экспериментальный экспорт датасета и обучение модели.
 
 ## Архитектура
@@ -134,7 +134,7 @@ DNS-задание создаётся через `jobs create --kind dns --query
 
 ## Подключение Linux-агента
 
-Откройте личный чат с Telegram-ботом проекта и отправьте `/connect my-node`. Бот выдаст одноразовый токен и готовую команду установки. Установщик поддерживает Linux с systemd на amd64 и arm64, скачивает последний релиз, проверяет SHA-256, создаёт отдельного системного пользователя и включает службу. Токен вводится в скрытом запросе, а не передаётся аргументом командной строки. Подробности: [Быстрый старт агента](docs/AGENT-QUICKSTART.md).
+Откройте личный чат с [@mokerknbot](https://t.me/mokerknbot) и отправьте `/connect my-node`. Бот выдаст одноразовый токен и готовую команду установки. Команда `/agents` показывает ваши агенты, а `/agent-revoke AGENT_ID` отзывает выбранный агент. Установщик поддерживает Linux с systemd на amd64 и arm64, скачивает последний релиз, проверяет SHA-256, создаёт отдельного системного пользователя и включает службу. Токен вводится в скрытом запросе, а не передаётся аргументом командной строки. Подробности: [Быстрый старт агента](docs/AGENT-QUICKSTART.md).
 
 ## Docker Compose
 
@@ -252,7 +252,7 @@ Dashboard покрыт автоматическими тестами. Перед
 - Dataset ingestion, provenance, PostgreSQL snapshots, automatic refresh и diff реализованы; корреляция датасетов с измерениями (Stage 7) ещё не реализована.
 - Обучение ML-модели остаётся экспериментальным; метки, полученные из собственных вердиктов сканера, не являются независимой ground truth.
 
-Публичный сайт и Node.js gateway: `docs/WEB-DEPLOYMENT.md`. Публичный Dashboard и правила публикации данных: `docs/PUBLIC-DASHBOARD.md`. Target allowlist: `docs/INSTALL.md` и `docs/RELEASE-READINESS.md`. План выпуска и обновления v0.3.0: [Release readiness](docs/RELEASE-READINESS-v0.3.0.md). История изменений: [CHANGELOG](CHANGELOG.md). Подробности архитектуры и статуса: [Architecture status](docs/ARCHITECTURE_AUDIT.md), [Module gap analysis](docs/MODULE_GAP_ANALYSIS.md), [Implementation plan](docs/IMPLEMENTATION_PLAN.md).
+Публичный сайт и Node.js gateway: `docs/WEB-DEPLOYMENT.md`. Публичный Dashboard и правила публикации данных: `docs/PUBLIC-DASHBOARD.md`. Target allowlist: `docs/INSTALL.md` и `docs/RELEASE-READINESS.md`. Развёртывание Telegram-бота: [BOT-DEPLOYMENT.md](docs/BOT-DEPLOYMENT.md). Исторический план выпуска v0.3.0: [Release readiness](docs/RELEASE-READINESS-v0.3.0.md). История изменений: [CHANGELOG](CHANGELOG.md). Подробности архитектуры и статуса: [Architecture status](docs/ARCHITECTURE_AUDIT.md), [Module gap analysis](docs/MODULE_GAP_ANALYSIS.md), [Implementation plan](docs/IMPLEMENTATION_PLAN.md).
 
 ## Участие в разработке
 
