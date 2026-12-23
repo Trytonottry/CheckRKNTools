@@ -233,3 +233,28 @@ func TestForEachBulkIPBatchRespectsCheckLimit(t *testing.T) {
 		t.Fatalf("unexpected bulk check batches: count=%d sizes=%v", count, sizes)
 	}
 }
+
+func TestAgentSupportsBulkIPTargetsRequiresCompatibleRelease(t *testing.T) {
+	tests := []struct {
+		version string
+		want    bool
+	}{
+		{version: "0.3.1", want: false},
+		{version: "v0.3.1", want: false},
+		{version: "0.3.2", want: true},
+		{version: "v0.3.2", want: true},
+		{version: "0.3.10", want: true},
+		{version: "0.4.0", want: true},
+		{version: "1.0.0", want: true},
+		{version: "0.3.2-rc1", want: false},
+		{version: "dev", want: false},
+		{version: "", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.version, func(t *testing.T) {
+			if got := agentSupportsBulkIPTargets(tt.version); got != tt.want {
+				t.Fatalf("agentSupportsBulkIPTargets(%q) = %v, want %v", tt.version, got, tt.want)
+			}
+		})
+	}
+}
