@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -420,5 +422,68 @@ func TestHandleReportsRejectInvalidRunConfig(t *testing.T) {
 		if store.report != nil {
 			t.Errorf("%s: report with invalid run_config was persisted", name)
 		}
+	}
+}
+
+
+func TestLoadServerConfigBulkTargetSourceValidation(t *testing.T) {
+	tests := []struct {
+		name    string
+		config  string
+		wantErr string
+	}{
+		{
+			name: "target list and target file are mutually exclusive",
+			config: `database:
+  url: postgres://localhost/checkrkn
+job_scheduler:
+  enabled: true
+  target_list: research
+  target_file: ips.txt
+`,
+			wantErr: "mutually exclusive",
+		},
+		{
+			name: "bulk target list cannot be used for DNS jobs",
+			config: `database:
+  url: postgres://localhost/checkrkn
+job_scheduler:
+  enabled: true
+  kind: dns
+  target_list: research
+`,
+			wantErr: "cannot be used with kind=dns",
+		},
+		{
+			name: "bulk target list is accepted without default target file",
+			config: `database:
+  url: postgres://localhost/checkrkn
+job_scheduler:
+  enabled: true
+  target_list: research
+`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(path, []byte(tt.config), 0600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := loadServerConfig(path)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("loadServerConfig error = %v, want substring %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.Scheduler.TargetList != "research" || cfg.Scheduler.TargetFile != "" {
+				t.Fatalf("unexpected bulk target source config: list=%q file=%q",
+					cfg.Scheduler.TargetList, cfg.Scheduler.TargetFile)
+			}
+		})
 	}
 }
