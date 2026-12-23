@@ -16,8 +16,11 @@ pending migrations automatically at startup inside transactions.
    then run `systemctl restart checkrkn-agent`. Before enabling
    `job_scheduler.target_list`, ensure every scheduled agent runs a build
    that acknowledges job start through `POST /api/v1/agents/jobs/{id}/start`.
-   Older agents that still depend on local allowlist downloads cannot see bulk
-   IP-list entries and must not be assigned bulk-only targets.
+   Agents must report version 0.3.2 or newer before bulk target scheduling is
+   enabled. The scheduler rejects a bulk scheduling pass if any eligible
+   active agent reports an older, missing or unrecognized version. Older
+   agents still depend on the legacy manual-rules endpoint and cannot see
+   bulk IP-list entries.
 
 ## Compatibility notes
 
