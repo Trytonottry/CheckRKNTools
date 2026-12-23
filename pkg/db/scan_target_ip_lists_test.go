@@ -2,9 +2,12 @@ package db
 
 import (
 	"bufio"
+	"context"
+	"os"
 	"crypto/sha256"
 	"strings"
 	"testing"
+	"strings"
 )
 
 func TestScanTargetIPCopySourceStreamsCanonicalPublicIPs(t *testing.T) {
@@ -63,5 +66,78 @@ func TestScanTargetIPCopySourceHashNormalizesLineEndings(t *testing.T) {
 	}
 	if readHash("8.8.8.8\n") != readHash("8.8.8.8\r\n") {
 		t.Fatal("expected normalized hash to ignore CRLF vs LF")
+	}
+}
+
+
+func TestImportScanTargetIPListActivatesAtomicallyAndRollsBack(t *testing.T) {
+	url := os.Getenv("TEST_DB_URL")
+	if url == "" {
+		t.Skip("TEST_DB_URL is not set")
+	}
+	store, err := NewTSDBStore(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	id, err := newUUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	listName := "bulk-import-test-" + id
+	t.Cleanup(func() {
+		_, _ = store.pool.Exec(context.Background(),
+			"DELETE FROM scan_target_ip_lists WHERE list_name = $1", listName)
+	})
+
+	first, err := store.ImportScanTargetIPList(context.Background(),
+		strings.NewReader("8.8.8.8\n1.1.1.1\n8.8.8.8\n"),
+		ScanTargetIPListImportOptions{ListName: listName, ConfirmedBy: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Version != 1 || first.RecordCount != 2 || first.DuplicateCount != 1 {
+		t.Fatalf("unexpected first import result: %+v", first)
+	}
+
+	if _, err := store.ImportScanTargetIPList(context.Background(),
+		strings.NewReader("not-an-ip\n"),
+		ScanTargetIPListImportOptions{ListName: listName, ConfirmedBy: "test"}); err == nil {
+		t.Fatal("invalid import must fail")
+	}
+	active, err := store.GetActiveScanTargetIPList(context.Background(), listName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if active.Version != 1 {
+		t.Fatalf("failed import changed active version: got %d, want 1", active.Version)
+	}
+
+	second, err := store.ImportScanTargetIPList(context.Background(),
+		strings.NewReader("9.9.9.9\n"),
+		ScanTargetIPListImportOptions{ListName: listName, ConfirmedBy: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Version != 2 || second.RecordCount != 1 {
+		t.Fatalf("unexpected second import result: %+v", second)
+	}
+	if err := store.ActivateScanTargetIPListVersion(context.Background(), listName, 1); err != nil {
+		t.Fatal(err)
+	}
+	active, err = store.GetActiveScanTargetIPList(context.Background(), listName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if active.Version != 1 {
+		t.Fatalf("rollback activated version %d, want 1", active.Version)
+	}
+	allowed, err := store.ActiveBulkAllowedIPs(context.Background(), []string{"8.8.8.8", "9.9.9.9"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !allowed["8.8.8.8"] || allowed["9.9.9.9"] {
+		t.Fatalf("unexpected active membership after rollback: %#v", allowed)
 	}
 }
