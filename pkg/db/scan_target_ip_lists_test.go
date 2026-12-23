@@ -3,11 +3,10 @@ package db
 import (
 	"bufio"
 	"context"
-	"os"
 	"crypto/sha256"
+	"os"
 	"strings"
 	"testing"
-	"strings"
 )
 
 func TestScanTargetIPCopySourceStreamsCanonicalPublicIPs(t *testing.T) {
