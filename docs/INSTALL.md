@@ -83,9 +83,9 @@ Importing a research dataset never grants scan permission.
     checkrkn-server allowlist list
 
 Replace `YOUR_AUTHORIZED_CIDR` with a real range you are authorized to measure. The example is a placeholder, not a scan target. Kinds: `ip`, `cidr`, `domain`. `deny` rules win over `allow`. Deactivate
-with `allowlist remove --id N`. The server enforces the list when a job is
-created; the agent re-fetches the rules and re-checks every job before
-executing it.
+with `allowlist remove --id N`. The server enforces the list when a job is created and rechecks the persisted
+job immediately before execution. Agents no longer download the global
+allowlist; the server is authoritative for the final authorization decision.
 
 ## Docker Compose (database + dashboards only)
 
