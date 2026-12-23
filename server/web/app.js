@@ -150,8 +150,8 @@ function renderTimeseries(items) {
   if(!items.length){root.innerHTML=emptyMessage("noMeasurements");return;}
   const width=900,height=250,left=58,right=16,top=14,bottom=32,plotW=width-left-right,plotH=height-top-bottom;
   const maxValue=Math.max(1,...items.map(x=>Number(x.results)));
-  const magnitude=Math.pow(10,Math.floor(Math.log10(maxValue)));
-  const axisMax=Math.max(magnitude,Math.ceil(maxValue/magnitude)*magnitude);
+  const axisStep=Math.max(1,Math.ceil(maxValue/4));
+  const axisMax=axisStep*4;
   const x=i=>left+i*plotW/Math.max(1,items.length-1);
   const y=v=>top+plotH-Number(v)/axisMax*plotH;
   const line=key=>items.map((item,i)=>x(i)+","+y(item[key])).join(" ");
@@ -172,7 +172,7 @@ function renderTimeseries(items) {
 }
 function renderAnomalyRate(items) {
   const root=document.getElementById("anomaly-rate");
-  const rates=items.filter(x=>Number(x.results)>0).map(x=>({time:x.time,rate:Math.max(0,Math.min(100,Number(x.anomalies)/Number(x.results)*100))}));
+  const rates=items.filter(x=>Number(x.results)>0).map(x=>({time:x.time,results:Number(x.results),anomalies:Number(x.anomalies),rate:Math.max(0,Math.min(100,Number(x.anomalies)/Number(x.results)*100))}));
   if(!rates.length){root.innerHTML=emptyMessage("noMeasurements");return;}
   const width=900,height=230,left=58,right=16,top=14,bottom=32,plotW=width-left-right,plotH=height-top-bottom;
   const x=i=>left+i*plotW/Math.max(1,rates.length-1),y=v=>top+plotH-v/100*plotH;
@@ -180,7 +180,8 @@ function renderAnomalyRate(items) {
   for(let i=0;i<=4;i++){const value=i*25,py=y(value);grid+='<line x1="'+left+'" y1="'+py+'" x2="'+(width-right)+'" y2="'+py+'" class="chart-grid"/><text x="'+(left-10)+'" y="'+(py+4)+'" text-anchor="end" class="chart-axis-label">'+value+'%</text>';}
   const points=rates.map((item,i)=>x(i)+","+y(item.rate)).join(" ");
   const dots=rates.map((item,i)=>'<circle cx="'+x(i)+'" cy="'+y(item.rate)+'" r="3.5" class="chart-dot-amber"><title>'+safe(chartDate(item.time))+': '+safe(item.rate.toFixed(1))+'%</title></circle>').join("");
-  const avg=rates.reduce((sum,item)=>sum+item.rate,0)/rates.length;
+  const totalResults=rates.reduce((sum,item)=>sum+item.results,0);
+  const avg=totalResults ? rates.reduce((sum,item)=>sum+item.anomalies,0)/totalResults*100 : 0;
   root.innerHTML='<svg viewBox="0 0 '+width+' '+height+'" role="img" aria-label="'+safe(t("anomalyRateChart"))+'">'+grid+
     '<text x="12" y="'+(top+plotH/2)+'" transform="rotate(-90 12 '+(top+plotH/2)+')" class="chart-axis-title">'+safe(t("chartAxisPercent"))+'</text>'+
     '<polyline fill="none" class="chart-line-amber" points="'+points+'"/>'+dots+
