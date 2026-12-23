@@ -92,8 +92,9 @@ func TestScanJobAllowedByIPAndCIDR(t *testing.T) {
 	ids := allowlistTestCleanup(t, store)
 	allowRule(t, store, ids, "cidr", "203.0.113.0/24")
 	allowRule(t, store, ids, "ip", "198.51.100.9")
+	allowRule(t, store, ids, "ip", "2001:4860:4860::8888")
 
-	for _, target := range []string{"203.0.113.5", "198.51.100.9"} {
+	for _, target := range []string{"203.0.113.5", "198.51.100.9", "2001:4860:4860::8888"} {
 		_, created, err := store.CreateScanJob(ctx, specFor(target), "", "", "test")
 		if err != nil {
 			t.Fatalf("target %s should be allowed: %v", target, err)
