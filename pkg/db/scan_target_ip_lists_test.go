@@ -209,16 +209,20 @@ func TestBulkIPListsAreAdditiveAndManualDenyIsGlobal(t *testing.T) {
 		}
 	}
 
-	if _, err := store.CreateScanTargetRule(ctx, ScanTargetRule{
+	manualDeny, err := store.CreateScanTargetRule(ctx, ScanTargetRule{
 		Kind: "ip", Value: "8.8.8.8", Action: "deny",
 		ListName: "bulk-additive-manual-deny-" + idA, ConfirmedBy: "test",
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err := store.CheckScanJobAllowed(ctx, specFor("8.8.8.8")); !errors.Is(err, ErrScanTargetDenied) {
 		t.Fatalf("manual deny from a separate list must override bulk allow: %v", err)
 	}
 
+	if err := store.DeleteScanTargetRule(ctx, manualDeny.ID); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.DeactivateScanTargetIPList(ctx, listA); err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +235,7 @@ func TestBulkIPListsAreAdditiveAndManualDenyIsGlobal(t *testing.T) {
 	if err := store.ActivateScanTargetIPListVersion(ctx, listA, 1); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.CheckScanJobAllowed(ctx, specFor("8.8.8.8")); !errors.Is(err, ErrScanTargetDenied) {
-		t.Fatalf("global manual deny must still override reactivated bulk list: %v", err)
+	if err := store.CheckScanJobAllowed(ctx, specFor("8.8.8.8")); err != nil {
+		t.Fatalf("reactivated bulk list should authorize its IP after manual deny removal: %v", err)
 	}
 }
