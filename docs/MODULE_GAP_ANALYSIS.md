@@ -39,8 +39,10 @@ Implemented in v0.2.0:
 - migration 009 creates `scan_target_rules`;
 - canonicalization, deny-wins and default-deny behavior;
 - server checks targets before job creation;
-- agent fetches active rules per job and re-checks before scanner execution;
+- current agents request server-side authorization at the job-start transition; the legacy rules endpoint remains only for older clients;
 - CLI `allowlist add|list|remove` and authenticated `GET /api/v1/agents/allowlist`.
+
+Current master also contains migration 011 for versioned bulk exact-IP lists. Imports stream through PostgreSQL COPY, use indexed SQL membership checks, retain prior versions, support deactivation/rollback, and are streamed into bounded scheduler jobs. Exact manual IP rules are queried in SQL; only CIDR/domain rules are loaded into Go. Bulk scheduler batches filter individual exact/CIDR denies rather than dropping the whole batch. Full-scale 4-million-entry performance acceptance remains outstanding.
 
 Important boundary: domain rules authorize the hostname. Resolved CDN addresses are not each required to have an independent IP allow rule. The current flow resolves names during agent verification but does not pin the resolved address through the later connection; DNS rebinding/pinning is a separate hardening task. Dataset membership never grants authorization.
 
