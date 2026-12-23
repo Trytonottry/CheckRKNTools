@@ -69,6 +69,18 @@ if [[ "$SERVER_URL" == http://* && "$ALLOW_INSECURE_HTTP" != true ]]; then
   die "HTTP is disabled by default. Configure HTTPS or explicitly pass --allow-insecure-http for isolated testing."
 fi
 [[ "$SERVER_URL" == https://* || ( "$SERVER_URL" == http://* && "$ALLOW_INSECURE_HTTP" == true ) ]] || die "URL must start with https:// (or explicitly enabled http://)"
+python3 - "$SERVER_URL" <<'PY'
+from urllib.parse import urlsplit
+import sys
+u = urlsplit(sys.argv[1])
+if not u.hostname or u.username or u.password or u.path or u.query or u.fragment:
+    raise SystemExit("Server URL must be an origin only: scheme://host[:port]")
+try:
+    if u.port is not None and not 1 <= u.port <= 65535:
+        raise SystemExit("Server URL contains an invalid port")
+except ValueError:
+    raise SystemExit("Server URL contains an invalid port")
+PY
 
 if [[ -z "$AGENT_NAME" ]]; then AGENT_NAME="$(hostname -s)"; fi
 [[ "$AGENT_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$ ]] || die "Invalid agent name; use 1-63 letters, digits, dot, underscore or hyphen"
@@ -165,7 +177,10 @@ EOF
 fi
 
 if [[ ! -s "$STATE_DIR/state.json" ]]; then
-  printf '%s' "$ENROLLMENT_TOKEN" | install -o checkrkn-agent -g checkrkn-agent -m 0600 /dev/stdin "$TOKEN_FILE"
+  umask 077
+  printf '%s' "$ENROLLMENT_TOKEN" > "$TOKEN_FILE"
+  chown checkrkn-agent:checkrkn-agent "$TOKEN_FILE"
+  chmod 0600 "$TOKEN_FILE"
 else
   log "Existing agent state found; preserving identity and skipping enrollment token installation"
 fi
