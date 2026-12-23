@@ -215,7 +215,39 @@ func (s *TSDBStore) ClaimNextScanJob(ctx context.Context, agentID string) (*mode
 }
 
 func (s *TSDBStore) StartScanJob(ctx context.Context, jobID, agentID string, attempt int) error {
-	result, err := s.pool.Exec(ctx, `
+	// Use one repeatable-read transaction so the authorization decision and
+	// transition to running observe one consistent allowlist version.
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+	if err != nil {
+		return fmt.Errorf("begin scan job start: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	var specJSON []byte
+	err = tx.QueryRow(ctx, `
+		SELECT spec FROM scan_jobs
+		WHERE id = $1 AND assigned_agent_id = $2 AND attempt_count = $3
+		  AND status IN ('leased', 'running') AND lease_expires_at > NOW()
+		FOR UPDATE
+	`, jobID, agentID, attempt).Scan(&specJSON)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrScanJobNotAssigned
+	}
+	if err != nil {
+		return fmt.Errorf("load assigned scan job before start: %w", err)
+	}
+	var spec models.ScanJobSpec
+	if err := json.Unmarshal(specJSON, &spec); err != nil {
+		return fmt.Errorf("decode assigned scan job before start: %w", err)
+	}
+	if err := spec.Validate(); err != nil {
+		return fmt.Errorf("%w: %v", ErrScanJobInvalid, err)
+	}
+	if err := checkScanJobAllowed(ctx, tx, spec); err != nil {
+		return err
+	}
+
+	result, err := tx.Exec(ctx, `
 		UPDATE scan_jobs
 		SET status = 'running', started_at = COALESCE(started_at, NOW()),
 		    lease_expires_at = NOW() + make_interval(secs => $4::double precision)
@@ -227,6 +259,9 @@ func (s *TSDBStore) StartScanJob(ctx context.Context, jobID, agentID string, att
 	}
 	if result.RowsAffected() != 1 {
 		return ErrScanJobNotAssigned
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit scan job start: %w", err)
 	}
 	return nil
 }
