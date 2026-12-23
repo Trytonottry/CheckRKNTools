@@ -59,7 +59,7 @@ job_scheduler:
   # target_file is ignored when target_list is set.
 ```
 
-The scheduler pins the active list version for one scheduling pass and streams it into the existing bounded jobs. `MaxScanJobTargets` and `MaxScanJobChecks` are unchanged. Each batch is authorized once when enqueued for all active agents, then reauthorized by the server immediately before each agent starts it. Bulk-list membership is additive with manual allow rules; any matching manual deny rule still wins. Default-deny remains in force.
+The scheduler pins the active list version for one scheduling pass and streams it into the existing bounded jobs. `MaxScanJobTargets` and `MaxScanJobChecks` are unchanged. Each batch is authorized once when enqueued for all active agents, then reauthorized by the server immediately before each agent starts it. Bulk-list membership is additive with manual IP/CIDR allow rules; any matching manual deny rule still wins. A denied target causes its whole batch to be skipped by the scheduler. Configured job hostnames (domain, control domain and speed-test URLs) still require matching manual domain rules. Default-deny remains in force.
 
 **Rollout requirement:** deploy the updated server and update all agents before setting `job_scheduler.target_list`. Older agents still perform local validation using the legacy rules endpoint and cannot see bulk-list entries; they will reject bulk-only targets. Do not enable the bulk scheduler until agents are updated.
 
