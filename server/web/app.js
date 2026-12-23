@@ -11,14 +11,14 @@ const messages = {
     measurements: "Measurements", aggregateRegistered: "Aggregate count · registered agents",
     activeAgents: "Active agents", registeredAgents: "Registered agents",
     recentAnomalies: "Recent anomalies", last24Hours: "Last 24 hours",
-    completedJobs: "Completed jobs", measurementVolume: "MEASUREMENT VOLUME",
-    activityOverTime: "Activity over time", last24: "Last 24 hours", last7: "Last 7 days", last30: "Last 30 days", last90: "Last 90 days",
-    measurementChart: "Measurement volume chart", loadingMeasurements: "Loading measurements…",
+    completedJobs: "Completed jobs", measurementVolume: "MEASUREMENTS",
+    activityOverTime: "How many checks were completed", last24: "Last 24 hours", last7: "Last 7 days", last30: "Last 30 days", last90: "Last 90 days",
+    measurementChart: "Number of completed checks over time", loadingMeasurements: "Loading measurements…",
     anomalies: "Anomalies", timeseriesPrivacy: "Time buckets and verdict categories include measurements from registered agents.",
-    anomalyAnalysis: "ANOMALY ANALYSIS", anomalyRateTrend: "Anomaly rate over time",
-    derivedMetric: "Derived from measurements in each time bucket", anomalyRateChart: "Anomaly rate over time",
+    anomalyAnalysis: "ANOMALY ANALYSIS", anomalyRateTrend: "How often unusual results appeared",
+    derivedMetric: "Share of checks with unusual results", anomalyRateChart: "Anomaly rate over time",
     loadingAnalytics: "Loading analytics…",
-    anomalyRateNote: "Rate = non-OK verdicts divided by all measurements in the same time bucket. This is a heuristic signal, not proof of blocking.",
+    anomalyRateNote: "The percentage shows how many checks had an unusual result. A higher value means unusual results were more frequent; it does not by itself prove that access was blocked.",
     classification: "CLASSIFICATION", verdictDistribution: "Verdict distribution",
     loadingVerdicts: "Loading verdicts…", networkContext: "NETWORK CONTEXT",
     providerActivity: "Provider activity", loadingProviders: "Loading providers…",
@@ -33,7 +33,7 @@ const messages = {
     noProviderMeasurements: "No provider measurements in this period.", noComparison: "No provider comparison data in this period.",
     unavailable: "Dashboard data is temporarily unavailable. Retry shortly.",
     comparisonUnavailable: "Provider comparison is temporarily unavailable.",
-    updated: "UPDATED", measurementsShort: "measurements", agentsShort: "agents",
+    updated: "UPDATED", measurementsShort: "measurements", agentsShort: "agents", allChecksLegend: "All checks", unusualChecksLegend: "Checks with unusual results", chartAxisCount: "Checks", chartAxisPercent: "Share", chartHowToRead: "Each point represents one time interval. Higher values mean more checks were made.", anomalyHowToRead: "This chart shows the percentage of checks with unusual results, not their number.", averageRate: "Average for the selected period",
     temporalPatterns: "TEMPORAL PATTERNS", activityHeatmap: "Activity by weekday and hour", heatmapTimezone: "UTC", lessActivity: "Less", moreActivity: "More", heatmapNote: "Cells show measurement counts aggregated by UTC weekday and hour for the selected period and provider.", providerAnomaliesTitle: "Anomaly statistics by provider", providerAnomaliesNote: "Non-OK verdicts", providerAnomalyDefinition: "Anomaly rate = non-OK measurements / all measurements. Leading verdict is the most frequent non-OK category.", weekdayNames: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], hourLabel: "Hour", providerColumn: "Provider", measurementsColumn: "Measurements", anomaliesColumn: "Anomalies", anomalyRateColumn: "Anomaly rate", leadingVerdictColumn: "Leading verdict",    switchToRussian: "Switch language to Russian", switchToEnglish: "Switch language to English"
   },
   ru: {
@@ -45,14 +45,14 @@ const messages = {
     measurements: "Измерения", aggregateRegistered: "Агрегированные данные · зарегистрированные агенты",
     activeAgents: "Активные агенты", registeredAgents: "Зарегистрированные агенты",
     recentAnomalies: "Недавние аномалии", last24Hours: "За последние 24 часа",
-    completedJobs: "Завершённые задания", measurementVolume: "ОБЪЁМ ИЗМЕРЕНИЙ",
-    activityOverTime: "Активность во времени", last24: "Последние 24 часа", last7: "Последние 7 дней", last30: "Последние 30 дней", last90: "Последние 90 дней",
-    measurementChart: "График объёма измерений", loadingMeasurements: "Загрузка измерений…",
+    completedJobs: "Завершённые задания", measurementVolume: "КОЛИЧЕСТВО ПРОВЕРОК",
+    activityOverTime: "Сколько проверок выполнялось", last24: "Последние 24 часа", last7: "Последние 7 дней", last30: "Последние 30 дней", last90: "Последние 90 дней",
+    measurementChart: "Количество выполненных проверок во времени", loadingMeasurements: "Загрузка измерений…",
     anomalies: "Аномалии", timeseriesPrivacy: "Временные интервалы и категории вердиктов включают измерения зарегистрированных агентов.",
-    anomalyAnalysis: "АНАЛИЗ АНОМАЛИЙ", anomalyRateTrend: "Доля аномалий во времени",
-    derivedMetric: "Рассчитывается по измерениям в каждом временном интервале", anomalyRateChart: "График доли аномалий",
+    anomalyAnalysis: "АНАЛИЗ АНОМАЛИЙ", anomalyRateTrend: "Как часто появлялись необычные результаты",
+    derivedMetric: "Доля проверок с необычным результатом", anomalyRateChart: "График доли аномалий",
     loadingAnalytics: "Загрузка аналитики…",
-    anomalyRateNote: "Доля = количество вердиктов, отличных от OK, делённое на общее число измерений в интервале. Это эвристический сигнал, а не доказательство блокировки.",
+    anomalyRateNote: "Процент показывает, в какой части проверок получен необычный результат. Чем выше значение, тем чаще он встречался. Сам по себе этот показатель не доказывает блокировку.",
     classification: "КЛАССИФИКАЦИЯ", verdictDistribution: "Распределение вердиктов",
     loadingVerdicts: "Загрузка вердиктов…", networkContext: "СЕТЕВОЙ КОНТЕКСТ",
     providerActivity: "Активность провайдеров", loadingProviders: "Загрузка провайдеров…",
@@ -67,7 +67,7 @@ const messages = {
     noProviderMeasurements: "За этот период нет измерений с данными о провайдерах.", noComparison: "За этот период нет данных для сравнения провайдеров.",
     unavailable: "Данные панели временно недоступны. Повторите попытку позже.",
     comparisonUnavailable: "Сравнение провайдеров временно недоступно.",
-    updated: "ОБНОВЛЕНО", measurementsShort: "измерений", agentsShort: "агентов",
+    updated: "ОБНОВЛЕНО", measurementsShort: "измерений", agentsShort: "агентов", allChecksLegend: "Все проверки", unusualChecksLegend: "Проверки с необычным результатом", chartAxisCount: "Проверки", chartAxisPercent: "Доля", chartHowToRead: "Каждая точка — отдельный временной интервал. Чем выше значение, тем больше проверок выполнено.", anomalyHowToRead: "Здесь показан процент проверок с необычным результатом, а не количество таких проверок.", averageRate: "Среднее за выбранный период",
     temporalPatterns: "ВРЕМЕННЫЕ ЗАКОНОМЕРНОСТИ", activityHeatmap: "Активность по дням недели и часам", heatmapTimezone: "UTC", lessActivity: "Меньше", moreActivity: "Больше", heatmapNote: "Ячейки показывают количество измерений по дню недели и часу UTC за выбранный период и провайдера.", providerAnomaliesTitle: "Статистика аномалий по провайдерам", providerAnomaliesNote: "Вердикты, отличные от OK", providerAnomalyDefinition: "Доля аномалий = измерения с вердиктом, отличным от OK / все измерения. Основной вердикт — самая частая категория аномалий.", weekdayNames: ["Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"], hourLabel: "Час", providerColumn: "Провайдер", measurementsColumn: "Измерения", anomaliesColumn: "Аномалии", anomalyRateColumn: "Доля аномалий", leadingVerdictColumn: "Основной вердикт",    switchToRussian: "Переключить язык на русский", switchToEnglish: "Switch language to English"
   }
 };
@@ -135,58 +135,52 @@ function applyLanguage() {
   refresh();
 }
 
-function renderTimeseries(items) {
-  const root = document.getElementById("timeseries");
-  if (!items.length) { root.innerHTML = emptyMessage("noMeasurements"); return; }
-  const width = 900, height = 205, pad = 12;
-  const max = Math.max(1, ...items.map(x => Number(x.results)));
-  const points = items.map((x, i) => {
-    const px = pad + i * (width - 2 * pad) / Math.max(1, items.length - 1);
-    const py = height - pad - Number(x.results) / max * (height - 2 * pad);
-    return [px, py];
-  });
-  const anomaly = items.map((x, i) => {
-    const px = pad + i * (width - 2 * pad) / Math.max(1, items.length - 1);
-    const py = height - pad - Number(x.anomalies) / max * (height - 2 * pad);
-    return [px, py];
-  });
-  const line = list => list.map(p => p.join(",")).join(" ");
-  const grid = [0.25,0.5,0.75,1].map(v => {
-    const y = height - pad - v * (height - 2 * pad);
-    return '<line x1="0" y1="' + y + '" x2="' + width + '" y2="' + y + '" stroke="#24354c" stroke-dasharray="4 7"/>';
-  }).join("");
+function chartDate(value) {
   const locale = language === "ru" ? "ru-RU" : "en-US";
-  root.innerHTML = '<svg viewBox="0 0 ' + width + ' ' + height + '" preserveAspectRatio="none" aria-hidden="true">' + grid +
-    '<polyline fill="none" stroke="#61a9ff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" points="' + line(points) + '"/>' +
-    '<polyline fill="none" stroke="#f07878" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="' + line(anomaly) + '"/></svg>' +
-    '<div class="chart-labels"><span>' + safe(new Date(items[0].time).toLocaleString(locale)) + '</span><span>' + safe(new Date(items[items.length-1].time).toLocaleString(locale)) + '</span></div>';
+  return new Date(value).toLocaleString(locale, {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
 }
-
+function renderTimeseries(items) {
+  const root=document.getElementById("timeseries");
+  if(!items.length){root.innerHTML=emptyMessage("noMeasurements");return;}
+  const width=900,height=250,left=58,right=16,top=14,bottom=32,plotW=width-left-right,plotH=height-top-bottom;
+  const maxValue=Math.max(1,...items.map(x=>Number(x.results)));
+  const magnitude=Math.pow(10,Math.floor(Math.log10(maxValue)));
+  const axisMax=Math.max(magnitude,Math.ceil(maxValue/(magnitude*4))*magnitude*4);
+  const x=i=>left+i*plotW/Math.max(1,items.length-1);
+  const y=v=>top+plotH-Number(v)/axisMax*plotH;
+  const line=key=>items.map((item,i)=>x(i)+","+y(item[key])).join(" ");
+  let grid="";
+  for(let i=0;i<=4;i++){
+    const value=axisMax*i/4,py=y(value);
+    grid+='<line x1="'+left+'" y1="'+py+'" x2="'+(width-right)+'" y2="'+py+'" class="chart-grid"/>'+
+      '<text x="'+(left-10)+'" y="'+(py+4)+'" text-anchor="end" class="chart-axis-label">'+safe(number(value))+'</text>';
+  }
+  const dots=items.map((item,i)=>'<circle cx="'+x(i)+'" cy="'+y(item.results)+'" r="3" class="chart-dot-blue"><title>'+safe(chartDate(item.time))+': '+safe(number(item.results))+'</title></circle>'+
+    '<circle cx="'+x(i)+'" cy="'+y(item.anomalies)+'" r="3" class="chart-dot-red"><title>'+safe(chartDate(item.time))+': '+safe(number(item.anomalies))+'</title></circle>').join("");
+  root.innerHTML='<svg viewBox="0 0 '+width+' '+height+'" role="img" aria-label="'+safe(t("measurementChart"))+'">'+grid+
+    '<text x="12" y="'+(top+plotH/2)+'" transform="rotate(-90 12 '+(top+plotH/2)+')" class="chart-axis-title">'+safe(t("chartAxisCount"))+'</text>'+
+    '<polyline fill="none" class="chart-line-blue" points="'+line("results")+'"/>'+
+    '<polyline fill="none" class="chart-line-red" points="'+line("anomalies")+'"/>'+dots+
+    '<text x="'+left+'" y="'+(height-5)+'" class="chart-axis-label">'+safe(chartDate(items[0].time))+'</text>'+
+    '<text x="'+(width-right)+'" y="'+(height-5)+'" text-anchor="end" class="chart-axis-label">'+safe(chartDate(items[items.length-1].time))+'</text></svg>';
+}
 function renderAnomalyRate(items) {
-  const root = document.getElementById("anomaly-rate");
-  const rates = items.filter(x => Number(x.results) > 0).map(x => ({
-    time: x.time,
-    rate: Math.max(0, Math.min(100, Number(x.anomalies) / Number(x.results) * 100))
-  }));
-  if (!rates.length) { root.innerHTML = emptyMessage("noMeasurements"); return; }
-  const width = 900, height = 170, pad = 12;
-  const maxRate = Math.max(5, ...rates.map(x => x.rate));
-  const points = rates.map((x, i) => {
-    const px = pad + i * (width - 2 * pad) / Math.max(1, rates.length - 1);
-    const py = height - pad - x.rate / maxRate * (height - 2 * pad);
-    return [px, py];
-  });
-  const line = points.map(p => p.join(",")).join(" ");
-  const grid = [0.25,0.5,0.75,1].map(v => {
-    const y = height - pad - v * (height - 2 * pad);
-    return '<line x1="0" y1="' + y + '" x2="' + width + '" y2="' + y + '" stroke="#24354c" stroke-dasharray="4 7"/>';
-  }).join("");
-  const locale = language === "ru" ? "ru-RU" : "en-US";
-  root.innerHTML = '<svg viewBox="0 0 ' + width + ' ' + height + '" preserveAspectRatio="none" aria-hidden="true">' + grid +
-    '<polyline fill="none" stroke="#f0b35e" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" points="' + line + '"/>' +
-    '</svg><div class="chart-labels"><span>' + safe(new Date(rates[0].time).toLocaleString(locale)) + '</span><strong>' +
-    safe(new Intl.NumberFormat(locale, {maximumFractionDigits: 1}).format(Math.max(...rates.map(x => x.rate)))) +
-    '% max</strong><span>' + safe(new Date(rates[rates.length-1].time).toLocaleString(locale)) + '</span></div>';
+  const root=document.getElementById("anomaly-rate");
+  const rates=items.filter(x=>Number(x.results)>0).map(x=>({time:x.time,rate:Math.max(0,Math.min(100,Number(x.anomalies)/Number(x.results)*100))}));
+  if(!rates.length){root.innerHTML=emptyMessage("noMeasurements");return;}
+  const width=900,height=230,left=58,right=16,top=14,bottom=32,plotW=width-left-right,plotH=height-top-bottom;
+  const x=i=>left+i*plotW/Math.max(1,rates.length-1),y=v=>top+plotH-v/100*plotH;
+  let grid="";
+  for(let i=0;i<=4;i++){const value=i*25,py=y(value);grid+='<line x1="'+left+'" y1="'+py+'" x2="'+(width-right)+'" y2="'+py+'" class="chart-grid"/><text x="'+(left-10)+'" y="'+(py+4)+'" text-anchor="end" class="chart-axis-label">'+value+'%</text>';}
+  const points=rates.map((item,i)=>x(i)+","+y(item.rate)).join(" ");
+  const dots=rates.map((item,i)=>'<circle cx="'+x(i)+'" cy="'+y(item.rate)+'" r="3.5" class="chart-dot-amber"><title>'+safe(chartDate(item.time))+': '+safe(item.rate.toFixed(1))+'%</title></circle>').join("");
+  const avg=rates.reduce((sum,item)=>sum+item.rate,0)/rates.length;
+  root.innerHTML='<svg viewBox="0 0 '+width+' '+height+'" role="img" aria-label="'+safe(t("anomalyRateChart"))+'">'+grid+
+    '<text x="12" y="'+(top+plotH/2)+'" transform="rotate(-90 12 '+(top+plotH/2)+')" class="chart-axis-title">'+safe(t("chartAxisPercent"))+'</text>'+
+    '<polyline fill="none" class="chart-line-amber" points="'+points+'"/>'+dots+
+    '<text x="'+left+'" y="'+(height-5)+'" class="chart-axis-label">'+safe(chartDate(rates[0].time))+'</text>'+
+    '<text x="'+(width-right)+'" y="'+(height-5)+'" text-anchor="end" class="chart-axis-label">'+safe(chartDate(rates[rates.length-1].time))+'</text></svg>'+
+    '<div class="chart-summary">'+safe(t("averageRate"))+': <strong>'+safe(avg.toFixed(1))+'%</strong></div>';
 }
 
 function renderActivityHeatmap(items) {
