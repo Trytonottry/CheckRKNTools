@@ -215,8 +215,8 @@ func (s *TSDBStore) ClaimNextScanJob(ctx context.Context, agentID string) (*mode
 }
 
 func (s *TSDBStore) StartScanJob(ctx context.Context, jobID, agentID string, attempt int) error {
-	// Use one repeatable-read transaction so the authorization decision and
-	// transition to running observe one consistent allowlist version.
+	// A shared advisory lock keeps all allowlist mutations out while this
+	// transaction authorizes the persisted spec and transitions it to running.
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin scan job start: %w", err)
