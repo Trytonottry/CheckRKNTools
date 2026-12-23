@@ -14,15 +14,27 @@ const (
 	publicAgentLimit    = 3
 )
 
-const onboardingHelpText = `🛡 <b>CheckRKNTools — подключение агента</b>
+const onboardingHelpText = `🛡 <b>CheckRKNTools — подключение компьютера или сервера</b>
 
-Чтобы добавить узел:
+<b>1. Создайте подключение</b>
+Отправьте боту команду, заменив имя на удобное:
 <code>/connect my-home-server</code>
 
-Список ваших узлов: /agents
-Отозвать узел: <code>/agent-revoke &lt;agent-id&gt;</code>
+Бот пришлёт одноразовый код и готовую команду установки.
 
-Токен одноразовый, действует 30 минут. Передавайте его только своему агенту.`
+<b>2. Установите агент на Linux</b>
+Поддерживаются Linux amd64 (обычные ПК/серверы) и arm64 (например, Raspberry Pi и Orange Pi). Нужны systemd и пакеты curl, tar, sha256sum, Python 3.
+
+Скопируйте команду из ответа бота в терминал. Установщик скачает последнюю версию, проверит контрольную сумму, создаст отдельного системного пользователя и настроит автозапуск. Когда появится запрос, вставьте одноразовый код — ввод скрыт.
+
+<b>3. Проверьте подключение</b>
+Отправьте боту /agents. У нового узла появится статус и время последнего подключения.
+
+<b>Управление</b>
+/agents — список ваших узлов
+<code>/agent-revoke AGENT_ID</code> — отключить узел
+
+На один аккаунт можно подключить до 3 узлов. Код действует 30 минут и используется один раз. Не публикуйте его и не отправляйте другим людям.`
 
 func (b *Bot) handleAgentCommand(ctx context.Context, m *Message, command string, args []string) {
 	if b.db == nil {
@@ -69,7 +81,7 @@ func (b *Bot) cmdConnectAgent(ctx context.Context, m *Message, args []string) {
 
 Токен показывается только один раз. Не публикуйте его и не отправляйте третьим лицам.
 
-На Linux выполните:\n<code>curl -fsSLO https://raw.githubusercontent.com/Trytonottry/CheckRKNTools/master/scripts/install-agent.sh</code>\n<code>sudo bash install-agent.sh --server-url https://api.alastor.lol --name %s</code>\nВставьте токен в интерактивный запрос установщика.
+<b>Скопируйте команду целиком и выполните в терминале Linux:</b>\n<pre><code>curl -fsSL https://raw.githubusercontent.com/Trytonottry/CheckRKNTools/master/scripts/install-agent.sh -o /tmp/checkrkn-install-agent.sh && sudo bash /tmp/checkrkn-install-agent.sh --server-url https://api.alastor.lol --name %s; rm -f /tmp/checkrkn-install-agent.sh</code></pre>\nУстановщик попросит одноразовый токен. Вставьте код из этого сообщения — символы не будут отображаться. Дождитесь сообщения об успешном запуске службы, затем отправьте /agents.
 
 После успешной регистрации токен больше не нужен. Статус узла: /agents`,
 		esc(token.Name), token.ExpiresAt.UTC().Format("2006-01-02 15:04:05"), esc(token.Token), esc(token.Name)))
