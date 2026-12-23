@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"ip_checker/pkg/models"
 )
 
@@ -28,6 +29,7 @@ var (
 	ErrInvalidAgentName          = errors.New("agent name must be 1-64 characters: letters, digits, dot, underscore or hyphen")
 	ErrAgentNameAlreadyUsed      = errors.New("agent name already exists; use a new name to preserve agent history")
 	ErrEnrollmentPending         = errors.New("an unexpired enrollment token already exists for this agent name")
+	ErrAgentLimitReached         = errors.New("agent limit reached for this Telegram account")
 )
 
 var agentNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
@@ -63,6 +65,18 @@ type AgentCredential struct {
 }
 
 func (s *TSDBStore) CreateEnrollmentToken(ctx context.Context, name, createdBy string, ttl time.Duration) (*EnrollmentToken, error) {
+	return s.createEnrollmentToken(ctx, name, createdBy, ttl, nil)
+}
+
+func (s *TSDBStore) CreateEnrollmentTokenForOwner(ctx context.Context, name string, ownerTelegramID int64, ttl time.Duration) (*EnrollmentToken, error) {
+	if ownerTelegramID <= 0 {
+		return nil, ErrInvalidEnrollmentInput
+	}
+	createdBy := fmt.Sprintf("telegram:%d", ownerTelegramID)
+	return s.createEnrollmentToken(ctx, name, createdBy, ttl, &ownerTelegramID)
+}
+
+func (s *TSDBStore) createEnrollmentToken(ctx context.Context, name, createdBy string, ttl time.Duration, ownerTelegramID *int64) (*EnrollmentToken, error) {
 	name = strings.TrimSpace(name)
 	if !agentNamePattern.MatchString(name) {
 		return nil, ErrInvalidAgentName
@@ -74,15 +88,41 @@ func (s *TSDBStore) CreateEnrollmentToken(ctx context.Context, name, createdBy s
 		createdBy = "local-admin"
 	}
 
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin enrollment token creation: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	if ownerTelegramID != nil {
+		// Serialize token creation per Telegram account so concurrent requests
+		// cannot bypass the active-agent + pending-enrollment limit.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, *ownerTelegramID); err != nil {
+			return nil, fmt.Errorf("lock Telegram account enrollment: %w", err)
+		}
+		var ownedCount int
+		if err := tx.QueryRow(ctx, `
+			SELECT
+				(SELECT COUNT(*) FROM agents WHERE owner_telegram_id = $1 AND status = 'active') +
+				(SELECT COUNT(*) FROM agent_enrollment_tokens
+				 WHERE owner_telegram_id = $1 AND used_at IS NULL AND expires_at > NOW())
+		`, *ownerTelegramID).Scan(&ownedCount); err != nil {
+			return nil, fmt.Errorf("count owned agents: %w", err)
+		}
+		if ownedCount >= 3 {
+			return nil, ErrAgentLimitReached
+		}
+	}
+
 	var nameExists bool
-	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agents WHERE name = $1)`, name).Scan(&nameExists); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agents WHERE name = $1)`, name).Scan(&nameExists); err != nil {
 		return nil, fmt.Errorf("check agent name: %w", err)
 	}
 	if nameExists {
 		return nil, ErrAgentNameAlreadyUsed
 	}
 	var pendingExists bool
-	if err := s.pool.QueryRow(ctx, `
+	if err := tx.QueryRow(ctx, `
 		SELECT EXISTS (
 			SELECT 1 FROM agent_enrollment_tokens
 			WHERE agent_name = $1 AND used_at IS NULL AND expires_at > NOW()
@@ -93,8 +133,7 @@ func (s *TSDBStore) CreateEnrollmentToken(ctx context.Context, name, createdBy s
 	if pendingExists {
 		return nil, ErrEnrollmentPending
 	}
-	// Expired, unused tokens are no longer redeemable and need not be retained.
-	if _, err := s.pool.Exec(ctx, `
+	if _, err := tx.Exec(ctx, `
 		DELETE FROM agent_enrollment_tokens WHERE used_at IS NULL AND expires_at <= NOW()
 	`); err != nil {
 		return nil, fmt.Errorf("cleanup expired enrollment tokens: %w", err)
@@ -111,13 +150,16 @@ func (s *TSDBStore) CreateEnrollmentToken(ctx context.Context, name, createdBy s
 	hash := hashSecret(rawToken)
 	expiresAt := time.Now().UTC().Add(ttl)
 
-	_, err = s.pool.Exec(ctx, `
+	_, err = tx.Exec(ctx, `
 		INSERT INTO agent_enrollment_tokens
-			(id, agent_name, token_hash, expires_at, created_by)
-		VALUES ($1, $2, $3, $4, $5)
-	`, id, name, hash[:], expiresAt, createdBy)
+			(id, agent_name, token_hash, expires_at, created_by, owner_telegram_id)
+		VALUES ($1, $2, $3, $4, $5, $6)
+	`, id, name, hash[:], expiresAt, createdBy, ownerTelegramID)
 	if err != nil {
 		return nil, fmt.Errorf("insert enrollment token: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit enrollment token: %w", err)
 	}
 
 	return &EnrollmentToken{ID: id, Name: name, Token: rawToken, ExpiresAt: expiresAt}, nil
@@ -147,12 +189,13 @@ func (s *TSDBStore) RedeemEnrollmentToken(ctx context.Context, rawToken, request
 	var expiresAt time.Time
 	var usedAt *time.Time
 	var usedInstanceID, usedAgentID *string
+	var ownerTelegramID pgtype.Int8
 	err = tx.QueryRow(ctx, `
-		SELECT agent_name, expires_at, used_at, used_instance_id::text, used_agent_id::text
+		SELECT agent_name, expires_at, used_at, used_instance_id::text, used_agent_id::text, owner_telegram_id
 		FROM agent_enrollment_tokens
 		WHERE token_hash = $1
 		FOR UPDATE
-	`, tokenHash[:]).Scan(&agentName, &expiresAt, &usedAt, &usedInstanceID, &usedAgentID)
+	`, tokenHash[:]).Scan(&agentName, &expiresAt, &usedAt, &usedInstanceID, &usedAgentID, &ownerTelegramID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrInvalidEnrollmentToken
 	}
@@ -190,9 +233,9 @@ func (s *TSDBStore) RedeemEnrollmentToken(ctx context.Context, rawToken, request
 	}
 	_, err = tx.Exec(ctx, `
 		INSERT INTO agents
-			(id, name, token_hash, hostname, operating_system, architecture, agent_version, capabilities)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
-	`, agentID, agentName, agentHash[:], metadata.Host, metadata.OS, metadata.Arch, metadata.Version, cleanAgentCapabilities(metadata.Capabilities))
+			(id, name, token_hash, hostname, operating_system, architecture, agent_version, capabilities, owner_telegram_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9)
+	`, agentID, agentName, agentHash[:], metadata.Host, metadata.OS, metadata.Arch, metadata.Version, cleanAgentCapabilities(metadata.Capabilities), nullableInt8(ownerTelegramID))
 	if err != nil {
 		return nil, fmt.Errorf("create agent: %w", err)
 	}
@@ -384,6 +427,71 @@ func (s *TSDBStore) ListAgents(ctx context.Context) ([]AgentRecord, error) {
 		return nil, fmt.Errorf("iterate agents: %w", err)
 	}
 	return agents, nil
+}
+
+func nullableInt8(value pgtype.Int8) any {
+	if !value.Valid {
+		return nil
+	}
+	return value.Int64
+}
+
+// ListOwnedAgents returns only agents owned by the supplied Telegram account.
+func (s *TSDBStore) ListOwnedAgents(ctx context.Context, ownerTelegramID int64) ([]AgentRecord, error) {
+	if ownerTelegramID <= 0 {
+		return nil, ErrInvalidEnrollmentInput
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT id::text, name, status, hostname, operating_system, architecture,
+		       agent_version, created_at, last_seen_at,
+		       COALESCE(current_public_ipv4::text, ''),
+		       COALESCE(current_public_ipv6::text, ''),
+		       current_asn, current_asn_org, current_provider_label
+		FROM agents
+		WHERE owner_telegram_id = $1
+		ORDER BY created_at DESC
+	`, ownerTelegramID)
+	if err != nil {
+		return nil, fmt.Errorf("list owned agents: %w", err)
+	}
+	defer rows.Close()
+
+	var agents []AgentRecord
+	for rows.Next() {
+		var agent AgentRecord
+		if err := rows.Scan(
+			&agent.ID, &agent.Name, &agent.Status, &agent.Hostname, &agent.OS,
+			&agent.Arch, &agent.Version, &agent.CreatedAt, &agent.LastSeenAt,
+			&agent.CurrentPublicIPv4, &agent.CurrentPublicIPv6, &agent.CurrentASN,
+			&agent.CurrentASNOrg, &agent.CurrentProvider,
+		); err != nil {
+			return nil, fmt.Errorf("scan owned agent: %w", err)
+		}
+		agents = append(agents, agent)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate owned agents: %w", err)
+	}
+	return agents, nil
+}
+
+// RevokeOwnedAgent prevents one Telegram account from revoking another account's agent.
+func (s *TSDBStore) RevokeOwnedAgent(ctx context.Context, ownerTelegramID int64, agentID string) error {
+	if ownerTelegramID <= 0 || !agentRequestIDPattern.MatchString(agentID) {
+		return ErrAgentNotFound
+	}
+	result, err := s.pool.Exec(ctx, `
+		UPDATE agents
+		SET status = 'revoked', revoked_at = NOW()
+		WHERE id = $1 AND owner_telegram_id = $2 AND status = 'active'
+	`, agentID, ownerTelegramID)
+	if err != nil {
+		return fmt.Errorf("revoke owned agent: %w", err)
+	}
+	if result.RowsAffected() == 0 {
+		return ErrAgentNotFound
+	}
+	return nil
 }
 
 func (s *TSDBStore) RevokeAgent(ctx context.Context, agentID string) error {

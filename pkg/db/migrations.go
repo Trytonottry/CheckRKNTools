@@ -34,6 +34,9 @@ var datasetRefreshMigration string
 //go:embed migrations/009_scan_target_rules.sql
 var scanTargetRulesMigration string
 
+//go:embed migrations/010_agent_ownership.sql
+var agentOwnershipMigration string
+
 const schemaMigrationLockKey int64 = 0x43484B524E
 
 type schemaMigration struct {
@@ -61,6 +64,7 @@ func (s *TSDBStore) applyMigrations(ctx context.Context) error {
 		{version: "007_dataset_snapshots", sql: datasetSnapshotsMigration},
 		{version: "008_dataset_refresh", sql: datasetRefreshMigration},
 		{version: "009_scan_target_rules", sql: scanTargetRulesMigration},
+		{version: "010_agent_ownership", sql: agentOwnershipMigration},
 	}
 	for _, migration := range migrations {
 		if err := s.applyMigration(ctx, migration); err != nil {

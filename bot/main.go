@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -29,7 +28,12 @@ const helpText = `🛡 <b>CheckRKNTools Bot</b>
 /compare — различия между агентами за 24 часа
 /help — эта справка
 
-Полный JSON-отчёт приходит файлом вместе со сводкой.`
+Полный JSON-отчёт приходит файлом вместе со сводкой.
+
+<b>Агенты:</b>
+/connect &lt;name&gt; — подключить свой агент
+/agents — мои агенты
+/agent-revoke &lt;id&gt; — отозвать свой агент`
 
 type Bot struct {
 	cfg    *Config
@@ -146,12 +150,6 @@ func (b *Bot) handleMessage(ctx context.Context, m *Message) {
 	if m.From == nil {
 		return
 	}
-	if !b.cfg.IsAdmin(m.From.ID) {
-		log.Printf("⛔ Отклонён доступ от user_id=%d", m.From.ID)
-		_ = b.tg.SendMessage(ctx, m.Chat.ID, "⛔ Доступ запрещён. Ваш ID: <code>"+strconv.FormatInt(m.From.ID, 10)+"</code>")
-		return
-	}
-
 	fields := strings.Fields(m.Text)
 	if len(fields) == 0 {
 		return
@@ -161,6 +159,29 @@ func (b *Bot) handleMessage(ctx context.Context, m *Message) {
 		cmd = cmd[:at]
 	}
 	args := fields[1:]
+
+	// Self-service agent management is available to every Telegram user,
+	// but only in a private chat. Administrative scanner commands remain
+	// restricted to the configured administrator allowlist.
+	switch cmd {
+	case "connect", "agents", "agent-revoke":
+		if m.Chat.Type != "private" {
+			b.reply(ctx, m, "Управление агентами доступно только в личном чате с ботом.")
+			return
+		}
+		b.handleAgentCommand(ctx, m, cmd, args)
+		return
+	}
+	if !b.cfg.IsAdmin(m.From.ID) {
+		if cmd == "start" || cmd == "help" {
+			b.reply(ctx, m, onboardingHelpText)
+			return
+		}
+		log.Printf("⛔ Отклонён доступ от user_id=%d", m.From.ID)
+		_ = b.tg.SendMessage(ctx, m.Chat.ID, "⛔ Административная команда недоступна. Используйте /connect, /agents или /help.")
+		return
+	}
+
 	actor := fmt.Sprintf("%d(%s)", m.From.ID, m.From.Username)
 
 	switch cmd {

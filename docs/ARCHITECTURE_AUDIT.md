@@ -109,6 +109,6 @@ Implemented surfaces:
 - `GET /api/v1/public/dashboard/providers?range=24h|7d|30d`
 - `GET /api/v1/public/dashboard/comparison?range=24h|7d|30d`
 
-The API applies bounded ranges/timeouts and aggregate suppression requiring at least three distinct non-null agents for public time buckets, verdict groups and provider cohorts. Browser security headers are applied by the server. This threshold is not a formal anonymity guarantee.
+The API applies bounded ranges/timeouts and includes aggregates from a single registered agent. It does not apply minimum-cohort suppression; provider labels and sparse aggregates may identify the measurement vantage point. Browser security headers are applied by the server.
 
 CI #217 passed on 2026-12-22 after correcting Go formatting and integration-test cleanup order. Handler tests and DB-backed query/suppression tests exist. However, the dashboard has not yet been previewed against the operator's intended database, reviewed with real data, load-tested, or deployed publicly. CI is not production acceptance.

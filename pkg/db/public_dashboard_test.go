@@ -39,10 +39,10 @@ func TestPublicDashboardQueries(t *testing.T) {
 	}
 }
 
-// TestPublicDashboardSuppressesSmallAgentCohorts verifies that public time
-// buckets and verdict groups are omitted unless three distinct agents
-// contributed measurements. It runs only against the dedicated TEST_DB_URL.
-func TestPublicDashboardSuppressesSmallAgentCohorts(t *testing.T) {
+// TestPublicDashboardIncludesSingleAgentCohorts verifies that aggregate
+// dashboard queries include measurements contributed by a single registered
+// agent. It runs only against the dedicated TEST_DB_URL.
+func TestPublicDashboardIncludesSingleAgentCohorts(t *testing.T) {
 	url := os.Getenv("TEST_DB_URL")
 	if url == "" {
 		t.Skip("TEST_DB_URL is not set")
@@ -97,27 +97,37 @@ func TestPublicDashboardSuppressesSmallAgentCohorts(t *testing.T) {
 		}
 	}
 
-	for range 3 {
-		insertMeasurement("TEST_PUBLIC_VISIBLE", fixtureTime)
-	}
-	for range 2 {
-		insertMeasurement("TEST_PUBLIC_HIDDEN", fixtureTime.Add(2*time.Hour))
-	}
+	insertMeasurement("TEST_PUBLIC_SINGLE_AGENT", fixtureTime)
+	insertMeasurement("TEST_PUBLIC_SECOND_SINGLE_AGENT", fixtureTime.Add(2*time.Hour))
 
 	since := fixtureTime.Add(-time.Minute)
 	buckets, err := store.PublicTimeseries(ctx, since, "1 hour")
 	if err != nil {
 		t.Fatalf("PublicTimeseries: %v", err)
 	}
-	if len(buckets) != 1 || buckets[0].Results != 3 {
-		t.Fatalf("expected only the three-agent time bucket, got: %+v", buckets)
+	if len(buckets) != 2 || buckets[0].Results != 1 || buckets[1].Results != 1 {
+		t.Fatalf("expected both single-agent time buckets, got: %+v", buckets)
 	}
 
 	verdicts, err := store.PublicVerdicts(ctx, since)
 	if err != nil {
 		t.Fatalf("PublicVerdicts: %v", err)
 	}
-	if len(verdicts) != 1 || verdicts[0].Verdict != "TEST_PUBLIC_VISIBLE" || verdicts[0].Count != 3 {
-		t.Fatalf("expected only the three-agent verdict group, got: %+v", verdicts)
+	if len(verdicts) != 2 || verdicts[0].Count != 1 || verdicts[1].Count != 1 {
+		t.Fatalf("expected both single-agent verdict groups, got: %+v", verdicts)
+	}
+	providers, err := store.PublicProviders(ctx, since)
+	if err != nil {
+		t.Fatalf("PublicProviders: %v", err)
+	}
+	if len(providers) != 1 || providers[0].Scans != 2 {
+		t.Fatalf("expected provider aggregate from single-agent cohorts, got: %+v", providers)
+	}
+	comparison, err := store.PublicProviderComparison(ctx, since)
+	if err != nil {
+		t.Fatalf("PublicProviderComparison: %v", err)
+	}
+	if len(comparison) != 2 || comparison[0].Agents != 1 || comparison[1].Agents != 1 {
+		t.Fatalf("expected provider/verdict groups with one contributing agent, got: %+v", comparison)
 	}
 }
