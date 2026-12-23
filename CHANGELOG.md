@@ -8,7 +8,21 @@ The changelog is curated from the Git commit history and release verification. R
 
 - No changes recorded yet.
 
-## [0.3.0] - 2026-12-23 (release candidate; tag and publication pending)
+## [0.3.1] - 2026-12-23
+
+### Added
+- Added public Telegram bot entry points to the project portal, linking directly to [@mokerknbot](https://t.me/mokerknbot).
+- Added operational documentation for deploying the existing Telegram bot as a systemd service alongside the Control Plane, including database access and optional outbound proxy configuration.
+
+### Changed
+- Clarified in the English and Russian READMEs that Telegram self-service enrollment is available to any user in a private chat, while administrative scanner commands remain restricted to configured Telegram admins.
+- Updated portal copy to describe `/connect`, `/agents` and `/agent-revoke` instead of implying that the bot is admin-only.
+- Corrected strict YAML configuration formatting in `bot/config.go` so the source passes `gofmt`.
+
+### Operations
+- Documented the production deployment boundary: the bot is a separately built process, uses the shared application configuration and existing TimescaleDB, and can receive proxy settings through a systemd drop-in.
+
+## [0.3.0] - 2026-12-23
 
 ### Added
 - Added an embedded, read-only public research dashboard served by the existing Go Control Plane, with overview counters, measurement activity, anomaly rates, verdict distribution, provider aggregates and cross-agent comparisons.
@@ -37,10 +51,6 @@ The changelog is curated from the Git commit history and release verification. R
 - The release workflow builds separate Server and Agent archives for Linux amd64 and arm64 and publishes SHA-256 checksums after CI and archive validation.
 - The Server archive contains `checkrkn-server`, its configuration example and systemd unit. The Agent archive contains `checkrkn-agent`, `ip_checker`, its configuration example and systemd unit. The Telegram bot is built/deployed separately; it is not included in the Server archive.
 - Agent rollout must be based on the actual agent/API compatibility review. Do not assume that installing the new server automatically updates already deployed agents.
-
-
-- Post-v0.2.1 work: Node.js public website and Dashboard gateway integration, plus further public-dashboard improvements. These changes are not part of the v0.2.1 tag unless explicitly backported and released.
-
 ## [0.2.1] - 2026-12-22
 
 ### Added
