@@ -59,75 +59,75 @@ func enqueueDueScheduledJobs(ctx context.Context, store *db.TSDBStore, cfg serve
 		return nil
 	}
 
-	// Pass 1: validate an immutable copy of the entire list, including
-	// duplicates across batches, before inserting any jobs.
-	snapshot, err := prepareTargetSnapshot(cfg.Scheduler.TargetFile, cfg.Scheduler.Ports,
-		func(targets []string) models.ScanJobSpec { return scheduledBatchSpec(cfg, targets) })
-	if err != nil {
-		return fmt.Errorf("validate scheduler targets: %w", err)
-	}
-	defer func() {
-		if err := snapshot.cleanup(); err != nil {
-			log.Printf("scheduler: remove target snapshot: %v", err)
+	// Pin one immutable target-list version for the complete scheduling pass.
+	var snapshot *targetSnapshot
+	var bulkList *db.ActiveScanTargetIPList
+	if cfg.Scheduler.TargetList != "" {
+		if strings.EqualFold(cfg.Scheduler.Kind, models.ProbeKindDNS) {
+			return fmt.Errorf("job_scheduler.target_list cannot be used with kind=dns")
 		}
-	}()
-	batchCount := snapshot.batchCount
+		bulkList, err = store.GetActiveScanTargetIPList(ctx, cfg.Scheduler.TargetList)
+		if err != nil {
+			return fmt.Errorf("load scheduler target list: %w", err)
+		}
+		if bulkList.RecordCount == 0 {
+			return fmt.Errorf("scheduler target list %q is empty", bulkList.ListName)
+		}
+	} else {
+		snapshot, err = prepareTargetSnapshot(cfg.Scheduler.TargetFile, cfg.Scheduler.Ports,
+			func(targets []string) models.ScanJobSpec { return scheduledBatchSpec(cfg, targets) })
+		if err != nil {
+			return fmt.Errorf("validate scheduler targets: %w", err)
+		}
+		defer func() {
+			if err := snapshot.cleanup(); err != nil {
+				log.Printf("scheduler: remove target snapshot: %v", err)
+			}
+		}()
+	}
 
-	log.Printf("scheduler: validated %d batches from %s", batchCount, cfg.Scheduler.TargetFile)
+	agentIDs := make([]string, 0, len(active))
+	for _, agent := range active {
+		agentIDs = append(agentIDs, agent.ID)
+	}
+	if bulkList != nil {
+		log.Printf("scheduler: using bulk target list %s version=%d targets=%d sha256=%s",
+			bulkList.ListName, bulkList.Version, bulkList.RecordCount, bulkList.SourceSHA256)
+	} else {
+		log.Printf("scheduler: using target file %s batches=%d", cfg.Scheduler.TargetFile, snapshot.batchCount)
+	}
 
-	// Pass 2: create deterministic, idempotent jobs.
+	// Validate each immutable batch once, then insert jobs for all agents.
+	// StartScanJob performs a final live authorization immediately before run.
 	for _, slot := range slots {
 		baseKey := slot.Format("2006-01-02T15:04Z")
-
 		createdCount := 0
-		_, err := forEachScheduledBatch(
-			snapshot.path,
-			cfg.Scheduler.Ports,
-			func(batchIndex int, targets []string) error {
-				spec := scheduledBatchSpec(cfg, targets)
-				scheduleKey := fmt.Sprintf("%s:batch-%06d", baseKey, batchIndex)
+		visit := func(batchIndex int, targets []string) error {
+			spec := scheduledBatchSpec(cfg, targets)
+			scheduleKey := fmt.Sprintf("%s:batch-%06d", baseKey, batchIndex)
+			created, err := store.CreateScanJobsForAgents(ctx, spec, agentIDs, scheduleKey, "scheduler")
+			if err != nil {
+				return fmt.Errorf("enqueue batch %d: %w", batchIndex, err)
+			}
+			createdCount += len(created)
+			for _, job := range created {
+				log.Printf("scheduler: created job %s for agent %s (%s, targets=%d)",
+					job.ID, job.AgentID, scheduleKey, len(targets))
+			}
+			return nil
+		}
 
-				for _, agent := range active {
-					jobID, created, err := store.CreateScanJob(
-						ctx,
-						spec,
-						agent.ID,
-						scheduleKey,
-						"scheduler",
-					)
-					if err != nil {
-						return fmt.Errorf(
-							"enqueue batch %d for agent %s: %w",
-							batchIndex,
-							agent.ID,
-							err,
-						)
-					}
-
-					if created {
-						createdCount++
-						log.Printf(
-							"scheduler: created job %s for agent %s (%s, targets=%d)",
-							jobID,
-							agent.Name,
-							scheduleKey,
-							len(targets),
-						)
-					}
-				}
-				return nil
-			},
-		)
+		var batchCount int
+		if bulkList != nil {
+			batchCount, err = forEachBulkIPBatch(ctx, store, bulkList.ID, cfg.Scheduler.Ports, visit)
+		} else {
+			batchCount, err = forEachScheduledBatch(snapshot.path, cfg.Scheduler.Ports, visit)
+		}
 		if err != nil {
 			return fmt.Errorf("enqueue scheduled slot %s: %w", baseKey, err)
 		}
-
-		log.Printf(
-			"scheduler: slot %s processed; batches=%d new_jobs=%d",
-			baseKey,
-			batchCount,
-			createdCount,
-		)
+		log.Printf("scheduler: slot %s processed; batches=%d new_jobs=%d",
+			baseKey, batchCount, createdCount)
 	}
 
 	return nil
@@ -254,6 +254,67 @@ func forEachScheduledBatch(
 		return 0, fmt.Errorf("target file is empty")
 	}
 
+	return batchIndex, nil
+}
+
+// forEachBulkIPBatch streams one pinned, deduplicated bulk-list version into
+// the same bounded immutable jobs used by the file-based scheduler.
+func forEachBulkIPBatch(
+	ctx context.Context,
+	store *db.TSDBStore,
+	listID int64,
+	ports []int,
+	visit func(batchIndex int, targets []string) error,
+) (int, error) {
+	if len(ports) == 0 {
+		return 0, fmt.Errorf("scheduler ports list is empty")
+	}
+	maxTargets := models.MaxScanJobTargets
+	if byChecks := models.MaxScanJobChecks / len(ports); byChecks < maxTargets {
+		maxTargets = byChecks
+	}
+	if maxTargets < 1 {
+		return 0, fmt.Errorf("scheduler ports exceed job check limit")
+	}
+
+	batch := make([]string, 0, maxTargets)
+	batchIndex := 0
+	flush := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+		batchIndex++
+		if err := visit(batchIndex, batch); err != nil {
+			return err
+		}
+		batch = make([]string, 0, maxTargets)
+		return nil
+	}
+	err := store.ForEachScanTargetIP(ctx, listID, func(ip string) error {
+		target, err := models.ParseScanTarget(ip)
+		if err != nil {
+			return fmt.Errorf("stored bulk target %q is invalid: %w", ip, err)
+		}
+		if target == "" {
+			return nil
+		}
+		if len(batch) >= maxTargets {
+			if err := flush(); err != nil {
+				return err
+			}
+		}
+		batch = append(batch, target)
+		return nil
+	})
+	if err != nil {
+		return batchIndex, err
+	}
+	if err := flush(); err != nil {
+		return batchIndex, err
+	}
+	if batchIndex == 0 {
+		return 0, fmt.Errorf("bulk target list is empty")
+	}
 	return batchIndex, nil
 }
 
