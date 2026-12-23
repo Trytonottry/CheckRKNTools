@@ -79,7 +79,7 @@ func TestImportScanTargetIPListActivatesAtomicallyAndRollsBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	t.Cleanup(store.Close)
 
 	id, err := newUUID()
 	if err != nil {
@@ -87,6 +87,8 @@ func TestImportScanTargetIPListActivatesAtomicallyAndRollsBack(t *testing.T) {
 	}
 	listName := "bulk-import-test-" + id
 	t.Cleanup(func() {
+		_, _ = store.pool.Exec(context.Background(),
+			"DELETE FROM scan_target_rules WHERE list_name = $1", listName)
 		_, _ = store.pool.Exec(context.Background(),
 			"DELETE FROM scan_target_ip_lists WHERE list_name = $1", listName)
 	})
