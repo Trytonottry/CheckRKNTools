@@ -88,6 +88,12 @@ func (a *agentRuntime) processJob(ctx context.Context, job models.ScanJob) {
 	startEndpoint := a.client.base + "/api/v1/agents/jobs/" + job.ID + "/start"
 	if err := postJSON(ctx, a.client.client, startEndpoint, a.state.AgentToken, models.JobStartRequest{Attempt: job.Attempt}, nil); err != nil {
 		log.Printf("unable to acknowledge start for job %s: %v", job.ID, err)
+		var statusErr *httpStatusError
+		if errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusForbidden {
+			// The server cancels a job when its target authorization was revoked.
+			// Do not report this as a transient failure or requeue it.
+			return
+		}
 		if failErr := a.reportJobFailure(ctx, job.ID, job.Attempt, "start acknowledgement failed: "+err.Error()); failErr != nil {
 			log.Printf("unable to release failed start for job %s; lease will expire: %v", job.ID, failErr)
 		}
