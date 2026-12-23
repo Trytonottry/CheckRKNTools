@@ -118,7 +118,7 @@ type fileConfig struct {
 	Scheduler    schedulerFileConfig    `yaml:"scheduler"`
 	Database     databaseFileConfig     `yaml:"database"`
 	Server       serverFileConfig       `yaml:"server"`
-	JobScheduler   jobSchedulerFileConfig   `yaml:"job_scheduler"`
+	JobScheduler jobSchedulerFileConfig `yaml:"job_scheduler"`
 	DatasetRefresh datasetRefreshFileConfig `yaml:"dataset_refresh"`
 }
 
