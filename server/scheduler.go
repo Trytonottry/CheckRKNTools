@@ -36,7 +36,7 @@ func runScheduler(ctx context.Context, store *db.TSDBStore, cfg serverConfig) {
 			}
 		}
 		if len(pending) > 0 {
-			handled, err := enqueueScheduledSlots(ctx, store, cfg, pending)
+			handled, err := enqueueScheduledSlots(ctx, store, cfg, pending, now)
 			if err != nil && ctx.Err() == nil {
 				log.Printf("scheduler: %v", err)
 			} else if handled {
@@ -60,11 +60,11 @@ func runScheduler(ctx context.Context, store *db.TSDBStore, cfg serverConfig) {
 }
 
 func enqueueDueScheduledJobs(ctx context.Context, store *db.TSDBStore, cfg serverConfig, now time.Time) error {
-	_, err := enqueueScheduledSlots(ctx, store, cfg, dueScheduleSlots(now.UTC(), cfg.Scheduler.TimesUTC))
+	_, err := enqueueScheduledSlots(ctx, store, cfg, dueScheduleSlots(now.UTC(), cfg.Scheduler.TimesUTC), now.UTC())
 	return err
 }
 
-func enqueueScheduledSlots(ctx context.Context, store *db.TSDBStore, cfg serverConfig, slots []time.Time) (bool, error) {
+func enqueueScheduledSlots(ctx context.Context, store *db.TSDBStore, cfg serverConfig, slots []time.Time, now time.Time) (bool, error) {
 	if len(slots) == 0 {
 		return false, nil
 	}
