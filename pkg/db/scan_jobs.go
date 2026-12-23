@@ -442,3 +442,82 @@ func agentSupportedKinds(capabilitiesJSON []byte) []string {
 	}
 	return kinds
 }
+
+
+// CreatedScanJob identifies a job inserted for one agent by the scheduler.
+type CreatedScanJob struct {
+	ID      string
+	AgentID string
+}
+
+// CreateScanJobsForAgents validates one immutable batch once, then inserts
+// jobs for all supplied agents in a single transaction. This avoids repeating
+// the same 10k-target allowlist query for every agent.
+func (s *TSDBStore) CreateScanJobsForAgents(ctx context.Context, spec models.ScanJobSpec, agentIDs []string, scheduleKey, createdBy string) ([]CreatedScanJob, error) {
+	if len(agentIDs) == 0 {
+		return nil, nil
+	}
+	if err := spec.Validate(); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrScanJobInvalid, err)
+	}
+	if err := s.CheckScanJobAllowed(ctx, spec); err != nil {
+		return nil, err
+	}
+	specJSON, err := json.Marshal(spec)
+	if err != nil {
+		return nil, fmt.Errorf("marshal scan job spec: %w", err)
+	}
+	if createdBy == "" {
+		createdBy = "local-admin"
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin scheduler batch insertion: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	created := make([]CreatedScanJob, 0, len(agentIDs))
+	for _, agentID := range agentIDs {
+		var status string
+		if err := tx.QueryRow(ctx, `SELECT status FROM agents WHERE id = $1 FOR SHARE`, agentID).Scan(&status); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil, ErrAgentNotFound
+			}
+			return nil, fmt.Errorf("validate scheduler agent %s: %w", agentID, err)
+		}
+		if status != "active" {
+			return nil, ErrAgentNotFound
+		}
+		jobID, err := newUUID()
+		if err != nil {
+			return nil, err
+		}
+		var insertedID string
+		err = tx.QueryRow(ctx, `
+			INSERT INTO scan_jobs (id, spec, target_agent_id, schedule_key, created_by)
+			VALUES ($1, $2::jsonb, $3, $4, $5)
+			ON CONFLICT (schedule_key, target_agent_id)
+			WHERE schedule_key IS NOT NULL AND target_agent_id IS NOT NULL
+			DO NOTHING
+			RETURNING id::text
+		`, jobID, string(specJSON), agentID, nullableString(scheduleKey), bounded(createdBy, 120)).Scan(&insertedID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("insert scheduler job for agent %s: %w", agentID, err)
+		}
+		created = append(created, CreatedScanJob{ID: insertedID, AgentID: agentID})
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit scheduler batch insertion: %w", err)
+	}
+	return created, nil
+}
+
+func nullableString(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
+}
