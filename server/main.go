@@ -1019,7 +1019,7 @@ func convertToReport(p models.ReportPayload) *models.Report {
 //	checkrkn-server allowlist remove --id N
 func runAllowlistAdminCommand(store *db.TSDBStore, args []string, configPath string) error {
 	if len(args) == 0 {
-		return errors.New("usage: checkrkn-server allowlist add|list|remove|import-ips")
+		return errors.New("usage: checkrkn-server allowlist add|list|remove|import-ips|rollback")
 	}
 	ctx := context.Background()
 	switch args[0] {
@@ -1050,6 +1050,22 @@ func runAllowlistAdminCommand(store *db.TSDBStore, args []string, configPath str
 		}
 		fmt.Printf("activated allowlist %q version %d: %d unique IPs, %d duplicates, sha256=%s\\n",
 			result.ListName, result.Version, result.RecordCount, result.DuplicateCount, result.SourceSHA256)
+		return nil
+	case "rollback":
+		fs := flag.NewFlagSet("allowlist rollback", flag.ContinueOnError)
+		list := fs.String("list", "", "Logical bulk allowlist name")
+		version := fs.Int64("version", 0, "Previously imported version to activate")
+		_ = fs.String("config", configPath, "Path to config.yaml")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *list == "" || *version < 1 {
+			return errors.New("--list and a positive --version are required")
+		}
+		if err := store.ActivateScanTargetIPListVersion(ctx, *list, *version); err != nil {
+			return err
+		}
+		fmt.Printf("activated allowlist %q version %d\\n", *list, *version)
 		return nil
 	case "add":
 		fs := flag.NewFlagSet("allowlist add", flag.ContinueOnError)
