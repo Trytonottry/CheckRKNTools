@@ -12,8 +12,8 @@ const messages = {
     activeAgents: "Active agents", registeredAgents: "Registered agents",
     recentAnomalies: "Recent anomalies", last24Hours: "Last 24 hours",
     completedJobs: "Completed jobs", measurementVolume: "MEASUREMENTS",
-    activityOverTime: "How many checks were completed", last24: "Last 24 hours", last7: "Last 7 days", last30: "Last 30 days", last90: "Last 90 days",
-    measurementChart: "Number of completed checks over time", loadingMeasurements: "Loading measurements…",
+    activityOverTime: "How many measurements were made", last24: "Last 24 hours", last7: "Last 7 days", last30: "Last 30 days", last90: "Last 90 days",
+    measurementChart: "Number of measurements over time", loadingMeasurements: "Loading measurements…",
     anomalies: "Unusual results", timeseriesPrivacy: "Time buckets and verdict categories include measurements from registered agents.",
     anomalyAnalysis: "ANOMALY ANALYSIS", anomalyRateTrend: "How often unusual results appeared",
     derivedMetric: "Share of checks with unusual results", anomalyRateChart: "Anomaly rate over time",
@@ -33,7 +33,7 @@ const messages = {
     noProviderMeasurements: "No provider measurements in this period.", noComparison: "No provider comparison data in this period.",
     unavailable: "Dashboard data is temporarily unavailable. Retry shortly.",
     comparisonUnavailable: "Provider comparison is temporarily unavailable.",
-    updated: "UPDATED", measurementsShort: "measurements", agentsShort: "agents", allChecksLegend: "All checks", unusualChecksLegend: "Checks with unusual results", chartAxisCount: "Checks", chartAxisPercent: "Share", chartHowToRead: "Each point represents one time interval. Higher values mean more checks were made.", anomalyHowToRead: "This chart shows the percentage of checks with unusual results, not their number.", averageRate: "Average for the selected period",
+    updated: "UPDATED", measurementsShort: "measurements", agentsShort: "agents", allChecksLegend: "All measurements", unusualChecksLegend: "Measurements with unusual results", chartAxisCount: "Measurements", chartAxisPercent: "Share", chartHowToRead: "Each point represents one time interval. Higher values mean more measurements were recorded.", anomalyHowToRead: "This chart shows the percentage of checks with unusual results, not their number.", averageRate: "Average for the selected period",
     temporalPatterns: "TEMPORAL PATTERNS", activityHeatmap: "Activity by weekday and hour", heatmapTimezone: "UTC", lessActivity: "Less", moreActivity: "More", heatmapNote: "Cells show measurement counts aggregated by UTC weekday and hour for the selected period and provider.", providerAnomaliesTitle: "Unusual results by internet provider", providerAnomaliesNote: "Results that need a closer look", providerAnomalyDefinition: "Anomaly rate = non-OK measurements / all measurements. Leading verdict is the most frequent non-OK category.", weekdayNames: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], hourLabel: "Hour", providerColumn: "Provider", measurementsColumn: "Measurements", anomaliesColumn: "Anomalies", anomalyRateColumn: "Anomaly rate", leadingVerdictColumn: "Leading verdict",    switchToRussian: "Switch language to Russian", switchToEnglish: "Switch language to English"
   },
   ru: {
@@ -46,8 +46,8 @@ const messages = {
     activeAgents: "Активные агенты", registeredAgents: "Зарегистрированные агенты",
     recentAnomalies: "Недавние аномалии", last24Hours: "За последние 24 часа",
     completedJobs: "Завершённые задания", measurementVolume: "КОЛИЧЕСТВО ПРОВЕРОК",
-    activityOverTime: "Сколько проверок выполнялось", last24: "Последние 24 часа", last7: "Последние 7 дней", last30: "Последние 30 дней", last90: "Последние 90 дней",
-    measurementChart: "Количество выполненных проверок во времени", loadingMeasurements: "Загрузка измерений…",
+    activityOverTime: "Сколько измерений выполнялось", last24: "Последние 24 часа", last7: "Последние 7 дней", last30: "Последние 30 дней", last90: "Последние 90 дней",
+    measurementChart: "Количество измерений во времени", loadingMeasurements: "Загрузка измерений…",
     anomalies: "Необычные результаты", timeseriesPrivacy: "Временные интервалы и категории вердиктов включают измерения зарегистрированных агентов.",
     anomalyAnalysis: "АНАЛИЗ АНОМАЛИЙ", anomalyRateTrend: "Как часто появлялись необычные результаты",
     derivedMetric: "Доля проверок с необычным результатом", anomalyRateChart: "График доли аномалий",
@@ -67,7 +67,7 @@ const messages = {
     noProviderMeasurements: "За этот период нет измерений с данными о провайдерах.", noComparison: "За этот период нет данных для сравнения провайдеров.",
     unavailable: "Данные панели временно недоступны. Повторите попытку позже.",
     comparisonUnavailable: "Сравнение провайдеров временно недоступно.",
-    updated: "ОБНОВЛЕНО", measurementsShort: "измерений", agentsShort: "агентов", allChecksLegend: "Все проверки", unusualChecksLegend: "Проверки с необычным результатом", chartAxisCount: "Проверки", chartAxisPercent: "Доля", chartHowToRead: "Каждая точка — отдельный временной интервал. Чем выше значение, тем больше проверок выполнено.", anomalyHowToRead: "Здесь показан процент проверок с необычным результатом, а не количество таких проверок.", averageRate: "Среднее за выбранный период",
+    updated: "ОБНОВЛЕНО", measurementsShort: "измерений", agentsShort: "агентов", allChecksLegend: "Все измерения", unusualChecksLegend: "Измерения с необычным результатом", chartAxisCount: "Измерения", chartAxisPercent: "Доля", chartHowToRead: "Каждая точка — отдельный временной интервал. Чем выше значение, тем больше измерений зафиксировано.", anomalyHowToRead: "Здесь показан процент проверок с необычным результатом, а не количество таких проверок.", averageRate: "Среднее за выбранный период",
     temporalPatterns: "ВРЕМЕННЫЕ ЗАКОНОМЕРНОСТИ", activityHeatmap: "Активность по дням недели и часам", heatmapTimezone: "UTC", lessActivity: "Меньше", moreActivity: "Больше", heatmapNote: "Ячейки показывают количество измерений по дню недели и часу UTC за выбранный период и провайдера.", providerAnomaliesTitle: "Необычные результаты у разных интернет-провайдеров", providerAnomaliesNote: "Результаты, требующие внимания", providerAnomalyDefinition: "Доля аномалий = измерения с вердиктом, отличным от OK / все измерения. Основной вердикт — самая частая категория аномалий.", weekdayNames: ["Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"], hourLabel: "Час", providerColumn: "Провайдер", measurementsColumn: "Измерения", anomaliesColumn: "Аномалии", anomalyRateColumn: "Доля аномалий", leadingVerdictColumn: "Основной вердикт",    switchToRussian: "Переключить язык на русский", switchToEnglish: "Switch language to English"
   }
 };
