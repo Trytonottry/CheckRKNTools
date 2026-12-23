@@ -6,7 +6,12 @@ The changelog is curated from the Git commit history and release verification. R
 
 ## [Unreleased]
 
-- No changes recorded yet.
+### Added
+- Added versioned bulk exact-IP target lists with streaming PostgreSQL COPY import, strict validation, duplicate accounting, SHA-256 provenance, atomic activation and rollback.
+- Added scheduler support for streaming an active bulk list into the existing bounded scan jobs without loading the full list into Go memory.
+
+### Changed
+- Moved final job authorization to the server-side start transition; current agents no longer download the global allowlist. Manual deny rules continue to override bulk IP allows.
 
 ## [0.3.1] - 2026-12-23
 
