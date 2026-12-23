@@ -14,16 +14,16 @@ const messages = {
     completedJobs: "Completed jobs", measurementVolume: "MEASUREMENTS",
     activityOverTime: "How many checks were completed", last24: "Last 24 hours", last7: "Last 7 days", last30: "Last 30 days", last90: "Last 90 days",
     measurementChart: "Number of completed checks over time", loadingMeasurements: "Loading measurements…",
-    anomalies: "Anomalies", timeseriesPrivacy: "Time buckets and verdict categories include measurements from registered agents.",
+    anomalies: "Unusual results", timeseriesPrivacy: "Time buckets and verdict categories include measurements from registered agents.",
     anomalyAnalysis: "ANOMALY ANALYSIS", anomalyRateTrend: "How often unusual results appeared",
     derivedMetric: "Share of checks with unusual results", anomalyRateChart: "Anomaly rate over time",
     loadingAnalytics: "Loading analytics…",
     anomalyRateNote: "The percentage shows how many checks had an unusual result. A higher value means unusual results were more frequent; it does not by itself prove that access was blocked.",
-    classification: "CLASSIFICATION", verdictDistribution: "Verdict distribution",
+    classification: "CLASSIFICATION", verdictDistribution: "What results did the checks return?",
     loadingVerdicts: "Loading verdicts…", networkContext: "NETWORK CONTEXT",
-    providerActivity: "Provider activity", loadingProviders: "Loading providers…",
+    providerActivity: "Checks by internet provider", loadingProviders: "Loading providers…",
     providerPrivacy: "Provider groups include measurements from registered agents.",
-    providerAnalysis: "PROVIDER ANALYSIS", providerOutcome: "Provider outcome breakdown",
+    providerAnalysis: "PROVIDER ANALYSIS", providerOutcome: "How results differ by internet provider",
     singleAgentIncluded: "Single-agent cohorts included",
     providerOutcomeDescription: "Verdict distribution across provider cohorts. Provider/verdict groups are shown when at least one registered agent contributes measurements.",
     loadingComparison: "Loading provider comparison…", researchNotVerdict: "Research data, not a blocking verdict.",
@@ -34,7 +34,7 @@ const messages = {
     unavailable: "Dashboard data is temporarily unavailable. Retry shortly.",
     comparisonUnavailable: "Provider comparison is temporarily unavailable.",
     updated: "UPDATED", measurementsShort: "measurements", agentsShort: "agents", allChecksLegend: "All checks", unusualChecksLegend: "Checks with unusual results", chartAxisCount: "Checks", chartAxisPercent: "Share", chartHowToRead: "Each point represents one time interval. Higher values mean more checks were made.", anomalyHowToRead: "This chart shows the percentage of checks with unusual results, not their number.", averageRate: "Average for the selected period",
-    temporalPatterns: "TEMPORAL PATTERNS", activityHeatmap: "Activity by weekday and hour", heatmapTimezone: "UTC", lessActivity: "Less", moreActivity: "More", heatmapNote: "Cells show measurement counts aggregated by UTC weekday and hour for the selected period and provider.", providerAnomaliesTitle: "Anomaly statistics by provider", providerAnomaliesNote: "Non-OK verdicts", providerAnomalyDefinition: "Anomaly rate = non-OK measurements / all measurements. Leading verdict is the most frequent non-OK category.", weekdayNames: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], hourLabel: "Hour", providerColumn: "Provider", measurementsColumn: "Measurements", anomaliesColumn: "Anomalies", anomalyRateColumn: "Anomaly rate", leadingVerdictColumn: "Leading verdict",    switchToRussian: "Switch language to Russian", switchToEnglish: "Switch language to English"
+    temporalPatterns: "TEMPORAL PATTERNS", activityHeatmap: "Activity by weekday and hour", heatmapTimezone: "UTC", lessActivity: "Less", moreActivity: "More", heatmapNote: "Cells show measurement counts aggregated by UTC weekday and hour for the selected period and provider.", providerAnomaliesTitle: "Unusual results by internet provider", providerAnomaliesNote: "Results that need a closer look", providerAnomalyDefinition: "Anomaly rate = non-OK measurements / all measurements. Leading verdict is the most frequent non-OK category.", weekdayNames: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], hourLabel: "Hour", providerColumn: "Provider", measurementsColumn: "Measurements", anomaliesColumn: "Anomalies", anomalyRateColumn: "Anomaly rate", leadingVerdictColumn: "Leading verdict",    switchToRussian: "Switch language to Russian", switchToEnglish: "Switch language to English"
   },
   ru: {
     portal: "ПУБЛИЧНЫЙ ИССЛЕДОВАТЕЛЬСКИЙ ПОРТАЛ", publicData: "ПУБЛИЧНЫЕ ДАННЫЕ", loading: "Загрузка…",
@@ -48,16 +48,16 @@ const messages = {
     completedJobs: "Завершённые задания", measurementVolume: "КОЛИЧЕСТВО ПРОВЕРОК",
     activityOverTime: "Сколько проверок выполнялось", last24: "Последние 24 часа", last7: "Последние 7 дней", last30: "Последние 30 дней", last90: "Последние 90 дней",
     measurementChart: "Количество выполненных проверок во времени", loadingMeasurements: "Загрузка измерений…",
-    anomalies: "Аномалии", timeseriesPrivacy: "Временные интервалы и категории вердиктов включают измерения зарегистрированных агентов.",
+    anomalies: "Необычные результаты", timeseriesPrivacy: "Временные интервалы и категории вердиктов включают измерения зарегистрированных агентов.",
     anomalyAnalysis: "АНАЛИЗ АНОМАЛИЙ", anomalyRateTrend: "Как часто появлялись необычные результаты",
     derivedMetric: "Доля проверок с необычным результатом", anomalyRateChart: "График доли аномалий",
     loadingAnalytics: "Загрузка аналитики…",
     anomalyRateNote: "Процент показывает, в какой части проверок получен необычный результат. Чем выше значение, тем чаще он встречался. Сам по себе этот показатель не доказывает блокировку.",
-    classification: "КЛАССИФИКАЦИЯ", verdictDistribution: "Распределение вердиктов",
+    classification: "КЛАССИФИКАЦИЯ", verdictDistribution: "Какие результаты получили проверки?",
     loadingVerdicts: "Загрузка вердиктов…", networkContext: "СЕТЕВОЙ КОНТЕКСТ",
-    providerActivity: "Активность провайдеров", loadingProviders: "Загрузка провайдеров…",
+    providerActivity: "Количество проверок по интернет-провайдерам", loadingProviders: "Загрузка провайдеров…",
     providerPrivacy: "Группы провайдеров включают измерения зарегистрированных агентов.",
-    providerAnalysis: "АНАЛИЗ ПРОВАЙДЕРОВ", providerOutcome: "Распределение результатов по провайдерам",
+    providerAnalysis: "АНАЛИЗ ПРОВАЙДЕРОВ", providerOutcome: "Чем отличаются результаты у интернет-провайдеров",
     singleAgentIncluded: "Включены данные от одного агента",
     providerOutcomeDescription: "Распределение вердиктов по группам провайдеров. Группа отображается, если измерения предоставил хотя бы один зарегистрированный агент.",
     loadingComparison: "Загрузка сравнения провайдеров…", researchNotVerdict: "Исследовательские данные, а не вердикт о блокировке.",
@@ -68,7 +68,7 @@ const messages = {
     unavailable: "Данные панели временно недоступны. Повторите попытку позже.",
     comparisonUnavailable: "Сравнение провайдеров временно недоступно.",
     updated: "ОБНОВЛЕНО", measurementsShort: "измерений", agentsShort: "агентов", allChecksLegend: "Все проверки", unusualChecksLegend: "Проверки с необычным результатом", chartAxisCount: "Проверки", chartAxisPercent: "Доля", chartHowToRead: "Каждая точка — отдельный временной интервал. Чем выше значение, тем больше проверок выполнено.", anomalyHowToRead: "Здесь показан процент проверок с необычным результатом, а не количество таких проверок.", averageRate: "Среднее за выбранный период",
-    temporalPatterns: "ВРЕМЕННЫЕ ЗАКОНОМЕРНОСТИ", activityHeatmap: "Активность по дням недели и часам", heatmapTimezone: "UTC", lessActivity: "Меньше", moreActivity: "Больше", heatmapNote: "Ячейки показывают количество измерений по дню недели и часу UTC за выбранный период и провайдера.", providerAnomaliesTitle: "Статистика аномалий по провайдерам", providerAnomaliesNote: "Вердикты, отличные от OK", providerAnomalyDefinition: "Доля аномалий = измерения с вердиктом, отличным от OK / все измерения. Основной вердикт — самая частая категория аномалий.", weekdayNames: ["Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"], hourLabel: "Час", providerColumn: "Провайдер", measurementsColumn: "Измерения", anomaliesColumn: "Аномалии", anomalyRateColumn: "Доля аномалий", leadingVerdictColumn: "Основной вердикт",    switchToRussian: "Переключить язык на русский", switchToEnglish: "Switch language to English"
+    temporalPatterns: "ВРЕМЕННЫЕ ЗАКОНОМЕРНОСТИ", activityHeatmap: "Активность по дням недели и часам", heatmapTimezone: "UTC", lessActivity: "Меньше", moreActivity: "Больше", heatmapNote: "Ячейки показывают количество измерений по дню недели и часу UTC за выбранный период и провайдера.", providerAnomaliesTitle: "Необычные результаты у разных интернет-провайдеров", providerAnomaliesNote: "Результаты, требующие внимания", providerAnomalyDefinition: "Доля аномалий = измерения с вердиктом, отличным от OK / все измерения. Основной вердикт — самая частая категория аномалий.", weekdayNames: ["Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"], hourLabel: "Час", providerColumn: "Провайдер", measurementsColumn: "Измерения", anomaliesColumn: "Аномалии", anomalyRateColumn: "Доля аномалий", leadingVerdictColumn: "Основной вердикт",    switchToRussian: "Переключить язык на русский", switchToEnglish: "Switch language to English"
   }
 };
 
@@ -81,6 +81,12 @@ try {
 const number = value => new Intl.NumberFormat(language === "ru" ? "ru-RU" : "en-US").format(Number(value || 0));
 const safe = value => String(value ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
 const t = key => messages[language][key] || messages.en[key] || key;
+const verdictLabels = {
+  ru: {OK:"Доступно",UNREACHABLE:"Не удалось подключиться",PORT_CLOSED:"Порт закрыт",SNI_BLOCK_SUSPECTED:"Возможная проблема с именем сайта (SNI)",TLS_FINGERPRINT_SUSPECTED:"Различия при проверке TLS",TLS_BLOCK_SUSPECTED:"Возможная проблема TLS-соединения",TLS_UNAVAILABLE:"TLS-соединение не установлено",HTTP_BLOCKPAGE:"Обнаружена страница ограничения доступа",UNSTABLE:"Нестабильное соединение"},
+  en: {OK:"Reachable",UNREACHABLE:"Connection failed",PORT_CLOSED:"Port closed",SNI_BLOCK_SUSPECTED:"Possible site-name (SNI) issue",TLS_FINGERPRINT_SUSPECTED:"Different TLS test outcomes",TLS_BLOCK_SUSPECTED:"Possible TLS connection issue",TLS_UNAVAILABLE:"TLS connection not completed",HTTP_BLOCKPAGE:"Access restriction page detected",UNSTABLE:"Unstable connection"}
+};
+const friendlyVerdict = value => verdictLabels[language][value] || String(value || "").replaceAll("_"," ").toLowerCase();
+
 
 function localDateTimeString(date) {
   const year = date.getFullYear();
@@ -218,7 +224,7 @@ function renderProviderAnomalies(items) {
     '<td>' + number(item.measurements) + '</td><td>' + number(item.anomalies) + '</td>' +
     '<td><div class="anomaly-rate-cell"><span>' + Number(item.anomaly_rate_percent).toFixed(2) + '%</span>' +
     '<div class="bar-track"><div class="bar-fill anomaly-fill" style="width:' + Math.max(0, Math.min(100, Number(item.anomaly_rate_percent))) + '%"></div></div></div></td>' +
-    '<td><span class="verdict-name">' + safe(item.top_verdict || "—") + '</span>' +
+    '<td><span class="verdict-name">' + safe(friendlyVerdict(item.top_verdict || "—")) + '</span>' +
     (Number(item.top_verdict_count) ? '<small>' + number(item.top_verdict_count) + '×</small>' : '') + '</td></tr>').join("");
   root.innerHTML = '<div class="table-scroll"><table class="anomaly-table"><thead><tr>' +
     '<th>' + safe(t("providerColumn")) + '</th><th>' + safe(t("measurementsColumn")) + '</th>' +
@@ -230,7 +236,7 @@ function renderVerdicts(items) {
   const root = document.getElementById("verdicts");
   if (!items.length) { root.innerHTML = emptyMessage("noClassified"); return; }
   const max = Math.max(1, ...items.map(x => Number(x.count)));
-  root.innerHTML = items.map(x => '<div class="bar-row"><span class="bar-label" title="' + safe(x.verdict) + '">' + safe(x.verdict) + '</span><div class="bar-track"><div class="bar-fill" style="width:' + Math.max(1, Number(x.count) / max * 100) + '%"></div></div><span class="bar-value">' + number(x.count) + '</span></div>').join("");
+  root.innerHTML = items.map(x => '<div class="bar-row"><span class="bar-label" title="' + safe(friendlyVerdict(x.verdict)) + '">' + safe(x.verdict) + '</span><div class="bar-track"><div class="bar-fill" style="width:' + Math.max(1, Number(x.count) / max * 100) + '%"></div></div><span class="bar-value">' + number(x.count) + '</span></div>').join("");
 }
 
 function renderProviders(items) {
