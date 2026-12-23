@@ -166,7 +166,6 @@ func TestImportScanTargetIPListActivatesAtomicallyAndRollsBack(t *testing.T) {
 	}
 }
 
-
 func TestBulkIPListsAreAdditiveAndManualDenyIsGlobal(t *testing.T) {
 	url := os.Getenv("TEST_DB_URL")
 	if url == "" {
