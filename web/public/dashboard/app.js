@@ -145,7 +145,7 @@ function renderTimeseries(items) {
   const width=900,height=250,left=58,right=16,top=14,bottom=32,plotW=width-left-right,plotH=height-top-bottom;
   const maxValue=Math.max(1,...items.map(x=>Number(x.results)));
   const magnitude=Math.pow(10,Math.floor(Math.log10(maxValue)));
-  const axisMax=Math.max(magnitude,Math.ceil(maxValue/(magnitude*4))*magnitude*4);
+  const axisMax=Math.max(magnitude,Math.ceil(maxValue/magnitude)*magnitude);
   const x=i=>left+i*plotW/Math.max(1,items.length-1);
   const y=v=>top+plotH-Number(v)/axisMax*plotH;
   const line=key=>items.map((item,i)=>x(i)+","+y(item[key])).join(" ");
