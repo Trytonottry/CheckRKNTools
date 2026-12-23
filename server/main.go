@@ -387,7 +387,7 @@ func runAdminCommand(args []string) error {
 	case "allowlist":
 		return runAllowlistAdminCommand(store, args[1:], configPath)
 	default:
-		return errors.New("usage: checkrkn-server enroll create|agents list|agents revoke|jobs create|jobs list|allowlist add|list|remove")
+		return errors.New("usage: checkrkn-server enroll create|agents list|agents revoke|jobs create|jobs list|allowlist add|list|remove|import-ips|versions|rollback")
 	}
 }
 
