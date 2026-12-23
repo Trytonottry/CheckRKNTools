@@ -45,7 +45,7 @@ The project is not yet production-accepted. Clean-VM installation from actual re
 - Default-deny and deny-wins matching; manual deny rules override bulk IP allows.
 - Scheduler streams a pinned active bulk-list version into existing bounded jobs; it does not load the full list into Go memory.
 - Server checks authorization at enqueue and rechecks the persisted job immediately before transitioning it to running. A revoked target cancels the job.
-- Current agents no longer fetch the global allowlist. The legacy endpoint remains for older agents and returns manual rules only; all agents must be upgraded before scheduling bulk-only targets.
+- Current agents no longer fetch the global allowlist. The legacy endpoint remains for older agents and returns manual rules only; bulk scheduling requires every eligible active agent to report version 0.3.2 or newer and fails closed otherwise.
 - DNS jobs authorize the queried DNS name through the target allowlist. The configured resolver is treated as measurement infrastructure and is not itself checked as a scan target.
 - Domain rules authorize hostnames; this is not DNS pinning and does not guarantee protection against DNS rebinding.
 
