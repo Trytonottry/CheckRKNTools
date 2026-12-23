@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"os"
+	"net/netip"
 	"strings"
 	"testing"
 )
@@ -20,7 +21,7 @@ func TestScanTargetIPCopySourceStreamsCanonicalPublicIPs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got = append(got, values[0].(string))
+		got = append(got, values[0].(netip.Prefix).Addr().String())
 	}
 	if err := source.Err(); err != nil {
 		t.Fatal(err)
