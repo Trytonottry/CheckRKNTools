@@ -217,7 +217,7 @@ func TestBulkIPListsAreAdditiveAndManualDenyIsGlobal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	listA, listB := "bulk-additive-a-" + idA, "bulk-additive-b-" + idB
+	listA, listB := "bulk-additive-a-"+idA, "bulk-additive-b-"+idB
 	t.Cleanup(func() {
 		_, _ = store.pool.Exec(context.Background(),
 			"DELETE FROM scan_target_rules WHERE list_name = ANY($1::text[])", []string{listA, listB, "bulk-additive-manual-deny-" + idA})
