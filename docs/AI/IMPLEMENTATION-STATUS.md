@@ -1,3 +1,11 @@
+## Current master update — 2026-12-23
+
+- Final authorization is performed by the server immediately before the job transitions to running. Current agents no longer fetch the global allowlist; the old GET endpoint remains for compatibility and returns manual rules only.
+- Migration 011 adds versioned bulk exact-IP lists with streaming COPY import, strict validation, SQL deduplication, source SHA-256/provenance, atomic activation, deactivation and rollback.
+- Bulk and exact manual IP authorization use indexed SQL. CIDR/domain rules remain in the Go matcher. Deny precedence and default-deny are preserved.
+- Scheduler streams a pinned active list in existing bounded batches and removes individually denied/inactive IPs from each batch.
+- The full 4-million-entry benchmark has not yet been run; import time, peak RSS, table/index growth, WAL and membership-query latency remain to be measured on the operator's hardware.
+
 # CheckRKNTools — implementation and acceptance status
 
 **Status snapshot:** 2026-12-22  
