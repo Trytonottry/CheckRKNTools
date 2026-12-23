@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -131,6 +132,10 @@ func enqueueScheduledSlots(ctx context.Context, store *db.TSDBStore, cfg serverC
 			spec := scheduledBatchSpec(cfg, targets)
 			scheduleKey := fmt.Sprintf("%s:batch-%06d", baseKey, batchIndex)
 			created, err := store.CreateScanJobsForAgents(ctx, spec, agentIDs, scheduleKey, "scheduler")
+			if errors.Is(err, db.ErrScanTargetDenied) {
+				log.Printf("scheduler: skipped batch %d because one or more targets are not authorized: %v", batchIndex, err)
+				return nil
+			}
 			if err != nil {
 				return fmt.Errorf("enqueue batch %d: %w", batchIndex, err)
 			}
