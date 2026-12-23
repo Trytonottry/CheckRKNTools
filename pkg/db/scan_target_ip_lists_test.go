@@ -165,3 +165,57 @@ func TestImportScanTargetIPListActivatesAtomicallyAndRollsBack(t *testing.T) {
 		t.Fatalf("unexpected active membership after rollback: %#v", allowed)
 	}
 }
+
+
+func TestBulkIPListsAreAdditiveAndManualDenyIsGlobal(t *testing.T) {
+	url := os.Getenv("TEST_DB_URL")
+	if url == "" {
+		t.Skip("TEST_DB_URL is not set")
+	}
+	store, err := NewTSDBStore(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	ctx := context.Background()
+
+	idA, err := newUUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	idB, err := newUUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	listA, listB := "bulk-additive-a-"+idA, "bulk-additive-b-"+idB
+	t.Cleanup(func() {
+		_, _ = store.pool.Exec(context.Background(),
+			"DELETE FROM scan_target_rules WHERE list_name = ANY($1::text[])", []string{listA, listB, "bulk-additive-manual-deny-"+idA})
+		_, _ = store.pool.Exec(context.Background(),
+			"DELETE FROM scan_target_ip_lists WHERE list_name = ANY($1::text[])", []string{listA, listB})
+	})
+
+	if _, err := store.ImportScanTargetIPList(ctx, strings.NewReader("8.8.8.8\n"),
+		ScanTargetIPListImportOptions{ListName: listA, ConfirmedBy: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ImportScanTargetIPList(ctx, strings.NewReader("1.1.1.1\n"),
+		ScanTargetIPListImportOptions{ListName: listB, ConfirmedBy: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, ip := range []string{"8.8.8.8", "1.1.1.1"} {
+		if err := store.CheckScanJobAllowed(ctx, specFor(ip)); err != nil {
+			t.Fatalf("active list membership for %s should be additive: %v", ip, err)
+		}
+	}
+
+	if _, err := store.CreateScanTargetRule(ctx, ScanTargetRule{
+		Kind: "ip", Value: "8.8.8.8", Action: "deny",
+		ListName: "bulk-additive-manual-deny-" + idA, ConfirmedBy: "test",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CheckScanJobAllowed(ctx, specFor("8.8.8.8")); !errors.Is(err, ErrScanTargetDenied) {
+		t.Fatalf("manual deny from a separate list must override bulk allow: %v", err)
+	}
+}
