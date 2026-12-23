@@ -102,6 +102,13 @@ func TestImportScanTargetIPListActivatesAtomicallyAndRollsBack(t *testing.T) {
 	if first.Version != 1 || first.RecordCount != 2 || first.DuplicateCount != 1 {
 		t.Fatalf("unexpected first import result: %+v", first)
 	}
+	bulkAllowed, err := store.ActiveBulkAllowedIPs(context.Background(), []string{"8.8.8.8"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bulkAllowed["8.8.8.8"] {
+		t.Fatalf("active bulk membership lookup missed imported IP: %#v", bulkAllowed)
+	}
 	if err := store.CheckScanJobAllowed(context.Background(), specFor("8.8.8.8")); err != nil {
 		t.Fatalf("active bulk list should authorize exact IP: %v", err)
 	}
