@@ -444,7 +444,7 @@ job_scheduler:
 		},
 		{
 			name:    "bulk target list cannot be used for DNS jobs",
-			config: `database:
+			config:  `database:
   url: postgres://localhost/checkrkn
 job_scheduler:
   enabled: true
@@ -455,7 +455,7 @@ job_scheduler:
 		},
 		{
 			name:    "bulk target list is accepted without default target file",
-			config: `database:
+			config:  `database:
   url: postgres://localhost/checkrkn
 job_scheduler:
   enabled: true
