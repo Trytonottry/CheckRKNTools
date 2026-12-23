@@ -255,6 +255,42 @@ func (s *TSDBStore) ForEachScanTargetIP(ctx context.Context, listID int64, visit
 	return nil
 }
 
+// DeactivateScanTargetIPList removes the active version of a named bulk
+// list from authorization without deleting its retained history. A later
+// rollback can reactivate any retained version.
+func (s *TSDBStore) DeactivateScanTargetIPList(ctx context.Context, listName string) error {
+	listName = strings.TrimSpace(listName)
+	if listName == "" {
+		return fmt.Errorf("list name is required")
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin bulk IP list deactivation: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`, listName); err != nil {
+		return fmt.Errorf("lock bulk IP list deactivation: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, bulkScanTargetActivationLockKey); err != nil {
+		return fmt.Errorf("lock bulk IP list authorization: %w", err)
+	}
+	result, err := tx.Exec(ctx, `
+		UPDATE scan_target_ip_lists
+		SET status = 'retired', retired_at = NOW()
+		WHERE list_name = $1 AND status = 'active'
+	`, listName)
+	if err != nil {
+		return fmt.Errorf("deactivate bulk IP list %q: %w", listName, err)
+	}
+	if result.RowsAffected() != 1 {
+		return fmt.Errorf("bulk IP list %q has no active version", listName)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit bulk IP list deactivation: %w", err)
+	}
+	return nil
+}
+
 // ActivateScanTargetIPListVersion switches a named list to an already imported
 // immutable version. The current version is retained as retired for rollback.
 func (s *TSDBStore) ActivateScanTargetIPListVersion(ctx context.Context, listName string, version int64) error {
