@@ -1,0 +1,35 @@
+[Unit]
+Description=CheckRKNTools Public Agent Onboarding Bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=checkrkn-onboarding
+Group=checkrkn-onboarding
+WorkingDirectory=/opt/CheckRKNTools
+EnvironmentFile=/etc/checkrkntools/onboarding-bot.env
+ExecStart=/opt/CheckRKNTools/checkrkn-onboarding-bot
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+UMask=0077
+
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target
