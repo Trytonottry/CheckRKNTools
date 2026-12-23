@@ -51,6 +51,8 @@ server:
 job_scheduler:
   enabled: false
   target_file: "ips.txt"
+  # Set target_list to an active bulk IP list instead of target_file.
+  # target_list: "research-2026"
   times_utc:
     - "04:00"
     - "12:00"
