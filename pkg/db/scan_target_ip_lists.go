@@ -1,0 +1,185 @@
+package db
+
+import (
+	"bufio"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"net"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// ScanTargetIPListImportOptions describes an atomic replacement of one named
+// bulk allowlist. Existing versions remain available for rollback.
+type ScanTargetIPListImportOptions struct {
+	ListName   string
+	Source     string
+	Provenance string
+	ConfirmedBy string
+}
+
+// ScanTargetIPListImportResult reports the activated immutable list version.
+type ScanTargetIPListImportResult struct {
+	ID             int64
+	ListName       string
+	Version        int64
+	SourceSHA256   string
+	RecordCount    int64
+	DuplicateCount int64
+}
+
+// scanTargetIPCopySource validates and streams one public IP per input line.
+// The hash covers normalized line contents followed by LF, independent of
+// the source file's CRLF/LF convention.
+type scanTargetIPCopySource struct {
+	scanner *bufio.Scanner
+	hash    interface{ Write([]byte) (int, error); Sum([]byte) []byte }
+	line    int64
+	ip      string
+	err     error
+}
+
+func (s *scanTargetIPCopySource) Next() bool {
+	for s.scanner.Scan() {
+		s.line++
+		raw := s.scanner.Text()
+		_, _ = s.hash.Write([]byte(raw))
+		_, _ = s.hash.Write([]byte{'\n'})
+
+		value := strings.TrimSpace(strings.SplitN(raw, "#", 2)[0])
+		if value == "" {
+			continue
+		}
+		ip := net.ParseIP(value)
+		if ip == nil || !ip.IsGlobalUnicast() || ip.IsPrivate() ||
+			ip.IsLoopback() || ip.IsLinkLocalUnicast() ||
+			ip.IsUnspecified() || ip.IsMulticast() {
+			s.err = fmt.Errorf("line %d: %q is not a public unicast IP address", s.line, value)
+			return false
+		}
+		s.ip = ip.String()
+		return true
+	}
+	if err := s.scanner.Err(); err != nil {
+		s.err = fmt.Errorf("read input at line %d: %w", s.line+1, err)
+	}
+	return false
+}
+
+func (s *scanTargetIPCopySource) Values() ([]any, error) {
+	return []any{s.ip}, nil
+}
+
+func (s *scanTargetIPCopySource) Err() error { return s.err }
+
+// ImportScanTargetIPList streams an exact-IP allowlist into PostgreSQL using
+// COPY and activates the new version in the same transaction. Invalid input
+// aborts the transaction; duplicate addresses are collapsed in SQL.
+func (s *TSDBStore) ImportScanTargetIPList(ctx context.Context, input io.Reader, options ScanTargetIPListImportOptions) (*ScanTargetIPListImportResult, error) {
+	options.ListName = strings.TrimSpace(options.ListName)
+	if options.ListName == "" {
+		return nil, fmt.Errorf("list name is required")
+	}
+	if len(options.ListName) > 120 {
+		return nil, fmt.Errorf("list name must be at most 120 bytes")
+	}
+	if input == nil {
+		return nil, fmt.Errorf("input is required")
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin bulk IP import: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	// Serialize imports/activation for the same logical list. Other list names
+	// can be imported concurrently.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`, options.ListName); err != nil {
+		return nil, fmt.Errorf("lock bulk IP list: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `CREATE TEMP TABLE scan_target_ip_import_stage (ip INET NOT NULL) ON COMMIT DROP`); err != nil {
+		return nil, fmt.Errorf("create bulk IP staging table: %w", err)
+	}
+
+	scanner := bufio.NewScanner(input)
+	scanner.Buffer(make([]byte, 64*1024), 1<<20)
+	source := &scanTargetIPCopySource{scanner: scanner, hash: sha256.New()}
+	copied, err := tx.CopyFrom(ctx, pgx.Identifier{"scan_target_ip_import_stage"}, []string{"ip"}, source)
+	if err != nil {
+		return nil, fmt.Errorf("copy bulk IP input: %w", err)
+	}
+	if err := source.Err(); err != nil {
+		return nil, err
+	}
+	if copied == 0 {
+		return nil, fmt.Errorf("bulk IP input contains no addresses")
+	}
+
+	var rawCount, uniqueCount int64
+	if err := tx.QueryRow(ctx, `
+		SELECT COUNT(*), COUNT(DISTINCT ip) FROM scan_target_ip_import_stage
+	`).Scan(&rawCount, &uniqueCount); err != nil {
+		return nil, fmt.Errorf("count staged IPs: %w", err)
+	}
+	if uniqueCount == 0 {
+		return nil, fmt.Errorf("bulk IP input contains no addresses")
+	}
+
+	var version int64
+	if err := tx.QueryRow(ctx, `
+		SELECT COALESCE(MAX(version), 0) + 1
+		FROM scan_target_ip_lists WHERE list_name = $1
+	`, options.ListName).Scan(&version); err != nil {
+		return nil, fmt.Errorf("allocate bulk IP list version: %w", err)
+	}
+
+	hash := hex.EncodeToString(source.hash.Sum(nil))
+	var listID int64
+	err = tx.QueryRow(ctx, `
+		INSERT INTO scan_target_ip_lists
+			(list_name, version, status, source, source_sha256, record_count,
+			 duplicate_count, provenance, confirmed_by)
+		VALUES ($1, $2, 'staging', $3, $4, $5, $6, $7, $8)
+		RETURNING id
+	`, options.ListName, version, bounded(options.Source, 500), hash,
+		uniqueCount, rawCount-uniqueCount, bounded(options.Provenance, 2000),
+		bounded(options.ConfirmedBy, 200)).Scan(&listID)
+	if err != nil {
+		return nil, fmt.Errorf("create bulk IP list version: %w", err)
+	}
+
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO scan_target_ip_entries (list_id, ip)
+		SELECT $1, ip FROM scan_target_ip_import_stage GROUP BY ip
+	`, listID); err != nil {
+		return nil, fmt.Errorf("persist bulk IP entries: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE scan_target_ip_lists
+		SET status = 'retired', retired_at = NOW()
+		WHERE list_name = $1 AND status = 'active'
+	`, options.ListName); err != nil {
+		return nil, fmt.Errorf("retire previous bulk IP list version: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE scan_target_ip_lists
+		SET status = 'active', activated_at = NOW()
+		WHERE id = $1 AND status = 'staging'
+	`, listID); err != nil {
+		return nil, fmt.Errorf("activate bulk IP list version: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit bulk IP list import: %w", err)
+	}
+	return &ScanTargetIPListImportResult{
+		ID: listID, ListName: options.ListName, Version: version,
+		SourceSHA256: hash, RecordCount: uniqueCount,
+		DuplicateCount: rawCount - uniqueCount,
+	}, nil
+}
