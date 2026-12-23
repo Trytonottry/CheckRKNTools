@@ -138,12 +138,6 @@ func (s *TSDBStore) ImportScanTargetIPList(ctx context.Context, input io.Reader,
 		return nil, fmt.Errorf("bulk IP input contains no addresses")
 	}
 
-	// Prevent a job from crossing the exact activation boundary: starts take
-	// the shared form of this lock while activation takes the exclusive form.
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, bulkScanTargetActivationLockKey); err != nil {
-		return nil, fmt.Errorf("lock bulk IP activation: %w", err)
-	}
-
 	var version int64
 	if err := tx.QueryRow(ctx, `
 		SELECT COALESCE(MAX(version), 0) + 1
@@ -172,6 +166,12 @@ func (s *TSDBStore) ImportScanTargetIPList(ctx context.Context, input io.Reader,
 		SELECT $1, ip FROM scan_target_ip_import_stage GROUP BY ip
 	`, listID); err != nil {
 		return nil, fmt.Errorf("persist bulk IP entries: %w", err)
+	}
+
+	// Hold the global lock only for the short activation transition. The
+	// potentially large COPY, deduplication and indexed insert are complete.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, bulkScanTargetActivationLockKey); err != nil {
+		return nil, fmt.Errorf("lock bulk IP activation: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE scan_target_ip_lists
