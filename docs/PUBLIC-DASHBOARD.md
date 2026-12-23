@@ -4,7 +4,7 @@
 
 The dashboard frontend is maintained in the public web tree and mirrored into the Go server's embedded `server/web` assets. The built `checkrkn-server` serves the dashboard and API. It is a read-only public research view over aggregate data from the existing PostgreSQL/TimescaleDB store.
 
-It is **not yet production-accepted or publicly deployed**. Automated CI verifies formatting, Go tests/builds and the repository's integration/deployment workflow; an operator preview against the intended database and a review of real output are still required.
+Production deployment state is environment-specific and is not tracked by this repository. Automated CI verifies code and test scenarios; it does not prove that a live instance is deployed, connected to the intended production database, protected by the required reverse-proxy controls, or accepted for public disclosure. Before exposing the dashboard, the operator must review real aggregate output, TLS, rate limiting, database isolation and disclosure risk.
 
 ## Architecture
 
