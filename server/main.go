@@ -1063,10 +1063,10 @@ func runAllowlistAdminCommand(store *db.TSDBStore, args []string, configPath str
 			return err
 		}
 		for _, item := range versions {
-			fmt.Printf("list=%-24s version=%-5d status=%-7s ips=%-10d duplicates=%-8d sha256=%s\\n",
+			fmt.Printf("list=%-24s version=%-5d status=%-7s ips=%-10d duplicates=%-8d sha256=%s\n",
 				item.ListName, item.Version, item.Status, item.RecordCount, item.DuplicateCount, item.SourceSHA256)
 		}
-		fmt.Printf("%d bulk list version(s)\\n", len(versions))
+		fmt.Printf("%d bulk list version(s)\n", len(versions))
 		return nil
 	case "rollback":
 		fs := flag.NewFlagSet("allowlist rollback", flag.ContinueOnError)
@@ -1147,6 +1147,6 @@ func runAllowlistAdminCommand(store *db.TSDBStore, args []string, configPath str
 		fmt.Printf("allowlist rule %d deactivated\n", *id)
 		return nil
 	default:
-		return errors.New("usage: checkrkn-server allowlist add|list|remove|import-ips|rollback")
+		return errors.New("usage: checkrkn-server allowlist add|list|remove|import-ips|versions|rollback")
 	}
 }
