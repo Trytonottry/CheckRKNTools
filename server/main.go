@@ -41,6 +41,7 @@ type serverConfig struct {
 	Scheduler struct {
 		Enabled          bool     `yaml:"enabled"`
 		TargetFile       string   `yaml:"target_file"`
+		TargetList       string   `yaml:"target_list"`
 		TimesUTC         []string `yaml:"times_utc"`
 		Profile          string   `yaml:"profile"`
 		Ports            []int    `yaml:"ports"`
@@ -118,10 +119,10 @@ func loadServerConfig(path string) (serverConfig, error) {
 		cfg.Server.ListenAddr = "127.0.0.1:8080"
 	}
 	if cfg.Scheduler.Enabled {
-		if cfg.Scheduler.TargetFile == "" {
+		if cfg.Scheduler.TargetList == "" && cfg.Scheduler.TargetFile == "" {
 			cfg.Scheduler.TargetFile = "ips.txt"
 		}
-		if !filepath.IsAbs(cfg.Scheduler.TargetFile) {
+		if cfg.Scheduler.TargetFile != "" && !filepath.IsAbs(cfg.Scheduler.TargetFile) {
 			cfg.Scheduler.TargetFile = filepath.Join(filepath.Dir(path), cfg.Scheduler.TargetFile)
 		}
 		if len(cfg.Scheduler.TimesUTC) == 0 {
