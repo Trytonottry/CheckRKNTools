@@ -114,6 +114,7 @@ func TestScanJobDenyBeatsAllow(t *testing.T) {
 	ctx := context.Background()
 	ids := allowlistTestCleanup(t, store)
 	allowRule(t, store, ids, "cidr", "192.0.2.0/24")
+	allowRule(t, store, ids, "ip", "192.0.2.99")
 	denyRule(t, store, ids, "ip", "192.0.2.99")
 	_, _, err := store.CreateScanJob(ctx, specFor("192.0.2.99"), "", "", "test")
 	if !errors.Is(err, ErrScanTargetDenied) {
