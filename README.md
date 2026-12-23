@@ -138,7 +138,8 @@ The Control Plane serves a read-only research dashboard from the same `checkrkn-
 
 The dashboard currently provides:
 - Overview counters for scans, measurements, active agents and recent anomalies.
-- Measurement/anomaly time series for fixed ranges (`24h`, `7d`, `30d`).
+- A plain-language chart of completed checks over time and a separate percentage chart for unusual results.
+- Filters for date range, provider and aggregation interval, plus temporal and provider analytics.
 - Verdict distribution and observed provider aggregates.
 - Provider-level verdict comparison across independent agent cohorts.
 - Automatic refresh every 30 seconds.
@@ -152,6 +153,10 @@ http://127.0.0.1:8080/
 The JSON API is under `/api/v1/public/dashboard/`. Public responses contain aggregates only; agent identifiers, hostnames, source/target IPs, raw observations, job specifications and credentials are not published. Aggregates are included when at least one registered agent contributes. The dashboard does not apply minimum-cohort suppression; provider labels and sparse aggregates may identify a measurement vantage point. Treat it as operator-facing unless this disclosure is explicitly accepted.
 
 The dashboard is implemented in master and covered by automated tests. It has not yet been accepted against the operator's production database or deployed publicly. Before internet exposure, use a TLS reverse proxy, apply API rate limiting, keep PostgreSQL private, back up the database, and validate the aggregate output. See [Public dashboard operations and API](docs/PUBLIC-DASHBOARD.md).
+
+## Connecting your Linux agent
+
+Open a private chat with the project Telegram bot and send `/connect my-node`. The bot returns a one-time enrollment token and a ready-to-copy installation command. The installer supports systemd-based Linux on amd64 and arm64, downloads the latest release, verifies its SHA-256 checksum, creates a restricted service account and enables the service. The token is entered through a hidden prompt, not a shell argument. See [Agent quick start](docs/AGENT-QUICKSTART.md).
 
 ## Docker Compose
 
