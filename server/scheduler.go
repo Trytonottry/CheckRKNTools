@@ -129,7 +129,23 @@ func enqueueScheduledSlots(ctx context.Context, store *db.TSDBStore, cfg serverC
 		baseKey := slot.Format("2006-01-02T15:04Z")
 		createdCount := 0
 		visit := func(batchIndex int, targets []string) error {
-			spec := scheduledBatchSpec(cfg, targets)
+			batchTargets := targets
+			if bulkList != nil {
+				filtered, err := store.FilterActiveBulkIPTargets(ctx, bulkList.ID, targets)
+				if err != nil {
+					return fmt.Errorf("filter denied targets in bulk batch %d: %w", batchIndex, err)
+				}
+				if len(filtered) == 0 {
+					log.Printf("scheduler: skipped bulk batch %d; no targets remain authorized", batchIndex)
+					return nil
+				}
+				if len(filtered) != len(targets) {
+					log.Printf("scheduler: removed %d denied or inactive targets from bulk batch %d",
+						len(targets)-len(filtered), batchIndex)
+				}
+				batchTargets = filtered
+			}
+			spec := scheduledBatchSpec(cfg, batchTargets)
 			scheduleKey := fmt.Sprintf("%s:batch-%06d", baseKey, batchIndex)
 			created, err := store.CreateScanJobsForAgents(ctx, spec, agentIDs, scheduleKey, "scheduler")
 			if errors.Is(err, db.ErrScanTargetDenied) {
@@ -142,7 +158,7 @@ func enqueueScheduledSlots(ctx context.Context, store *db.TSDBStore, cfg serverC
 			createdCount += len(created)
 			for _, job := range created {
 				log.Printf("scheduler: created job %s for agent %s (%s, targets=%d)",
-					job.ID, job.AgentID, scheduleKey, len(targets))
+					job.ID, job.AgentID, scheduleKey, len(batchTargets))
 			}
 			return nil
 		}
