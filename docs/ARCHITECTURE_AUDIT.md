@@ -6,6 +6,18 @@
 
 This document describes the source state at the reviewed master commit. Deployment acceptance limitations are tracked separately in [RELEASE-READINESS.md](RELEASE-READINESS.md).
 
+## Subsequent implementation note — 2026-12-23
+
+The reviewed baseline above predates the bulk target-list work. Current master adds:
+
+- Migration 011: immutable versioned bulk exact-IP lists stored as PostgreSQL INET rows with exact-match indexes.
+- Streaming COPY import, strict validation, SQL deduplication, source SHA-256/provenance, atomic activation and explicit rollback.
+- Scheduler selection through job_scheduler.target_list; the active version is pinned and streamed into the existing bounded jobs.
+- Indexed set-based bulk membership checks while preserving manual IP/CIDR/domain rules, default-deny and deny precedence.
+- Server-side reauthorization at job start, coordinated with allowlist mutations. Current agents no longer download the global ruleset; legacy agents must be upgraded before bulk-only targets are scheduled.
+
+The 4-million-entry full-scale benchmark has not yet been performed. Import duration, peak memory, table/index growth, WAL volume, and per-batch authorization latency remain acceptance measurements.
+
 ## Components
 
 | Component | Location | Responsibility |
