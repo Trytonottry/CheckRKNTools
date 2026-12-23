@@ -35,3 +35,8 @@ CREATE TABLE IF NOT EXISTS scan_target_ip_entries (
 
 CREATE INDEX IF NOT EXISTS idx_scan_target_ip_entries_lookup
     ON scan_target_ip_entries (ip, list_id);
+
+-- Exact manual IP rules are queried by canonical value alongside bulk entries.
+CREATE INDEX IF NOT EXISTS idx_scan_target_rules_active_ip_value
+    ON scan_target_rules (value)
+    WHERE active AND kind = 'ip';
