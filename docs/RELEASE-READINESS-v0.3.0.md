@@ -61,7 +61,7 @@ Expected assets:
 6. Build/deploy the bot separately, preserving its existing configuration and Telegram credentials. Restart it and verify `/start`, `/help` and the self-service commands in a private chat.
 7. Verify the dashboard, public API, agent polling, job execution and result delivery.
 8. Enroll a disposable test agent through `/connect`; confirm it appears in `/agents`, then test revocation.
-9. Verify existing agents continue to poll and submit results. Update agents only after reviewing agent-side code and API compatibility; the server release does not update remote agents.
+9. Verify existing agents continue to poll and submit results. The `v0.2.1..master` file comparison shows no changes under `agent/`, in the scanner entry point, or in the agent's shared model/allowlist code. Existing v0.2.1 agents therefore do not need a binary update for this release; keep them running and verify compatibility after the server upgrade. The new installer is for newly enrolled agents.
 
 ## Database and ownership considerations
 
