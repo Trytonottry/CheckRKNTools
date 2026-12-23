@@ -119,6 +119,14 @@ func loadServerConfig(path string) (serverConfig, error) {
 		cfg.Server.ListenAddr = "127.0.0.1:8080"
 	}
 	if cfg.Scheduler.Enabled {
+		cfg.Scheduler.TargetList = strings.TrimSpace(cfg.Scheduler.TargetList)
+		cfg.Scheduler.TargetFile = strings.TrimSpace(cfg.Scheduler.TargetFile)
+		if cfg.Scheduler.TargetList != "" && cfg.Scheduler.TargetFile != "" {
+			return cfg, errors.New("job_scheduler.target_list and target_file are mutually exclusive")
+		}
+		if cfg.Scheduler.TargetList != "" && strings.EqualFold(cfg.Scheduler.Kind, models.ProbeKindDNS) {
+			return cfg, errors.New("job_scheduler.target_list cannot be used with kind=dns")
+		}
 		if cfg.Scheduler.TargetList == "" && cfg.Scheduler.TargetFile == "" {
 			cfg.Scheduler.TargetFile = "ips.txt"
 		}
