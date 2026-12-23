@@ -7,10 +7,13 @@
 - Activation and rollback are atomic. Prior versions remain available; the global authorization lock is held only during the activation transition, not during the large import/indexed insert.
 - Added CLI commands: allowlist import-ips, versions and rollback.
 - Scheduler can select job_scheduler.target_list, pins the active list version and streams it into existing target/check-bounded jobs. A slot is processed once per server process to avoid rescanning millions of targets on every scheduler tick.
-- Batch authorization uses indexed SQL membership checks. Manual IP/CIDR/domain rules remain compatible; deny wins.
+- Batch authorization uses indexed SQL for bulk membership and exact manual IP rules; only CIDR/domain rules are loaded into Go. Manual IP/CIDR/domain semantics remain compatible; deny wins globally across list names and sources.
+- Added explicit bulk-list deactivation; retained versions remain available for rollback.
+- Scheduler config now rejects simultaneous target_file + target_list and DNS + target_list; documented the mutually exclusive source selection.
 - Moved final authorization to StartScanJob. The server validates the persisted job and starts/cancels it under a shared lock coordinated with allowlist mutations. Current agents no longer download the global allowlist; legacy endpoint remains for older agents.
 - Added DB import/rollback/deny-precedence tests and scheduler batch-bound tests. Full-scale 4-million-entry acceptance/performance testing has not been run; storage, WAL, import time and batch latency still require measurement on a representative database.
-- CI is being rerun after implementation fixes; do not treat this feature as production-accepted until the complete workflow is green and all agents are upgraded.
+- Added integration coverage for additive active lists, cross-list manual deny precedence, deactivation/reactivation, exact-IP allow+deny SQL decisions and configuration validation.
+- CI is running against the implementation commits; do not treat this feature as production-accepted until the complete workflow is green and all agents are upgraded.
 
 ## 2026-12-22 — Public dashboard and CI verification
 
