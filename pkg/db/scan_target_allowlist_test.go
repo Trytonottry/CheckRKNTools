@@ -6,6 +6,7 @@ import (
 	"os"
 	"testing"
 
+	"ip_checker/pkg/allowlist"
 	"ip_checker/pkg/models"
 )
 
@@ -157,5 +158,25 @@ func TestCheckScanJobAllowedUnit(t *testing.T) {
 	spec := specFor("1.2.3.4")
 	if err := checkSpecAgainstRules(spec, nil); !errors.Is(err, ErrScanTargetDenied) {
 		t.Fatalf("empty rules must deny, got %v", err)
+	}
+}
+
+func TestBulkIPMembershipComplementsManualRules(t *testing.T) {
+	spec := specFor("8.8.8.8", "1.1.1.1")
+	rules := []allowlist.Rule{
+		{Kind: "ip", Value: "1.1.1.1", Action: "deny", Active: true},
+	}
+	bulk := map[string]bool{"8.8.8.8": true}
+	if err := checkSpecAgainstRulesAndBulk(spec, rules, bulk); !errors.Is(err, ErrScanTargetDenied) {
+		t.Fatalf("manual deny must override bulk allow and default deny, got %v", err)
+	}
+
+	spec = specFor("8.8.8.8")
+	if err := checkSpecAgainstRulesAndBulk(spec, nil, bulk); err != nil {
+		t.Fatalf("bulk allow should satisfy default-deny for exact IP: %v", err)
+	}
+	spec = specFor("9.9.9.9")
+	if err := checkSpecAgainstRulesAndBulk(spec, nil, bulk); !errors.Is(err, ErrScanTargetDenied) {
+		t.Fatalf("IP absent from bulk list must remain denied, got %v", err)
 	}
 }
