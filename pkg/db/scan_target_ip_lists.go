@@ -19,7 +19,7 @@ import (
 // bulk allowlist. Existing versions remain available for rollback.
 const bulkScanTargetActivationLockKey int64 = 0x43484B524E495031
 
-var normalizedLineFeed = []byte{'\\n'}
+var normalizedLineFeed = []byte{'\n'}
 
 type ScanTargetIPListImportOptions struct {
 	ListName    string
