@@ -136,7 +136,6 @@ func specHostnames(spec models.ScanJobSpec) []string {
 	return out
 }
 
-
 // ActiveBulkAllowedIPs performs one indexed, set-based lookup for all exact IP
 // targets in a job. It never loads the bulk list into application memory.
 func (s *TSDBStore) ActiveBulkAllowedIPs(ctx context.Context, ips []string) (map[string]bool, error) {
