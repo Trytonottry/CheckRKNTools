@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
+
 	"ip_checker/pkg/allowlist"
 	"ip_checker/pkg/models"
 )
@@ -19,11 +21,36 @@ var ErrScanTargetDenied = fmt.Errorf("scan target not permitted by allowlist")
 // against the active scan-target rules. IP literals are matched against ip/cidr
 // rules; hostnames (Domain, ControlDomain, SpeedURL hosts) against domain
 // rules. Deny rules always win; anything unmatched is denied.
+type scanTargetRuleQueryer interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
 func (s *TSDBStore) CheckScanJobAllowed(ctx context.Context, spec models.ScanJobSpec) error {
-	rules, err := s.ActiveAllowlistRules(ctx)
+	return checkScanJobAllowed(ctx, s.pool, spec)
+}
+
+func checkScanJobAllowed(ctx context.Context, queryer scanTargetRuleQueryer, spec models.ScanJobSpec) error {
+	rows, err := queryer.Query(ctx, `
+		SELECT id, kind, value, action, list_name, active
+		FROM scan_target_rules WHERE active
+	`)
 	if err != nil {
 		return fmt.Errorf("load allowlist rules: %w", err)
 	}
+	rules := make([]allowlist.Rule, 0)
+	for rows.Next() {
+		var rule allowlist.Rule
+		if err := rows.Scan(&rule.ID, &rule.Kind, &rule.Value, &rule.Action, &rule.ListName, &rule.Active); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan allowlist rule: %w", err)
+		}
+		rules = append(rules, rule)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("iterate allowlist rules: %w", err)
+	}
+	rows.Close()
 
 	ips := make([]string, 0, len(spec.Targets))
 	for _, raw := range spec.Targets {
@@ -35,7 +62,7 @@ func (s *TSDBStore) CheckScanJobAllowed(ctx context.Context, spec models.ScanJob
 			ips = append(ips, ip.String())
 		}
 	}
-	bulkAllowed, err := s.ActiveBulkAllowedIPs(ctx, ips)
+	bulkAllowed, err := activeBulkAllowedIPs(ctx, queryer, ips)
 	if err != nil {
 		return fmt.Errorf("check bulk IP allowlist: %w", err)
 	}
@@ -113,11 +140,15 @@ func specHostnames(spec models.ScanJobSpec) []string {
 // ActiveBulkAllowedIPs performs one indexed, set-based lookup for all exact IP
 // targets in a job. It never loads the bulk list into application memory.
 func (s *TSDBStore) ActiveBulkAllowedIPs(ctx context.Context, ips []string) (map[string]bool, error) {
+	return activeBulkAllowedIPs(ctx, s.pool, ips)
+}
+
+func activeBulkAllowedIPs(ctx context.Context, queryer scanTargetRuleQueryer, ips []string) (map[string]bool, error) {
 	allowed := make(map[string]bool)
 	if len(ips) == 0 {
 		return allowed, nil
 	}
-	rows, err := s.pool.Query(ctx, `
+	rows, err := queryer.Query(ctx, `
 		SELECT DISTINCT entry.ip::text
 		FROM unnest($1::text[]) AS target(ip)
 		JOIN scan_target_ip_entries AS entry ON entry.ip = target.ip::inet
