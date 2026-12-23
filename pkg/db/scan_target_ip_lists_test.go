@@ -225,8 +225,9 @@ func TestBulkIPListsAreAdditiveAndManualDenyIsGlobal(t *testing.T) {
 			"DELETE FROM scan_target_ip_lists WHERE list_name = ANY($1::text[])", []string{listA, listB})
 	})
 
-	if _, err := store.ImportScanTargetIPList(ctx, strings.NewReader("8.8.8.8\n"),
-		ScanTargetIPListImportOptions{ListName: listA, ConfirmedBy: "test"}); err != nil {
+	listAImport, err := store.ImportScanTargetIPList(ctx, strings.NewReader("8.8.8.8\n"),
+		ScanTargetIPListImportOptions{ListName: listA, ConfirmedBy: "test"})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.ImportScanTargetIPList(ctx, strings.NewReader("1.1.1.1\n"),
@@ -255,6 +256,13 @@ func TestBulkIPListsAreAdditiveAndManualDenyIsGlobal(t *testing.T) {
 	}
 	if err := store.DeactivateScanTargetIPList(ctx, listA); err != nil {
 		t.Fatal(err)
+	}
+	filtered, err := store.FilterActiveBulkIPTargets(ctx, listAImport.ID, []string{"8.8.8.8"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(filtered) != 0 {
+		t.Fatalf("deactivated pinned list must not yield scheduler targets: %#v", filtered)
 	}
 	if err := store.CheckScanJobAllowed(ctx, specFor("8.8.8.8")); !errors.Is(err, ErrScanTargetDenied) {
 		t.Fatalf("deactivated bulk list must stop authorizing its IPs: %v", err)
