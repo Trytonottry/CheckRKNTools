@@ -290,3 +290,46 @@ func (s *TSDBStore) ActivateScanTargetIPListVersion(ctx context.Context, listNam
 	}
 	return nil
 }
+
+
+// ScanTargetIPListVersion is one immutable import, active or retained for rollback.
+type ScanTargetIPListVersion struct {
+	ID             int64
+	ListName       string
+	Version        int64
+	Status         string
+	RecordCount    int64
+	DuplicateCount int64
+	SourceSHA256   string
+	CreatedAt      time.Time
+	ActivatedAt    *time.Time
+	RetiredAt      *time.Time
+}
+
+func (s *TSDBStore) ListScanTargetIPListVersions(ctx context.Context, listName string) ([]ScanTargetIPListVersion, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, list_name, version, status, record_count, duplicate_count,
+		       source_sha256, created_at, activated_at, retired_at
+		FROM scan_target_ip_lists
+		WHERE ($1 = '' OR list_name = $1)
+		ORDER BY list_name, version DESC
+	`, strings.TrimSpace(listName))
+	if err != nil {
+		return nil, fmt.Errorf("list bulk IP target versions: %w", err)
+	}
+	defer rows.Close()
+	var versions []ScanTargetIPListVersion
+	for rows.Next() {
+		var item ScanTargetIPListVersion
+		if err := rows.Scan(&item.ID, &item.ListName, &item.Version, &item.Status,
+			&item.RecordCount, &item.DuplicateCount, &item.SourceSHA256,
+			&item.CreatedAt, &item.ActivatedAt, &item.RetiredAt); err != nil {
+			return nil, fmt.Errorf("scan bulk IP target version: %w", err)
+		}
+		versions = append(versions, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate bulk IP target versions: %w", err)
+	}
+	return versions, nil
+}
