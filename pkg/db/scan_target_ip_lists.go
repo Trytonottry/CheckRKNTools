@@ -19,9 +19,9 @@ import (
 const bulkScanTargetActivationLockKey int64 = 0x43484B524E495031
 
 type ScanTargetIPListImportOptions struct {
-	ListName   string
-	Source     string
-	Provenance string
+	ListName    string
+	Source      string
+	Provenance  string
 	ConfirmedBy string
 }
 
