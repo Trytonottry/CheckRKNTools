@@ -173,7 +173,9 @@ Logical entities may include sources, snapshots and records. Choose the physical
 
 **Goal:** maintain explicit target authorization while adding structured measurements through the existing scanner and distributed job architecture.
 
-**Completed in v0.2.0:** IP/CIDR/domain allowlist rules, default-deny and deny-wins matching, server-side job-creation enforcement, agent-side per-job re-check, CLI and tests. See `docs/INSTALL.md` and `docs/DISTRIBUTED_JOBS.md`.
+**Completed:** IP/CIDR/domain rules, default-deny and deny-wins matching, server-side job-creation enforcement, and final server-side reauthorization immediately before agent execution. Current agents no longer download the global ruleset; the legacy endpoint remains for older clients.
+
+**Bulk target-list extension (unreleased):** versioned exact-IP inventories, streaming PostgreSQL COPY import, indexed SQL authorization, scheduler batching, per-IP deny filtering, deactivation and rollback. See `docs/DISTRIBUTED_JOBS.md` and `docs/UPGRADE.md`.
 
 The remaining work in this stage is probe expansion. Do not treat imported dataset membership as authorization.
 
