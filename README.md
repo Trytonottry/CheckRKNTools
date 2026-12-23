@@ -22,7 +22,7 @@ A single timeout, verdict, or dataset match is not proof of intentional blocking
 - **Reliable job execution** with agent enrollment, capability negotiation, leases, attempt fencing, bounded batches, retries, and result delivery.
 - **Crash/restart recovery** through the agent's local JSONL journal and spool.
 - **PostgreSQL and TimescaleDB persistence**, typed TCP/HTTP/DNS observations, dataset snapshots and basic cross-vantage comparison.
-- **Prometheus/Grafana monitoring**, an embedded public aggregate research dashboard, and a Telegram bot for checks, reports, and comparisons.
+- **Prometheus/Grafana monitoring**, an embedded public aggregate research dashboard, and a [Telegram bot](https://t.me/mokerknbot) for self-service agent enrollment and administration.
 
 ## Architecture
 
@@ -156,7 +156,7 @@ The dashboard is covered by automated tests. Before changing the public deployme
 
 ## Connecting your Linux agent
 
-Open a private chat with the project Telegram bot and send `/connect my-node`. The bot returns a one-time enrollment token and a ready-to-copy installation command. The installer supports systemd-based Linux on amd64 and arm64, downloads the latest release, verifies its SHA-256 checksum, creates a restricted service account and enables the service. The token is entered through a hidden prompt, not a shell argument. See [Agent quick start](docs/AGENT-QUICKSTART.md).
+Open a private chat with [@mokerknbot](https://t.me/mokerknbot) and send `/connect my-node`. The bot returns a one-time enrollment token and a ready-to-copy installation command. Use `/agents` to list your agents and `/agent-revoke AGENT_ID` to revoke one of your own agents. The installer supports systemd-based Linux on amd64 and arm64, downloads the latest release, verifies its SHA-256 checksum, creates a restricted service account and enables the service. The token is entered through a hidden prompt, not a shell argument. See [Agent quick start](docs/AGENT-QUICKSTART.md).
 
 ## Docker Compose
 
@@ -293,7 +293,7 @@ The current `master` branch contains the distributed Server/Agent foundation, re
 | Dataset-to-measurement correlation | Planned (Stage 7) |
 | Nmap service inspection | Not implemented; gated on explicit authorization controls |
 | v0.2.1 release | Published; historical release record |
-| v0.3.0 release candidate | Dashboard analytics, Telegram agent onboarding and ownership, and Linux agent installer implemented; tag/publication pending |
+| v0.3.0 | Dashboard analytics, Telegram agent onboarding and ownership, and Linux agent installer published |
 
 The strategic roadmap is in [`docs/ROADMAP.md`](docs/ROADMAP.md). The implementation matrix is in [`docs/AI/IMPLEMENTATION-STATUS.md`](docs/AI/IMPLEMENTATION-STATUS.md), and the detailed near-term plan is in [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md).
 
@@ -323,7 +323,8 @@ See [System Requirements](docs/SYSTEM-REQUIREMENTS.md) for role-specific OS, CPU
 - [Distributed Scan Jobs](docs/DISTRIBUTED_JOBS.md)
 - [Public research dashboard](docs/PUBLIC-DASHBOARD.md) — API, aggregate privacy rules and data publication constraints
 - [Node.js website](docs/WEB-DEPLOYMENT.md) — unified public site, Dashboard gateway and systemd deployment
-- [v0.3.0 release readiness](docs/RELEASE-READINESS-v0.3.0.md) — release, migration, rollout and acceptance checklist
+- [Telegram bot deployment](docs/BOT-DEPLOYMENT.md) — systemd deployment, configuration and proxy setup
+- [v0.3.0 release readiness](docs/RELEASE-READINESS-v0.3.0.md) — historical release, migration and rollout notes
 - [Changelog](CHANGELOG.md) — release history and unreleased changes
 
 ## Contributing
