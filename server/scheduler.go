@@ -259,9 +259,13 @@ func forEachScheduledBatch(
 
 // forEachBulkIPBatch streams one pinned, deduplicated bulk-list version into
 // the same bounded immutable jobs used by the file-based scheduler.
+type bulkIPListReader interface {
+	ForEachScanTargetIP(context.Context, int64, func(string) error) error
+}
+
 func forEachBulkIPBatch(
 	ctx context.Context,
-	store *db.TSDBStore,
+	store bulkIPListReader,
 	listID int64,
 	ports []int,
 	visit func(batchIndex int, targets []string) error,
