@@ -88,6 +88,7 @@ func TestBulkScanTargetListsMigrationIsVersionedAndIndexed(t *testing.T) {
 		"CREATE TABLE IF NOT EXISTS scan_target_ip_entries",
 		"ip INET NOT NULL",
 		"idx_scan_target_ip_entries_lookup",
+		"idx_scan_target_rules_active_ip_value",
 		"ON DELETE CASCADE",
 	} {
 		if !strings.Contains(bulkScanTargetListsMigration, required) {
@@ -96,6 +97,6 @@ func TestBulkScanTargetListsMigrationIsVersionedAndIndexed(t *testing.T) {
 	}
 	statements := splitMigrationStatements(bulkScanTargetListsMigration)
 	if len(statements) != 6 {
-		t.Fatalf("got %d statements, expected at least 5", len(statements))
+		t.Fatalf("got %d statements, expected exactly 6", len(statements))
 	}
 }
