@@ -6,6 +6,39 @@ The changelog is curated from the Git commit history and release verification. R
 
 ## [Unreleased]
 
+- No changes recorded yet.
+
+## [0.3.0] - 2026-12-23 (release candidate; tag and publication pending)
+
+### Added
+- Added an embedded, read-only public research dashboard served by the existing Go Control Plane, with overview counters, measurement activity, anomaly rates, verdict distribution, provider aggregates and cross-agent comparisons.
+- Added dashboard analytics filters for date range, provider and aggregation interval, including temporal activity analysis and provider-level anomaly statistics.
+- Added plain-language Russian and English dashboard labels, chart explanations, readable axes, tooltips and a methodology disclaimer distinguishing heuristic anomalies from confirmed blocking.
+- Added Telegram self-service agent onboarding: private-chat commands `/connect`, `/agents` and `/agent-revoke`.
+- Added one-time, expiring enrollment tokens, Telegram-account ownership of enrolled agents, a limit on pending/active enrollments and owner-scoped agent listing/revocation.
+- Added database migration `010_agent_ownership.sql` for agent ownership and enrollment-token metadata.
+- Added a Linux agent installer for systemd-based amd64 and arm64 hosts. It downloads the latest published agent archive, verifies SHA-256, creates a restricted service account and requests the enrollment token through hidden input.
+- Added agent onboarding and public-dashboard documentation, system requirements, web deployment instructions and contributor guidance.
+
+### Changed
+- Expanded the English and Russian project READMEs to describe the current distributed architecture, dashboard, agent onboarding, security boundaries and operational workflows.
+- Improved dashboard analytics presentation and weighted anomaly-rate calculations.
+- Updated the Telegram bot help and onboarding flow for self-service agent management.
+
+### Security and operations
+- Enrollment tokens are stored as SHA-256 hashes, expire after 30 minutes and are redeemable only once.
+- Agent ownership operations are scoped to the Telegram account that enrolled the agent.
+- The installer verifies published archive checksums and avoids placing the enrollment token in command-line arguments.
+- Public dashboard responses expose aggregate data rather than agent credentials, identifiers or raw measurement records; operators must still review disclosure risk for sparse provider cohorts.
+- Existing agents registered before ownership migration have no Telegram owner assigned automatically. They remain registered, but will not appear in an account-scoped `/agents` listing until ownership is established through a supported flow.
+
+### Database and upgrade notes
+- Server startup applies pending database migrations, including migration 010. Back up PostgreSQL/TimescaleDB before upgrading.
+- The release workflow builds separate Server and Agent archives for Linux amd64 and arm64 and publishes SHA-256 checksums after CI and archive validation.
+- The Server archive contains `checkrkn-server`, its configuration example and systemd unit. The Agent archive contains `checkrkn-agent`, `ip_checker`, its configuration example and systemd unit. The Telegram bot is built/deployed separately; it is not included in the Server archive.
+- Agent rollout must be based on the actual agent/API compatibility review. Do not assume that installing the new server automatically updates already deployed agents.
+
+
 - Post-v0.2.1 work: Node.js public website and Dashboard gateway integration, plus further public-dashboard improvements. These changes are not part of the v0.2.1 tag unless explicitly backported and released.
 
 ## [0.2.1] - 2026-12-22
