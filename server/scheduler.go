@@ -24,10 +24,31 @@ const (
 func runScheduler(ctx context.Context, store *db.TSDBStore, cfg serverConfig) {
 	ticker := time.NewTicker(schedulerInterval)
 	defer ticker.Stop()
+	processedSlots := make(map[time.Time]struct{})
 
 	for {
-		if err := enqueueDueScheduledJobs(ctx, store, cfg, time.Now().UTC()); err != nil && ctx.Err() == nil {
-			log.Printf("scheduler: %v", err)
+		now := time.Now().UTC()
+		due := dueScheduleSlots(now, cfg.Scheduler.TimesUTC)
+		pending := make([]time.Time, 0, len(due))
+		for _, slot := range due {
+			if _, done := processedSlots[slot]; !done {
+				pending = append(pending, slot)
+			}
+		}
+		if len(pending) > 0 {
+			handled, err := enqueueScheduledSlots(ctx, store, cfg, pending)
+			if err != nil && ctx.Err() == nil {
+				log.Printf("scheduler: %v", err)
+			} else if handled {
+				for _, slot := range pending {
+					processedSlots[slot] = struct{}{}
+				}
+			}
+		}
+		for slot := range processedSlots {
+			if now.Sub(slot) > 24*time.Hour {
+				delete(processedSlots, slot)
+			}
 		}
 
 		select {
@@ -39,14 +60,18 @@ func runScheduler(ctx context.Context, store *db.TSDBStore, cfg serverConfig) {
 }
 
 func enqueueDueScheduledJobs(ctx context.Context, store *db.TSDBStore, cfg serverConfig, now time.Time) error {
-	slots := dueScheduleSlots(now.UTC(), cfg.Scheduler.TimesUTC)
+	_, err := enqueueScheduledSlots(ctx, store, cfg, dueScheduleSlots(now.UTC(), cfg.Scheduler.TimesUTC))
+	return err
+}
+
+func enqueueScheduledSlots(ctx context.Context, store *db.TSDBStore, cfg serverConfig, slots []time.Time) (bool, error) {
 	if len(slots) == 0 {
-		return nil
+		return false, nil
 	}
 
 	agents, err := store.ListAgents(ctx)
 	if err != nil {
-		return fmt.Errorf("list agents for scheduler: %w", err)
+		return false, fmt.Errorf("list agents for scheduler: %w", err)
 	}
 
 	active := make([]db.AgentRecord, 0, len(agents))
@@ -56,7 +81,7 @@ func enqueueDueScheduledJobs(ctx context.Context, store *db.TSDBStore, cfg serve
 		}
 	}
 	if len(active) == 0 {
-		return nil
+		return false, nil
 	}
 
 	// Pin one immutable target-list version for the complete scheduling pass.
@@ -64,20 +89,20 @@ func enqueueDueScheduledJobs(ctx context.Context, store *db.TSDBStore, cfg serve
 	var bulkList *db.ActiveScanTargetIPList
 	if cfg.Scheduler.TargetList != "" {
 		if strings.EqualFold(cfg.Scheduler.Kind, models.ProbeKindDNS) {
-			return fmt.Errorf("job_scheduler.target_list cannot be used with kind=dns")
+			return false, fmt.Errorf("job_scheduler.target_list cannot be used with kind=dns")
 		}
 		bulkList, err = store.GetActiveScanTargetIPList(ctx, cfg.Scheduler.TargetList)
 		if err != nil {
-			return fmt.Errorf("load scheduler target list: %w", err)
+			return false, fmt.Errorf("load scheduler target list: %w", err)
 		}
 		if bulkList.RecordCount == 0 {
-			return fmt.Errorf("scheduler target list %q is empty", bulkList.ListName)
+			return false, fmt.Errorf("scheduler target list %q is empty", bulkList.ListName)
 		}
 	} else {
 		snapshot, err = prepareTargetSnapshot(cfg.Scheduler.TargetFile, cfg.Scheduler.Ports,
 			func(targets []string) models.ScanJobSpec { return scheduledBatchSpec(cfg, targets) })
 		if err != nil {
-			return fmt.Errorf("validate scheduler targets: %w", err)
+			return false, fmt.Errorf("validate scheduler targets: %w", err)
 		}
 		defer func() {
 			if err := snapshot.cleanup(); err != nil {
@@ -124,13 +149,13 @@ func enqueueDueScheduledJobs(ctx context.Context, store *db.TSDBStore, cfg serve
 			batchCount, err = forEachScheduledBatch(snapshot.path, cfg.Scheduler.Ports, visit)
 		}
 		if err != nil {
-			return fmt.Errorf("enqueue scheduled slot %s: %w", baseKey, err)
+			return false, fmt.Errorf("enqueue scheduled slot %s: %w", baseKey, err)
 		}
 		log.Printf("scheduler: slot %s processed; batches=%d new_jobs=%d",
 			baseKey, batchCount, createdCount)
 	}
 
-	return nil
+	return true, nil
 }
 
 func scheduledBatchSpec(cfg serverConfig, targets []string) models.ScanJobSpec {
