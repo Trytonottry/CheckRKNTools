@@ -428,3 +428,51 @@ func TestStartScanJobCancelsWhenTargetAuthorizationWasRevoked(t *testing.T) {
 			status, failureReason, assignedAgent)
 	}
 }
+
+
+func TestStartScanJobCancelsWhenBulkTargetListIsDeactivated(t *testing.T) {
+	store := newReliabilityTestStore(t)
+	ctx := context.Background()
+	agentID := newReliabilityTestAgent(t, store, "revoked-bulk-target")
+	id, err := newUUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	listName := "start-bulk-authorization-" + id
+	t.Cleanup(func() {
+		_, _ = store.pool.Exec(context.Background(),
+			"DELETE FROM scan_target_ip_lists WHERE list_name = $1", listName)
+	})
+	if _, err := store.ImportScanTargetIPList(ctx, strings.NewReader("1.1.1.1\n"),
+		ScanTargetIPListImportOptions{ListName: listName, ConfirmedBy: "integration-test"}); err != nil {
+		t.Fatal(err)
+	}
+
+	jobID, created, err := store.CreateScanJob(ctx, reliabilityTestSpec(), agentID, "", "integration-test")
+	if err != nil || !created {
+		t.Fatalf("create bulk-authorized job: created=%v err=%v", created, err)
+	}
+	job, err := store.ClaimNextScanJob(ctx, agentID)
+	if err != nil || job == nil || job.ID != jobID {
+		t.Fatalf("claim bulk-authorized job = %#v, error = %v", job, err)
+	}
+	if err := store.DeactivateScanTargetIPList(ctx, listName); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.StartScanJob(ctx, jobID, agentID, job.Attempt); !errors.Is(err, ErrScanTargetDenied) {
+		t.Fatalf("start after bulk list deactivation = %v, want ErrScanTargetDenied", err)
+	}
+	var status, failureReason string
+	var assignedAgent *string
+	if err := store.pool.QueryRow(ctx, `
+		SELECT status, failure_reason, assigned_agent_id::text
+		FROM scan_jobs WHERE id = $1
+	`, jobID).Scan(&status, &failureReason, &assignedAgent); err != nil {
+		t.Fatal(err)
+	}
+	if status != "cancelled" || failureReason != "target authorization revoked before start" || assignedAgent != nil {
+		t.Fatalf("bulk-unauthorized job was not cancelled cleanly: status=%q reason=%q agent=%v",
+			status, failureReason, assignedAgent)
+	}
+}
