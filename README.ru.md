@@ -248,11 +248,11 @@ Dashboard покрыт автоматическими тестами. Перед
 - Capability negotiation реализован: агенты объявляют поддерживаемые типы проб, сервер фильтрует выдачу заданий. В распределённом контуре реализованы `tcp_tls` и `dns`; UDP и QUIC/HTTP3 пока не реализованы.
 - Typed TCP/HTTP observations сохраняются; typed TLS handshake metadata пока не реализованы.
 - DNS реализован как распределённый тип задания; UDP и QUIC/HTTP3 как самостоятельные типы заданий ещё не реализованы.
-- Публичный Dashboard реализован, но ещё не проверен на рабочей БД и не развёрнут в публичной сети.
+- Dashboard и агрегирующий API реализованы и покрыты автоматическими тестами. Публичное развёртывание, проверка на рабочей БД, TLS/rate limiting и оценка раскрытия агрегатов относятся к эксплуатационным проверкам оператора; CI не подтверждает состояние production-среды.
 - Dataset ingestion, provenance, PostgreSQL snapshots, automatic refresh и diff реализованы; корреляция датасетов с измерениями (Stage 7) ещё не реализована.
 - Обучение ML-модели остаётся экспериментальным; метки, полученные из собственных вердиктов сканера, не являются независимой ground truth.
 
-Публичный сайт и Node.js gateway: `docs/WEB-DEPLOYMENT.md`. Публичный Dashboard и правила публикации данных: `docs/PUBLIC-DASHBOARD.md`. Target allowlist: `docs/INSTALL.md` и `docs/RELEASE-READINESS.md`. Подробности архитектуры и статуса: [Architecture status](docs/ARCHITECTURE_AUDIT.md), [Module gap analysis](docs/MODULE_GAP_ANALYSIS.md), [Implementation plan](docs/IMPLEMENTATION_PLAN.md).
+Публичный сайт и Node.js gateway: `docs/WEB-DEPLOYMENT.md`. Публичный Dashboard и правила публикации данных: `docs/PUBLIC-DASHBOARD.md`. Target allowlist: `docs/INSTALL.md` и `docs/RELEASE-READINESS.md`. План выпуска и обновления v0.3.0: [Release readiness](docs/RELEASE-READINESS-v0.3.0.md). История изменений: [CHANGELOG](CHANGELOG.md). Подробности архитектуры и статуса: [Architecture status](docs/ARCHITECTURE_AUDIT.md), [Module gap analysis](docs/MODULE_GAP_ANALYSIS.md), [Implementation plan](docs/IMPLEMENTATION_PLAN.md).
 
 ## Участие в разработке
 
