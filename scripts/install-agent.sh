@@ -83,7 +83,7 @@ except ValueError:
 PY
 
 if [[ -z "$AGENT_NAME" ]]; then AGENT_NAME="$(hostname -s)"; fi
-[[ "$AGENT_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$ ]] || die "Invalid agent name; use 1-63 letters, digits, dot, underscore or hyphen"
+[[ "$AGENT_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || die "Invalid agent name; use 1-64 letters, digits, dot, underscore or hyphen"
 
 if [[ -e "$CONFIG_FILE" && "$FORCE_CONFIG" != true ]]; then
   die "$CONFIG_FILE already exists. Review it manually or rerun with --force-config. Existing state will be preserved."
