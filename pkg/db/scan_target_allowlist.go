@@ -205,6 +205,122 @@ func specHostnames(spec models.ScanJobSpec) []string {
 	return out
 }
 
+// FilterActiveBulkIPTargets removes individually denied targets from one
+// scheduler batch. The source list version must still be active; a deactivated
+// or superseded list yields no targets. Manual exact-IP and CIDR denies are
+// applied per address so one deny does not discard an otherwise valid batch.
+func (s *TSDBStore) FilterActiveBulkIPTargets(ctx context.Context, listID int64, targets []string) ([]string, error) {
+	if listID < 1 {
+		return nil, fmt.Errorf("bulk IP list ID must be positive")
+	}
+	if len(targets) == 0 {
+		return nil, nil
+	}
+
+	normalized := make([]string, 0, len(targets))
+	ips := make([]string, 0, len(targets))
+	for _, raw := range targets {
+		target, err := models.ParseScanTarget(raw)
+		if err != nil {
+			return nil, fmt.Errorf("invalid bulk scheduler target %q: %w", raw, err)
+		}
+		fields := strings.Fields(target)
+		if len(fields) == 0 {
+			continue
+		}
+		ip := net.ParseIP(fields[0])
+		if ip == nil {
+			return nil, fmt.Errorf("bulk scheduler target %q is not an IP address", raw)
+		}
+		normalized = append(normalized, target)
+		ips = append(ips, ip.String())
+	}
+	if len(ips) == 0 {
+		return nil, nil
+	}
+
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, kind, value, action, list_name, active
+		FROM scan_target_rules
+		WHERE active AND kind = 'cidr' AND action = 'deny'
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("load active CIDR deny rules: %w", err)
+	}
+	cidrDenies := make([]allowlist.Rule, 0)
+	for rows.Next() {
+		var rule allowlist.Rule
+		if err := rows.Scan(&rule.ID, &rule.Kind, &rule.Value, &rule.Action, &rule.ListName, &rule.Active); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan active CIDR deny rule: %w", err)
+		}
+		cidrDenies = append(cidrDenies, rule)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, fmt.Errorf("iterate active CIDR deny rules: %w", err)
+	}
+	rows.Close()
+
+	exactRules, err := activeManualExactIPRules(ctx, s.pool, ips)
+	if err != nil {
+		return nil, fmt.Errorf("load exact IP deny rules: %w", err)
+	}
+	membership, err := activeBulkListIPs(ctx, s.pool, listID, ips)
+	if err != nil {
+		return nil, fmt.Errorf("verify pinned bulk list membership: %w", err)
+	}
+
+	filtered := make([]string, 0, len(normalized))
+	for i, ip := range ips {
+		if !membership[ip] {
+			continue
+		}
+		if exactRules[ip].Denied {
+			continue
+		}
+		cidrResult := allowlist.CheckIP(ip, cidrDenies)
+		if strings.HasPrefix(cidrResult.Reason, "denied by ") {
+			continue
+		}
+		filtered = append(filtered, normalized[i])
+	}
+	return filtered, nil
+}
+
+func activeBulkListIPs(ctx context.Context, queryer scanTargetRuleQueryer, listID int64, ips []string) (map[string]bool, error) {
+	active := make(map[string]bool)
+	if len(ips) == 0 {
+		return active, nil
+	}
+	rows, err := queryer.Query(ctx, `
+		SELECT DISTINCT host(entry.ip)
+		FROM unnest($1::text[]) AS target(ip)
+		JOIN scan_target_ip_entries AS entry
+		  ON entry.ip = target.ip::inet AND entry.list_id = $2
+		JOIN scan_target_ip_lists AS list
+		  ON list.id = entry.list_id AND list.status = 'active'
+	`, ips, listID)
+	if err != nil {
+		return nil, fmt.Errorf("query pinned active bulk IP membership: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ip string
+		if err := rows.Scan(&ip); err != nil {
+			return nil, fmt.Errorf("scan pinned active bulk IP membership: %w", err)
+		}
+		parsed := net.ParseIP(ip)
+		if parsed != nil {
+			active[parsed.String()] = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate pinned active bulk IP membership: %w", err)
+	}
+	return active, nil
+}
+
 // ActiveBulkAllowedIPs performs one indexed, set-based lookup for all exact IP
 // targets in a job. It never loads the bulk list into application memory.
 func (s *TSDBStore) ActiveBulkAllowedIPs(ctx context.Context, ips []string) (map[string]bool, error) {
