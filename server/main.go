@@ -703,10 +703,10 @@ func (a *api) handleJobs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, models.AgentJobsResponse{Jobs: jobs})
 }
 
-// handleAgentAllowlist serves the active scan-target rules so agents can
-// re-verify job targets independently before execution (defense in depth —
-// the server already gates job creation, but the agent must not trust that
-// the delivered spec is still authorized, e.g. rules changed after enqueue).
+// handleAgentAllowlist is retained for compatibility with older agents.
+// It serves only manual rules from scan_target_rules; bulk IP lists are
+// intentionally never serialized through this legacy endpoint. Current
+// agents rely on the authoritative server-side check in handleJobStart.
 func (a *api) handleAgentAllowlist(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodGet) {
 		return
