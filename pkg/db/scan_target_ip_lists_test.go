@@ -218,4 +218,20 @@ func TestBulkIPListsAreAdditiveAndManualDenyIsGlobal(t *testing.T) {
 	if err := store.CheckScanJobAllowed(ctx, specFor("8.8.8.8")); !errors.Is(err, ErrScanTargetDenied) {
 		t.Fatalf("manual deny from a separate list must override bulk allow: %v", err)
 	}
+
+	if err := store.DeactivateScanTargetIPList(ctx, listA); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CheckScanJobAllowed(ctx, specFor("8.8.8.8")); !errors.Is(err, ErrScanTargetDenied) {
+		t.Fatalf("deactivated bulk list must stop authorizing its IPs: %v", err)
+	}
+	if err := store.CheckScanJobAllowed(ctx, specFor("1.1.1.1")); err != nil {
+		t.Fatalf("deactivating one list must not affect another active list: %v", err)
+	}
+	if err := store.ActivateScanTargetIPListVersion(ctx, listA, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CheckScanJobAllowed(ctx, specFor("8.8.8.8")); !errors.Is(err, ErrScanTargetDenied) {
+		t.Fatalf("global manual deny must still override reactivated bulk list: %v", err)
+	}
 }
