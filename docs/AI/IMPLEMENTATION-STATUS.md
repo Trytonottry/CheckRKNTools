@@ -86,7 +86,7 @@ CI success validates the automated workflow, not clean-VM installation or produc
 - Rule kinds: IP, CIDR and domain.
 - Policy: default-deny; explicit deny overrides allow.
 - Server checks the complete job specification before enqueue.
-- Agent fetches active rules per job and re-checks before executing.
+- Current agents call the server-side job-start authorization endpoint; the legacy rules endpoint remains for older clients and returns manual rules only.
 - DNS jobs authorize the queried DNS name; resolver IP is measurement infrastructure and is not itself allowlist-checked.
 - Domain rules authorize the hostname. Resolved CDN addresses are not each required to have separate IP rules; DNS answers are not pinned through subsequent connection establishment.
 - Dataset membership never grants scan permission.
