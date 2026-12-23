@@ -744,6 +744,10 @@ func (a *api) handleJobStart(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "job_lease_lost", "job is no longer leased to this agent")
 			return
 		}
+		if errors.Is(err, db.ErrScanTargetDenied) {
+			writeError(w, http.StatusForbidden, "scan_target_denied", "one or more job targets are no longer authorized")
+			return
+		}
 		log.Printf("start scan job for agent %s: %v", agent.ID, err)
 		writeError(w, http.StatusInternalServerError, "job_start_failed", "unable to start scan job")
 		return
