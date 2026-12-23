@@ -20,7 +20,7 @@ The project is not yet production-accepted. Clean-VM installation from actual re
 |---|---|---|
 | Scanner | root Go files | TCP/TLS/HTTP measurements, verdicts, throughput and JSONL journal |
 | Control Plane | server/ | API, agent registry, jobs, scheduler, allowlist CLI, metrics |
-| Agent | agent/ | Enrollment, heartbeat, polling, policy re-check, execution and spool |
+| Agent | agent/ | Enrollment, heartbeat, polling, server-authorized start, execution and spool |
 | Bot | bot/ | Local scanner/reporting path, separate from distributed queue |
 | Models | pkg/models/ | API/job models, validation, run config and typed observations |
 | Persistence | pkg/db/ | PostgreSQL/TimescaleDB schema, migrations and job/report persistence |
