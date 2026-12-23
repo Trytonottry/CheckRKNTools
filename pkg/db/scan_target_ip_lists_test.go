@@ -95,12 +95,20 @@ func TestImportScanTargetIPListActivatesAtomicallyAndRollsBack(t *testing.T) {
 
 	first, err := store.ImportScanTargetIPList(context.Background(),
 		strings.NewReader("8.8.8.8\n1.1.1.1\n8.8.8.8\n"),
-		ScanTargetIPListImportOptions{ListName: listName, ConfirmedBy: "test"})
+		ScanTargetIPListImportOptions{ListName: listName, Source: "test-source", Provenance: "authorized fixture", ConfirmedBy: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if first.Version != 1 || first.RecordCount != 2 || first.DuplicateCount != 1 {
 		t.Fatalf("unexpected first import result: %+v", first)
+	}
+	versions, err := store.ListScanTargetIPListVersions(context.Background(), listName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(versions) != 1 || versions[0].Source != "test-source" ||
+		versions[0].Provenance != "authorized fixture" || versions[0].ConfirmedBy != "test" {
+		t.Fatalf("bulk list version history lost provenance: %+v", versions)
 	}
 	bulkAllowed, err := store.ActiveBulkAllowedIPs(context.Background(), []string{"8.8.8.8"})
 	if err != nil {
