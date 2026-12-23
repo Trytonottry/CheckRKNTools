@@ -198,7 +198,6 @@ func (s *TSDBStore) ImportScanTargetIPList(ctx context.Context, input io.Reader,
 	}, nil
 }
 
-
 // ActiveScanTargetIPList identifies the immutable active version selected by a
 // scheduler run. The list ID pins subsequent streaming reads to that version.
 type ActiveScanTargetIPList struct {
@@ -250,7 +249,6 @@ func (s *TSDBStore) ForEachScanTargetIP(ctx context.Context, listID int64, visit
 	return nil
 }
 
-
 // ActivateScanTargetIPListVersion switches a named list to an already imported
 // immutable version. The current version is retained as retired for rollback.
 func (s *TSDBStore) ActivateScanTargetIPListVersion(ctx context.Context, listName string, version int64) error {
@@ -296,7 +294,6 @@ func (s *TSDBStore) ActivateScanTargetIPListVersion(ctx context.Context, listNam
 	}
 	return nil
 }
-
 
 // ScanTargetIPListVersion is one immutable import, active or retained for rollback.
 type ScanTargetIPListVersion struct {
