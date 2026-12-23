@@ -15,6 +15,8 @@ import (
 
 // ScanTargetIPListImportOptions describes an atomic replacement of one named
 // bulk allowlist. Existing versions remain available for rollback.
+const bulkScanTargetActivationLockKey int64 = 0x43484B524E495031
+
 type ScanTargetIPListImportOptions struct {
 	ListName   string
 	Source     string
@@ -97,8 +99,8 @@ func (s *TSDBStore) ImportScanTargetIPList(ctx context.Context, input io.Reader,
 	}
 	defer tx.Rollback(ctx)
 
-	// Serialize imports/activation for the same logical list. Other list names
-	// can be imported concurrently.
+	// Serialize imports for the same logical list. The global activation lock
+	// is acquired only after COPY, so large imports do not block job starts.
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`, options.ListName); err != nil {
 		return nil, fmt.Errorf("lock bulk IP list: %w", err)
 	}
@@ -128,6 +130,12 @@ func (s *TSDBStore) ImportScanTargetIPList(ctx context.Context, input io.Reader,
 	}
 	if uniqueCount == 0 {
 		return nil, fmt.Errorf("bulk IP input contains no addresses")
+	}
+
+	// Prevent a job from crossing the exact activation boundary: starts take
+	// the shared form of this lock while activation takes the exclusive form.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, bulkScanTargetActivationLockKey); err != nil {
+		return nil, fmt.Errorf("lock bulk IP activation: %w", err)
 	}
 
 	var version int64
