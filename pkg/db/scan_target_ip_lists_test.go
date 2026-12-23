@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"os"
 	"net/netip"
 	"strings"
@@ -99,6 +100,21 @@ func TestImportScanTargetIPListActivatesAtomicallyAndRollsBack(t *testing.T) {
 	}
 	if first.Version != 1 || first.RecordCount != 2 || first.DuplicateCount != 1 {
 		t.Fatalf("unexpected first import result: %+v", first)
+	}
+	if err := store.CheckScanJobAllowed(context.Background(), specFor("8.8.8.8")); err != nil {
+		t.Fatalf("active bulk list should authorize exact IP: %v", err)
+	}
+	deny, err := store.CreateScanTargetRule(context.Background(), ScanTargetRule{
+		Kind: "ip", Value: "8.8.8.8", Action: "deny", ListName: listName, ConfirmedBy: "test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CheckScanJobAllowed(context.Background(), specFor("8.8.8.8")); !errors.Is(err, ErrScanTargetDenied) {
+		t.Fatalf("manual deny must override bulk allow, got %v", err)
+	}
+	if err := store.DeleteScanTargetRule(context.Background(), deny.ID); err != nil {
+		t.Fatal(err)
 	}
 
 	if _, err := store.ImportScanTargetIPList(context.Background(),
