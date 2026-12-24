@@ -85,15 +85,19 @@ CI passing is not equivalent to production acceptance. Do not mark installation,
 | 0 | Production acceptance of the existing platform | P0 | Clean install, previous-schema upgrade and authorized end-to-end scan are demonstrated |
 | 1 | Observation persistence and probe capability contract | P0/P1 | Typed observations survive scanner → agent → API → database → read path; mixed-version behavior is tested |
 | 2 | Dataset ingestion and provenance | P2 | Immutable, reproducible dataset snapshots can be imported and compared |
-| 3 | Target authorization foundation and probe expansion | P2 | Default-deny IP/CIDR/domain allowlist is implemented; later probes require typed persistence and capability tests |
+| 3 | Target authorization foundation and probe expansion | P2 | Default-deny authorization and bounded typed probes are verified |
 | 4 | Protocol analysis | P2 | Repeatable protocol comparison scenarios produce evidence-linked findings |
 | 5 | Controlled stream measurements | P2 | Bounded tests against project-owned endpoints produce reproducible transfer observations |
 | 6 | DNS analysis | P2 | Resolver and transport differences are measured and analyzed without false certainty |
 | 7 | Dataset-to-measurement correlation | P2 | Dataset membership is correlated with measured availability and confidence, with provenance preserved |
-| 8 | Research analytics | P2/P3 | Cross-vantage and temporal analysis links every finding to source observations |
-| 9 | Path diagnostics and intervention localization | P3 | Traceroute observations are correlated with existing measurements and express uncertainty |
-| 10 | Authorized hop/service inspection | P3, gated | Optional Nmap checks run only against explicitly authorized targets and their results are linked to path evidence |
-| 11 | Operations maturity | P1/P3, continuous | Retention, backup/restore, SLOs and recovery procedures are tested and documented |
+| 8 | Research analytics | P2 | Cross-vantage and temporal analysis links every finding to source observations |
+| 9 | Path diagnostics and intervention localization | P2 | Automated traceroute observations are linked to source results and preserve uncertainty |
+| 10 | Authorized hop/service inspection | P3, gated | Optional inspection runs only against explicitly authorized targets with auditable approval |
+| 11 | Operations maturity | P0/P1, continuous | Watchdog, recovery, backups, SLOs and operational acceptance are tested and documented |
+| 12 | Agent performance and ARM support | P1 | Hardware profiles and batch sizes are benchmarked; supported ARM builds run reliably |
+| 13 | Research portal | P1/P2 | Operators can navigate from aggregate dashboards to reproducible individual findings |
+| 14 | Automated data processing and ML datasets | P2 | Idempotent workers produce versioned, quality-checked datasets with full provenance |
+| 15 | Container orchestration evaluation | P3, gated | A measured operational need justifies K3s/Kubernetes over the existing scheduler/agent model |
 
 Stages may be split into small releases. Do not start a downstream stage while its data-contract or safety prerequisites are missing.
 
@@ -308,6 +312,7 @@ Do not add ML or complex scoring until sufficient quality-controlled data exists
 
 ## 14. Stage 9 — Path diagnostics and intervention localization
 
+**Priority:** P2, after the diagnostic job contract and rate limits are agreed.  
 **Goal:** determine where along a measured route network behavior begins to differ and correlate that evidence with prior scan observations.
 
 ### 9.1 Traceroute measurements
@@ -380,21 +385,24 @@ A module is done only when the behavior is implemented, persisted where required
 
 ## 18. Immediate execution queue
 
-Updated 2026-12-22 after dashboard implementation in master:
+Updated 2026-12-24. This queue is deliberately dependency-ordered; it is not permission to start every workstream in parallel.
 
-1. **P0 operator acceptance:** preview the public dashboard against a disposable/backup copy of the operator database; verify API privacy, sparse-cohort behavior, empty states and query performance. Do not expose it publicly yet.
-2. **P0 operator acceptance:** complete DNS job end-to-end validation on the operator's lab hardware.
-3. **Next feature:** Stage 7 dataset-to-measurement correlation; ingestion, persistence, refresh and snapshot diff are already implemented.
-4. **P1 operations:** clean-VM installation of the actual release archives.
-5. **P1 operations:** sustained two-agent test from independent networks through the intended TLS reverse proxy.
-6. **P1 operations:** validate Prometheus scrape health and actionable alerts under controlled failure conditions.
-7. **P1 operations:** define RPO/RTO and implement WAL/PITR only when supported by operator infrastructure.
-8. **P2:** typed TLS metadata in a separate increment.
-9. **P3:** UDP/QUIC and richer vantage analytics after their data contracts are defined.
-10. **P3:** traceroute/path diagnostics.
-11. **P3 gated:** opt-in Nmap inspection only for explicitly authorized targets.
+1. **P0 — Production acceptance:** preview the existing public dashboard against a disposable/backup database copy; verify privacy, sparse/empty states and query performance.
+2. **P0 — Production acceptance:** complete distributed DNS end-to-end validation on the operator's lab hardware.
+3. **P0 — Reliability:** implement Watchdog MVP with a separate SQLite event/incident store; read operational state from PostgreSQL without changing the portal's primary schema.
+4. **P0 — Reliability:** validate lease expiry, retry, fencing, duplicate delivery, server restart and agent-loss recovery. Reuse existing issue #7 where applicable rather than creating duplicate work.
+5. **P1 — Telemetry:** add bounded agent progress reporting so the server can distinguish slow work from stalled work.
+6. **P1 — ARM:** benchmark 10,000 versus 5,000 targets on Orange Pi Zero 3; do not change the global default before measuring throughput, p95, CPU, RSS, failures and scheduler/DB overhead.
+7. **P1 — Operations:** clean-VM installation of actual Server/Agent release archives, then independent-network validation and controlled alert tests.
+8. **P1 — Portal:** expand operator dashboards and drill-down while preserving the existing aggregate-only public dashboard privacy boundary.
+9. **P2 — Data contract:** complete dataset-to-measurement correlation and preserve exact snapshot/record provenance.
+10. **P2 — Diagnostics:** implement rate-limited traceroute diagnostic jobs linked to the originating result, agent and scan context.
+11. **P2 — Research pipeline:** automate idempotent result processing and versioned Parquet dataset generation; define ML target labels and leakage-safe evaluation before model training.
+12. **P1/P2 — Operations:** define retention, RPO/RTO, WAL/PITR and recurring restore drills based on actual operator infrastructure.
+13. **P3 — Orchestration:** evaluate K3s/Kubernetes only after agent failover is proven at the application/scheduler layer and a managed container pool exists.
+14. **P3, gated:** Nmap/service inspection remains opt-in and limited to explicitly authorized targets.
 
-Do not start all workstreams in parallel. Finish and verify one dependency chain before expanding scope.
+Do not run heavy analytics in the server request path. Do not let a single anomaly create an unbounded diagnostic queue. Every automated action must be rate-limited, idempotent, observable and persisted.
 
 ## 19. Source documents and status maintenance
 
@@ -404,3 +412,46 @@ Do not start all workstreams in parallel. Finish and verify one dependency chain
 - This file — strategic product roadmap.
 
 When these documents disagree with source code, current source and tests take precedence. Update the status baseline and evidence whenever implementation changes materially. Historical audit statements must remain clearly labeled as historical.
+
+
+## 20. Watchdog, agent telemetry and fault tolerance
+
+**Priority:** P0/P1. Detailed design: [reliability-and-agents.md](roadmap/reliability-and-agents.md).
+
+The Watchdog is initially an embedded background component of `checkrkn-server`, not a new service. It reads agent/job state from PostgreSQL and writes events, incident transitions and reports to a separate SQLite database. It must not change the existing portal-facing PostgreSQL schema in the MVP.
+
+The first increment is detection and reporting only: no automatic process restart, job mutation or agent remediation. Use bounded snapshot queries and aggregate queue statistics; do not reuse capped list methods as a complete view of the queue. SQLite uses WAL, explicit migrations and a documented backup/restore procedure.
+
+Progress telemetry is a separate agent→server contract. It reports processed/total work, rate and last-progress time, allowing Watchdog to distinguish a slow job from a stalled one. Recovery remains the responsibility of the existing lease/retry/fencing mechanisms.
+
+## 21. ARM performance and adaptive job sizing
+
+**Priority:** P1. Detailed plan: [arm-performance.md](roadmap/arm-performance.md).
+
+The proposed 5,000-target batch for Orange Pi Zero 3 is a benchmark hypothesis, not a default change. Compare 5,000 and 10,000 targets under the same workload. Measure total throughput, p50/p95 job duration, CPU, RSS, failure/retry rate, queue latency and PostgreSQL/Scheduler overhead. Choose per-agent or per-profile limits only after results are recorded. Keep x86-64 behavior unchanged until separately measured.
+
+Release builds should explicitly cover the supported Linux architectures (initially amd64/arm64); 32-bit ARM is a separate compatibility decision. CI cross-compilation is not a substitute for runtime tests on representative boards.
+
+## 22. Portal and research analytics
+
+**Priority:** P1/P2. Detailed plan: [portal-and-analytics.md](roadmap/portal-and-analytics.md).
+
+Expand the operator portal with system overview, queue/scheduler health, agent fleet, measurement analytics, anomaly detail and diagnostic history. Provide filters, time comparisons, pagination, exports and drill-down to source observations. Keep public aggregate endpoints separate from privileged operator views; never expose agent identifiers, hostnames, raw target data or sensitive job details through public endpoints. Show freshness, sample counts and uncertainty next to derived metrics.
+
+## 23. Automated diagnostics, result processing and ML data
+
+**Priority:** P2. Detailed plan: [diagnostics-and-ml.md](roadmap/diagnostics-and-ml.md).
+
+An anomaly may enqueue a bounded traceroute diagnostic job. The diagnostic run is linked to the originating result/observation, job, agent, destination and timestamp; hop data preserves TTL, responder, RTT, response type and timeouts. Traceroute output is evidence, not proof of the location or cause of filtering. Rate limits, deduplication and authorization checks are mandatory.
+
+A separate worker processes persisted results outside the server request path. Processing is incremental, idempotent, retryable and replayable for a selected period. Versioned Parquet datasets retain source-result references, schema/feature version, time range, transformation version, row counts, quality checks and checksums. Define the ML target/labeling protocol and prevent temporal/source leakage before training models. Model output never replaces raw observations or becomes ground truth.
+
+## 24. Orchestration decision gate
+
+**Priority:** P3, deferred. Detailed plan: [orchestration.md](roadmap/orchestration.md).
+
+K3s/Kubernetes is not a prerequisite for agent failover. First prove application-level reassignment after heartbeat loss/lease expiry and recovery through the existing scheduler. Kubernetes can restart or reschedule containers on surviving nodes; it cannot repair a powered-off or disconnected physical SBC. Evaluate it only for a managed pool of container-capable nodes when measured operational benefits exceed control-plane, resource and maintenance costs.
+
+## 25. Automated work tracking and persistence
+
+The roadmap is maintained in this directory and linked GitHub Issues are the execution queue. Every work item must have an owner/priority, scope, dependencies, acceptance criteria and links to design/implementation evidence. Use issues for actionable tasks and milestones for coherent releases; do not duplicate already-open issues. Update this roadmap when scope or sequencing changes, and update implementation status only after source, tests and required operator acceptance have been checked. Architecture decisions with lasting consequences belong in `docs/adr/` (create only when a real decision is made).
