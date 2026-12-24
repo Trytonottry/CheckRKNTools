@@ -117,6 +117,16 @@ func TestImportScanTargetIPListActivatesAtomicallyAndRollsBack(t *testing.T) {
 	if !bulkAllowed["8.8.8.8"] {
 		t.Fatalf("active bulk membership lookup missed imported IP: %#v", bulkAllowed)
 	}
+	var streamed []string
+	if err := store.ForEachScanTargetIP(context.Background(), first.ID, func(ip string) error {
+		streamed = append(streamed, ip)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(streamed) != 2 || streamed[0] != "1.1.1.1" || streamed[1] != "8.8.8.8" {
+		t.Fatalf("bulk IP streaming must return host addresses without inet masks: %#v", streamed)
+	}
 	if err := store.CheckScanJobAllowed(context.Background(), specFor("8.8.8.8")); err != nil {
 		t.Fatalf("active bulk list should authorize exact IP: %v", err)
 	}
