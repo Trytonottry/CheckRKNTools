@@ -1,6 +1,6 @@
 # CheckRKNTools — roadmap
 
-**Status baseline:** `master` at `f29e2c2200e63e206f1911c72043dab7c83f6a58` (2026-12-22); latest published release `v0.2.0` at `9bf4b5840e91ca48b74f1a3ff64706c079aa527f`  
+**Status baseline:** master at `a3ba127c4ce14bee11ed5f328eb9df2c38b7cc07` (2026-12-24). Release state and implementation evidence are maintained in `docs/AI/IMPLEMENTATION-STATUS.md`.  
 **Purpose:** strategic roadmap for the existing CheckRKNTools project. This document describes the intended product direction and ordered work; it does not claim that unchecked items are implemented.
 
 ## 1. Product mission
@@ -389,12 +389,12 @@ Updated 2026-12-24. This queue is deliberately dependency-ordered; it is not per
 
 1. **P0 — Production acceptance:** preview the existing public dashboard against a disposable/backup database copy; verify privacy, sparse/empty states and query performance.
 2. **P0 — Production acceptance:** complete distributed DNS end-to-end validation on the operator's lab hardware.
-3. **P0 — Reliability:** implement Watchdog MVP with a separate SQLite event/incident store; read operational state from PostgreSQL without changing the portal's primary schema.
+3. **P0 — Reliability:** implement [Watchdog MVP (#26)](https://github.com/Trytonottry/CheckRKNTools/issues/26) with a separate SQLite event/incident store; read operational state from PostgreSQL without changing the portal's primary schema.
 4. **P0 — Reliability:** validate lease expiry, retry, fencing, duplicate delivery, server restart and agent-loss recovery. Reuse existing issue #7 where applicable rather than creating duplicate work.
-5. **P1 — Telemetry:** add bounded agent progress reporting so the server can distinguish slow work from stalled work.
-6. **P1 — ARM:** benchmark 10,000 versus 5,000 targets on Orange Pi Zero 3; do not change the global default before measuring throughput, p95, CPU, RSS, failures and scheduler/DB overhead.
+5. **P1 — Telemetry:** add [bounded agent progress reporting (#27)](https://github.com/Trytonottry/CheckRKNTools/issues/27) so the server can distinguish slow work from stalled work.
+6. **P1 — ARM:** [benchmark 10,000 versus 5,000 targets (#28)](https://github.com/Trytonottry/CheckRKNTools/issues/28) on Orange Pi Zero 3; do not change the global default before measuring throughput, p95, CPU, RSS, failures and scheduler/DB overhead.
 7. **P1 — Operations:** clean-VM installation of actual Server/Agent release archives, then independent-network validation and controlled alert tests.
-8. **P1 — Portal:** expand operator dashboards and drill-down while preserving the existing aggregate-only public dashboard privacy boundary.
+8. **P1 — Portal:** [expand operator dashboards and drill-down (#29)](https://github.com/Trytonottry/CheckRKNTools/issues/29) while preserving the existing aggregate-only public dashboard privacy boundary.
 9. **P2 — Data contract:** complete dataset-to-measurement correlation and preserve exact snapshot/record provenance.
 10. **P2 — Diagnostics:** implement rate-limited traceroute diagnostic jobs linked to the originating result, agent and scan context.
 11. **P2 — Research pipeline:** automate idempotent result processing and versioned Parquet dataset generation; define ML target labels and leakage-safe evaluation before model training.
