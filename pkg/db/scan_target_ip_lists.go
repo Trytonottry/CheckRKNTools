@@ -233,7 +233,7 @@ func (s *TSDBStore) GetActiveScanTargetIPList(ctx context.Context, listName stri
 // order. The callback must not retain the supplied string beyond the call.
 func (s *TSDBStore) ForEachScanTargetIP(ctx context.Context, listID int64, visit func(string) error) error {
 	rows, err := s.pool.Query(ctx, `
-		SELECT ip::text FROM scan_target_ip_entries
+		SELECT host(ip) FROM scan_target_ip_entries
 		WHERE list_id = $1 ORDER BY ip
 	`, listID)
 	if err != nil {
