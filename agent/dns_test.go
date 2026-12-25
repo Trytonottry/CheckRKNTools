@@ -170,6 +170,32 @@ func TestParseDNSResponseAAAAandMX(t *testing.T) {
 	}
 }
 
+func TestClassifyDNSErrorDetailed(t *testing.T) {
+	tests := []struct {
+		name, prefix, stage, wantType, wantCode, wantStage string
+		err                                                error
+	}{
+		{"timeout", "DNS_TIMEOUT", "DNS_UDP_EXCHANGE", "DNS_TIMEOUT", "ETIMEDOUT", "DNS_UDP_EXCHANGE", &net.OpError{Op: "read", Net: "udp", Err: syscall.ETIMEDOUT}},
+		{"refused", "CONNECTION_REFUSED", "DNS_TCP_EXCHANGE", "CONNECTION_REFUSED", "ECONNREFUSED", "DNS_TCP_EXCHANGE", &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}},
+		{"malformed", "", "DNS_UDP_EXCHANGE", "DNS_MALFORMED_RESPONSE", "MALFORMED_RESPONSE", "DNS_RESPONSE_PARSE", errDNSMalformed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.err
+			if tt.prefix != "" {
+				err = classifyDNSError(err)
+			}
+			got := classifyDNSErrorDetailed(err, tt.stage)
+			if got.ErrorType != tt.wantType || got.ErrorCode != tt.wantCode || got.ErrorStage != tt.wantStage {
+				t.Fatalf("classification = %+v", got)
+			}
+			if got.ErrorDetail != err.Error() {
+				t.Fatalf("detail = %q, want %q", got.ErrorDetail, err.Error())
+			}
+		})
+	}
+}
+
 func TestClassifyDNSError(t *testing.T) {
 	if err := classifyDNSError(context.DeadlineExceeded); err == nil || !strings.HasPrefix(err.Error(), "DNS_TIMEOUT") {
 		t.Fatalf("deadline -> %v", err)
@@ -229,9 +255,23 @@ func TestExecuteScanJobDispatchesDNS(t *testing.T) {
 			Timeout: "100ms", RunTimeout: "1m",
 		},
 	}
-	// Unroutable resolver: the job must fail with a classified error, not hang.
-	_, err := a.executeScanJob(context.Background(), job, nil)
-	if err == nil {
-		t.Fatal("expected dns job to fail against unroutable resolver")
+	// An exchange failure is a completed measurement with a typed DNS error,
+	// not a failed job that discards the observation.
+	payload, err := a.executeScanJob(context.Background(), job, nil)
+	if err != nil {
+		t.Fatalf("DNS transport failure must be reported as an observation: %v", err)
+	}
+	if len(payload.Results) != 1 || len(payload.Results[0].Observations) != 1 {
+		t.Fatalf("expected one DNS result and observation, got %+v", payload.Results)
+	}
+	dns := payload.Results[0].Observations[0].DNS
+	if dns == nil {
+		t.Fatal("DNS observation missing")
+	}
+	if dns.Error == "" && dns.ResponseCode == "" {
+		t.Fatalf("DNS observation has neither response code nor error: %+v", dns)
+	}
+	if dns.Error != "" && (dns.ErrorType == "" || dns.ErrorCode == "" || dns.ErrorStage == "" || dns.ErrorDetail == "") {
+		t.Fatalf("DNS error metadata is incomplete: %+v", dns)
 	}
 }

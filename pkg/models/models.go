@@ -217,7 +217,10 @@ type DNSObservation struct {
 	TimingMs     int64       `json:"timing_ms"`
 	Question     []byte      `json:"question,omitempty"`
 	AnswerData   []byte      `json:"answer_data,omitempty"`
-	Error        string      `json:"error,omitempty"`
+	Error        string      `json:"error,omitempty"` // Deprecated; use the structured error fields below.
+	ErrorType    string      `json:"error_type,omitempty"`
+	ErrorCode    string      `json:"error_code,omitempty"`
+	ErrorStage   string      `json:"error_stage,omitempty"`
 	ErrorDetail  string      `json:"error_detail,omitempty"`
 }
 

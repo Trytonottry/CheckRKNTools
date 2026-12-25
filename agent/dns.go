@@ -112,43 +112,61 @@ func (a *agentRuntime) executeDNSJob(ctx context.Context, job models.ScanJob, ne
 	}
 	copy(packet[dnsHeaderLen:], question)
 
+	exchangeStarted := time.Now()
+	startedAt := exchangeStarted.UTC()
+	transport := "udp"
+	errorStage := "DNS_UDP_EXCHANGE"
 	var result *dnsExchangeResult
 	var exchangeErr error
 	if spec.DNSTCP {
+		transport = "tcp"
+		errorStage = "DNS_TCP_EXCHANGE"
 		result, exchangeErr = dnsExchangeTCP(ctx, resolver, packet)
 	} else {
 		result, exchangeErr = dnsExchangeUDP(ctx, resolver, packet)
 		// Truncated UDP response: retry over TCP per RFC 7766.
 		if exchangeErr == nil && result.ResponseSize > 0 && result.Truncated {
+			transport = "tcp"
+			errorStage = "DNS_TCP_EXCHANGE"
 			result, exchangeErr = dnsExchangeTCP(ctx, resolver, packet)
 		}
 	}
-	if exchangeErr != nil {
-		return payload, exchangeErr
-	}
-	if result == nil {
-		return payload, errors.New("dns exchange produced no result")
-	}
 
+	exchangeDuration := time.Since(exchangeStarted)
 	dnsObs := &models.DNSObservation{
-		Type:         strings.ToUpper(spec.DNSQueryType),
-		Name:         spec.DNSQueryName,
-		Answers:      result.Answers,
-		ResponseCode: result.ResponseCode,
-		Resolver:     resolver,
-		Transport:    result.Transport,
-		TimingMs:     result.Duration.Milliseconds(),
-		Question:     result.Question,
-		AnswerData:   result.AnswerData,
+		Type:      strings.ToUpper(spec.DNSQueryType),
+		Name:      spec.DNSQueryName,
+		Resolver:  resolver,
+		Transport: transport,
+		TimingMs:  exchangeDuration.Milliseconds(),
 	}
-	if len(result.Answers) == 0 && result.ResponseCode == "" {
-		dnsObs.Error = "no_response"
+	if exchangeErr != nil {
+		classification := classifyDNSErrorDetailed(exchangeErr, errorStage)
+		dnsObs.Error = classification.ErrorType
+		dnsObs.ErrorType = classification.ErrorType
+		dnsObs.ErrorCode = classification.ErrorCode
+		dnsObs.ErrorStage = classification.ErrorStage
+		dnsObs.ErrorDetail = classification.ErrorDetail
+	} else if result == nil {
+		dnsObs.Error = "DNS_EMPTY_RESULT"
+		dnsObs.ErrorType = "DNS_EMPTY_RESULT"
+		dnsObs.ErrorCode = "NO_RESULT"
+		dnsObs.ErrorStage = errorStage
+		dnsObs.ErrorDetail = "dns exchange produced no result"
+	} else {
+		dnsObs.Answers = result.Answers
+		dnsObs.ResponseCode = result.ResponseCode
+		dnsObs.Question = result.Question
+		dnsObs.AnswerData = result.AnswerData
+		if len(result.Answers) == 0 && result.ResponseCode == "" {
+			dnsObs.Error = "no_response"
+		}
 	}
 	obs := models.Observation{
 		Protocol:   "dns",
 		Direction:  "outbound",
-		StartedAt:  time.Now().UTC(),
-		DurationMs: result.Duration.Milliseconds(),
+		StartedAt:  startedAt,
+		DurationMs: exchangeDuration.Milliseconds(),
 		DNS:        dnsObs,
 	}
 	if err := obs.Validate(); err != nil {
@@ -162,7 +180,7 @@ func (a *agentRuntime) executeDNSJob(ctx context.Context, job models.ScanJob, ne
 		IP:           resolver,
 		Port:         dnsDefaultPort,
 		IsAlive:      false,
-		TotalMs:      float64(result.Duration.Milliseconds()),
+		TotalMs:      float64(exchangeDuration.Milliseconds()),
 		Observations: []models.Observation{obs},
 	}
 	payload = models.ReportPayload{
@@ -494,6 +512,66 @@ func dnsTypeName(t uint16) string {
 		return "AAAA"
 	}
 	return fmt.Sprintf("TYPE%d", t)
+}
+
+type dnsErrorClassification struct {
+	ErrorType   string
+	ErrorCode   string
+	ErrorStage  string
+	ErrorDetail string
+}
+
+// classifyDNSErrorDetailed converts an exchange failure into stable metadata.
+// The original wrapped error is retained verbatim for diagnostics.
+func classifyDNSErrorDetailed(err error, stage string) dnsErrorClassification {
+	if errors.Is(err, errDNSMalformed) {
+		return dnsErrorClassification{
+			ErrorType: "DNS_MALFORMED_RESPONSE", ErrorCode: "MALFORMED_RESPONSE",
+			ErrorStage: "DNS_RESPONSE_PARSE", ErrorDetail: err.Error(),
+		}
+	}
+	classification := dnsErrorClassification{ErrorStage: stage, ErrorDetail: err.Error()}
+	switch {
+	case strings.HasPrefix(err.Error(), "DNS_TIMEOUT:"):
+		classification.ErrorType = "DNS_TIMEOUT"
+		classification.ErrorCode = "TIMEOUT"
+	case strings.HasPrefix(err.Error(), "DNS_NXDOMAIN:"):
+		classification.ErrorType = "DNS_NXDOMAIN"
+		classification.ErrorCode = "DNS_NXDOMAIN"
+	case strings.HasPrefix(err.Error(), "CONNECTION_REFUSED:"):
+		classification.ErrorType = "CONNECTION_REFUSED"
+		classification.ErrorCode = "ECONNREFUSED"
+	case strings.HasPrefix(err.Error(), "NETWORK_UNREACHABLE:"):
+		classification.ErrorType = "NETWORK_UNREACHABLE"
+		classification.ErrorCode = "NETWORK_UNREACHABLE"
+	case strings.HasPrefix(err.Error(), "NETWORK_ERROR:"):
+		classification.ErrorType = "NETWORK_ERROR"
+		classification.ErrorCode = "NETWORK_ERROR"
+	default:
+		classification.ErrorType = "DNS_ERROR"
+		classification.ErrorCode = "DNS_ERROR"
+	}
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		switch errno {
+		case syscall.ETIMEDOUT:
+			classification.ErrorCode = "ETIMEDOUT"
+		case syscall.ECONNREFUSED:
+			classification.ErrorCode = "ECONNREFUSED"
+		case syscall.EHOSTUNREACH:
+			classification.ErrorCode = "EHOSTUNREACH"
+		case syscall.ENETUNREACH:
+			classification.ErrorCode = "ENETUNREACH"
+		case syscall.ECONNRESET:
+			classification.ErrorCode = "ECONNRESET"
+		case syscall.EPIPE:
+			classification.ErrorCode = "EPIPE"
+		}
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		classification.ErrorCode = "DEADLINE_EXCEEDED"
+	}
+	return classification
 }
 
 // classifyDNSError maps transport errors to stable prefixes stored in
