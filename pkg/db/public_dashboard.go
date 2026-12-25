@@ -52,7 +52,7 @@ func (s *TSDBStore) PublicOverview(ctx context.Context) (PublicDashboardOverview
 			(SELECT COUNT(*)
 			 FROM results r JOIN scans s ON s.id = r.scan_id
 			 WHERE r.time > NOW() - INTERVAL '24 hours'
-			   AND r.verdict <> '' AND r.verdict <> 'OK' AND s.agent_id IS NOT NULL),
+			   AND r.verdict IN ('SNI_BLOCK_SUSPECTED', 'TLS_FINGERPRINT_SUSPECTED', 'TLS_BLOCK_SUSPECTED', 'HTTP_BLOCKPAGE') AND s.agent_id IS NOT NULL),
 			COALESCE((SELECT MAX(time) FROM scans WHERE agent_id IS NOT NULL), NOW())
 	`).Scan(&out.ScansTotal, &out.ResultsTotal, &out.ActiveAgents,
 		&out.CompletedJobs24h, &out.Anomalies24h, &out.UpdatedAt)
@@ -68,7 +68,7 @@ func (s *TSDBStore) PublicTimeseries(ctx context.Context, since time.Time, bucke
 	rows, err := s.pool.Query(ctx, `
 		SELECT time_bucket($1::interval, r.time) AS bucket,
 		       COUNT(*) AS results,
-		       COUNT(*) FILTER (WHERE r.verdict <> '' AND r.verdict <> 'OK') AS anomalies
+		       COUNT(*) FILTER (WHERE r.verdict IN ('SNI_BLOCK_SUSPECTED', 'TLS_FINGERPRINT_SUSPECTED', 'TLS_BLOCK_SUSPECTED', 'HTTP_BLOCKPAGE')) AS anomalies
 		FROM results r
 		JOIN scans s ON s.id = r.scan_id
 		WHERE r.time >= $2
@@ -252,7 +252,7 @@ func (s *TSDBStore) PublicDashboardHeatmap(ctx context.Context, from, to time.Ti
 			SELECT EXTRACT(DOW FROM r.time AT TIME ZONE 'UTC')::int AS weekday,
 			       EXTRACT(HOUR FROM r.time AT TIME ZONE 'UTC')::int AS hour,
 			       COUNT(*) AS results,
-			       COUNT(*) FILTER (WHERE r.verdict <> '' AND r.verdict <> 'OK') AS anomalies
+			       COUNT(*) FILTER (WHERE r.verdict IN ('SNI_BLOCK_SUSPECTED', 'TLS_FINGERPRINT_SUSPECTED', 'TLS_BLOCK_SUSPECTED', 'HTTP_BLOCKPAGE')) AS anomalies
 			FROM results r
 			JOIN scans s ON s.id = r.scan_id
 			WHERE r.time >= $1 AND r.time < $2
@@ -290,7 +290,7 @@ func (s *TSDBStore) PublicDashboardProviderAnomalies(ctx context.Context, from, 
 		WITH provider_totals AS (
 			SELECT s.source_provider_label AS provider,
 			       COUNT(*) AS measurements,
-			       COUNT(*) FILTER (WHERE r.verdict <> '' AND r.verdict <> 'OK') AS anomalies
+			       COUNT(*) FILTER (WHERE r.verdict IN ('SNI_BLOCK_SUSPECTED', 'TLS_FINGERPRINT_SUSPECTED', 'TLS_BLOCK_SUSPECTED', 'HTTP_BLOCKPAGE')) AS anomalies
 			FROM results r
 			JOIN scans s ON s.id = r.scan_id
 			WHERE r.time >= $1 AND r.time < $2
@@ -306,7 +306,7 @@ func (s *TSDBStore) PublicDashboardProviderAnomalies(ctx context.Context, from, 
 			WHERE r.time >= $1 AND r.time < $2
 			  AND s.agent_id IS NOT NULL
 			  AND s.source_provider_label <> ''
-			  AND r.verdict <> '' AND r.verdict <> 'OK'
+			  AND r.verdict IN ('SNI_BLOCK_SUSPECTED', 'TLS_FINGERPRINT_SUSPECTED', 'TLS_BLOCK_SUSPECTED', 'HTTP_BLOCKPAGE')
 			  AND ($3 = '' OR s.source_provider_label = $3)
 			GROUP BY s.source_provider_label, r.verdict
 		),
@@ -391,7 +391,7 @@ func (s *TSDBStore) PublicDashboardAnalytics(ctx context.Context, from, to time.
 		measurements AS (
 			SELECT time_bucket($1::interval, r.time) AS bucket,
 			       COUNT(*) AS results,
-			       COUNT(*) FILTER (WHERE r.verdict <> '' AND r.verdict <> 'OK') AS anomalies
+			       COUNT(*) FILTER (WHERE r.verdict IN ('SNI_BLOCK_SUSPECTED', 'TLS_FINGERPRINT_SUSPECTED', 'TLS_BLOCK_SUSPECTED', 'HTTP_BLOCKPAGE')) AS anomalies
 			FROM results r
 			JOIN scans s ON s.id = r.scan_id
 			WHERE r.time >= $2 AND r.time < $3
@@ -532,6 +532,56 @@ func (s *TSDBStore) PublicDashboardComparisonFiltered(ctx context.Context, from,
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate filtered public provider comparison: %w", err)
+	}
+	return out, nil
+}
+
+
+type PublicDashboardMethodologyQuality struct {
+	MethodologyVersion string  `json:"methodology_version"`
+	Measurements       int64   `json:"measurements"`
+	Suspected          int64   `json:"suspected"`
+	NetworkErrors      int64   `json:"network_errors"`
+	Indeterminate      int64   `json:"indeterminate"`
+	PotentiallyUnreliable int64 `json:"potentially_unreliable"`
+	PortClosed         int64   `json:"port_closed"`
+}
+
+// PublicDashboardMethodologyQuality keeps aggregates separated by the
+// methodology version that produced each observation.
+func (s *TSDBStore) PublicDashboardMethodologyQuality(ctx context.Context, from, to time.Time, provider string) ([]PublicDashboardMethodologyQuality, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT
+			COALESCE(NULLIF(r.methodology_version, ''), 'legacy') AS methodology_version,
+			COUNT(*) AS measurements,
+			COUNT(*) FILTER (WHERE r.verdict IN ('SNI_BLOCK_SUSPECTED', 'TLS_FINGERPRINT_SUSPECTED', 'TLS_BLOCK_SUSPECTED', 'HTTP_BLOCKPAGE')) AS suspected,
+			COUNT(*) FILTER (WHERE r.error_type <> '' OR r.verdict IN ('UNREACHABLE', 'TLS_UNAVAILABLE', 'DOWN', 'TIMEOUT', 'DNS_ERROR')) AS network_errors,
+			COUNT(*) FILTER (WHERE r.verdict IN ('INDETERMINATE', 'UNSTABLE') OR s.measurement_quality = 'potentially_unreliable') AS indeterminate,
+			COUNT(*) FILTER (WHERE s.measurement_quality = 'potentially_unreliable') AS potentially_unreliable,
+			COUNT(*) FILTER (WHERE r.verdict = 'PORT_CLOSED') AS port_closed
+		FROM results r
+		JOIN scans s ON s.id = r.scan_id
+		WHERE r.time >= $1 AND r.time < $2
+		  AND s.agent_id IS NOT NULL
+		  AND ($3 = '' OR s.source_provider_label = $3)
+		GROUP BY 1
+		ORDER BY 1
+	`, from, to, provider)
+	if err != nil {
+		return nil, fmt.Errorf("query public dashboard methodology quality: %w", err)
+	}
+	defer rows.Close()
+	out := make([]PublicDashboardMethodologyQuality, 0)
+	for rows.Next() {
+		var item PublicDashboardMethodologyQuality
+		if err := rows.Scan(&item.MethodologyVersion, &item.Measurements, &item.Suspected,
+			&item.NetworkErrors, &item.Indeterminate, &item.PotentiallyUnreliable, &item.PortClosed); err != nil {
+			return nil, fmt.Errorf("scan public dashboard methodology quality: %w", err)
+		}
+		out = append(out, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate public dashboard methodology quality: %w", err)
 	}
 	return out, nil
 }
