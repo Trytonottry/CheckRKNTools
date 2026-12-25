@@ -208,16 +208,23 @@ func probeHTTP(address, host string, timeout time.Duration) (status int, blocked
 func httpAddress(ip string) string { return net.JoinHostPort(ip, strconv.Itoa(80)) }
 
 func tcpAttemptsDisagree(r ProbeResult) bool {
-	var first *models.TCPObservation
+	seen := false
+	var firstSuccess bool
+	var firstErrorType, firstErrorCode string
 	for _, observation := range r.Observations {
-		if observation.TCP == nil { continue }
-		if first == nil {
-			first = observation.TCP
+		if observation.TCP == nil {
 			continue
 		}
-		if first.Success != observation.TCP.Success ||
-			first.ErrorType != observation.TCP.ErrorType ||
-			first.ErrorCode != observation.TCP.ErrorCode {
+		if !seen {
+			seen = true
+			firstSuccess = observation.TCP.Success
+			firstErrorType = observation.TCP.ErrorType
+			firstErrorCode = observation.TCP.ErrorCode
+			continue
+		}
+		if firstSuccess != observation.TCP.Success ||
+			firstErrorType != observation.TCP.ErrorType ||
+			firstErrorCode != observation.TCP.ErrorCode {
 			return true
 		}
 	}

@@ -7,7 +7,11 @@ import (
 
 func TestBuildRunConfigKeepsLegacyKeysAndFormats(t *testing.T) {
 	got := buildRunConfig(runSettings{
-		probe:   probeConfig{timeout: 3 * time.Second, testDPI: true, targetDomain: "example.org", controlDomain: "example.com", doRDNS: true},
+		probe: probeConfig{
+			timeout: 3 * time.Second, testDPI: true, targetDomain: "example.org",
+			controlDomain: "example.com", doRDNS: true,
+			repeatMaxAttempts: 2, repeatInterval: 500 * time.Millisecond, repeatRateLimit: 20 * time.Millisecond,
+		},
 		workers: 20, ports: []int{443, 8443},
 	})
 	for key, want := range map[string]string{
@@ -20,6 +24,7 @@ func TestBuildRunConfigKeepsLegacyKeysAndFormats(t *testing.T) {
 	for key, want := range map[string]string{
 		"config_schema": runConfigSchema, "methodology_version": methodologyVersion, "probe": "tcp_tls",
 		"rdns": "true", "whois": "false", "ports": "443,8443", "control_domain": "example.com",
+		"repeat_max_attempts": "2", "repeat_interval": "500ms", "repeat_rate_limit": "20ms",
 	} {
 		if got[key] != want {
 			t.Errorf("key %s = %q, want %q", key, got[key], want)
@@ -29,7 +34,7 @@ func TestBuildRunConfigKeepsLegacyKeysAndFormats(t *testing.T) {
 
 func TestBuildRunConfigOmitsSettingsThatDidNotApply(t *testing.T) {
 	got := buildRunConfig(runSettings{probe: probeConfig{timeout: time.Second, controlDomain: "example.com", throttleSamples: 5}, workers: 1})
-	for _, key := range []string{"control_domain", "throttle_samples", "throttle_interval", "speed_url", "speed_control_url", "ports"} {
+	for _, key := range []string{"control_domain", "throttle_samples", "throttle_interval", "speed_url", "speed_control_url", "ports", "repeat_interval", "repeat_rate_limit"} {
 		if _, present := got[key]; present {
 			t.Errorf("%s must be absent when its feature is off", key)
 		}
