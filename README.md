@@ -2,14 +2,14 @@
 
 [English](README.md) · [Русский](README.ru.md)
 
-**An open-source distributed network measurement and diagnostics platform for investigating connectivity anomalies, network filtering, traffic throttling, and possible DPI interference.**
+**A source-available distributed network measurement and diagnostics platform for investigating connectivity anomalies, network filtering, traffic throttling, and possible DPI interference.**
 
 A simple “reachable / unreachable” result is often insufficient. Network restrictions may affect different stages of TCP, TLS, and HTTP communication. CheckRKNTools collects repeatable measurements and compares observations from independent networks and agents.
 
 A single timeout, verdict, or dataset match is not proof of intentional blocking. Findings must remain traceable to raw observations, measurement methodology, time, and vantage point.
 
 [![CI](https://github.com/Trytonottry/CheckRKNTools/actions/workflows/ci.yml/badge.svg)](https://github.com/Trytonottry/CheckRKNTools/actions/workflows/ci.yml)
-[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/license-PolyForm--Noncommercial-1.0.0-orange.svg)](LICENSE)
 
 ## Current capabilities
 
@@ -333,4 +333,4 @@ Contributions to code, measurement methodology, testing, infrastructure, and doc
 
 ## License
 
-CheckRKNTools is released under the MIT License. See [`LICENSE`](LICENSE).
+CheckRKNTools is licensed under the PolyForm Noncommercial License 1.0.0. Commercial use is not permitted unless the copyright holder grants a separate written commercial license. The license also permits specified uses by charitable, educational, public research, public safety or health, environmental protection, and government institutions. This is a source-available license, not an OSI-approved open-source license. See [`LICENSE`](LICENSE).
