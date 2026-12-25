@@ -62,7 +62,11 @@ func (s *dashboardTestStore) PublicDashboardProviderAnomalies(context.Context, t
 
 func (s *dashboardTestStore) PublicDashboardMethodologyQuality(context.Context, time.Time, time.Time, string) ([]db.PublicDashboardMethodologyQuality, error) {
 	return []db.PublicDashboardMethodologyQuality{
-		{MethodologyVersion: "v2", Measurements: 100, Suspected: 10, NetworkErrors: 25, Indeterminate: 30, PotentiallyUnreliable: 5, PortClosed: 8},
+		{MethodologyVersion: "v2", Measurements: 100, Suspected: 10, NetworkErrors: 25, Indeterminate: 30, PotentiallyUnreliable: 5, PortClosed: 8,
+			ControlHealthy: 7, ControlDegraded: 2, ControlUnavailable: 1, ControlUnknown: 0,
+			RepeatedMeasurements: 40, RepeatStable: 30, RepeatUnstable: 5, RepeatIndeterminate: 5,
+			CrossVantageGroups: 12, CrossVantageSamples: 36, CrossVantageAgreement: 20,
+			CrossVantageDisagreement: 4, CrossVantageIndeterminate: 12, CrossVantageAgreementRate: 83.3},
 	}, nil
 }
 
@@ -295,7 +299,10 @@ func TestPublicDashboardMethodologyQualitySeparatesVersions(t *testing.T) {
 	}
 	if len(got.Items) != 1 || got.Items[0].MethodologyVersion != "v2" ||
 		got.Items[0].Suspected != 10 || got.Items[0].NetworkErrors != 25 ||
-		got.Items[0].Indeterminate != 30 || got.Items[0].PotentiallyUnreliable != 5 {
+		got.Items[0].Indeterminate != 30 || got.Items[0].PotentiallyUnreliable != 5 ||
+		got.Items[0].ControlDegraded != 2 || got.Items[0].RepeatedMeasurements != 40 ||
+		got.Items[0].RepeatUnstable != 5 || got.Items[0].CrossVantageAgreement != 20 ||
+		got.Items[0].CrossVantageDisagreement != 4 {
 		t.Fatalf("unexpected methodology quality response: %+v", got)
 	}
 }
