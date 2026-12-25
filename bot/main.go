@@ -393,13 +393,22 @@ func (b *Bot) cmdCompare(ctx context.Context, m *Message) {
 		return
 	}
 	if len(rows) == 0 {
-		b.reply(ctx, m, "Различий между агентами за 24 часа нет")
+		b.reply(ctx, m, "Нет пересекающихся измерений от нескольких агентов за 24 часа")
 		return
 	}
 	var sb strings.Builder
-	sb.WriteString("🌍 <b>Доступно не из всех сетей:</b>\n")
+	sb.WriteString("🌍 <b>Сопоставление агентов за 24 часа:</b>\n")
 	for _, r := range rows {
-		sb.WriteString(fmt.Sprintf("• <code>%s:%d</code> %d/%d — %s\n", esc(r.IP), r.Port, r.OKVantages, r.Vantages, esc(r.Detail)))
+		agreement := "n/a"
+		if r.ConclusiveVantages > 0 {
+			agreement = fmt.Sprintf("%.0f%%", r.AgreementRate)
+		}
+		sb.WriteString(fmt.Sprintf(
+			"• <code>%s:%d</code> v=%d conclusive=%d agree=%s mismatch=%d uncertain=%d providers/ASN=%d/%d [%s]\n",
+			esc(r.IP), r.Port, r.Vantages, r.ConclusiveVantages, agreement,
+			r.DisagreementVantages, r.IndeterminateVantages, r.ProviderDiversity,
+			r.ASNDiversity, esc(r.MethodologyVersion),
+		))
 	}
 	b.reply(ctx, m, sb.String())
 }

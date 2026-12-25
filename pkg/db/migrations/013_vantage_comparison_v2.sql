@@ -77,7 +77,7 @@ SELECT
     conclusive_vantages,
     agreement_vantages,
     conclusive_vantages - agreement_vantages AS disagreement_vantages,
-    (agreement_vantages * 100.0 / NULLIF(conclusive_vantages, 0))::double precision AS agreement_rate,
+    COALESCE((agreement_vantages * 100.0 / NULLIF(conclusive_vantages, 0))::double precision, 0) AS agreement_rate,
     provider_diversity,
     asn_diversity,
     CASE

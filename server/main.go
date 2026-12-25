@@ -383,11 +383,20 @@ func runAdminCommand(args []string) error {
 			return err
 		}
 		if len(rows) == 0 {
-			fmt.Println("No differences between vantage points in the last 24h")
+			fmt.Println("No overlapping agent measurements in the last 24h")
 			return nil
 		}
 		for _, row := range rows {
-			fmt.Printf("%s:%d ok=%d/%d %s\n", row.IP, row.Port, row.OKVantages, row.Vantages, row.Detail)
+			agreement := "n/a"
+			if row.ConclusiveVantages > 0 {
+				agreement = fmt.Sprintf("%.1f%%", row.AgreementRate)
+			}
+			fmt.Printf(
+				"%s:%d method=%s vantages=%d conclusive=%d agreement=%s disagreement=%d indeterminate=%d providers=%d asns=%d independence=%s detail=%s\n",
+				row.IP, row.Port, row.MethodologyVersion, row.Vantages, row.ConclusiveVantages,
+				agreement, row.DisagreementVantages, row.IndeterminateVantages,
+				row.ProviderDiversity, row.ASNDiversity, row.IndependenceHint, row.Detail,
+			)
 		}
 		return nil
 	case "jobs":

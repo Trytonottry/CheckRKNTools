@@ -7,17 +7,35 @@ import (
 
 // VantageDiff is a target that only some agents can reach normally.
 type VantageDiff struct {
-	IP         string
-	Port       int
-	Vantages   int64
-	OKVantages int64
-	Detail     string
+	IP                      string
+	Port                    int
+	Vantages                int64
+	OKVantages              int64
+	Detail                  string
+	MethodologyVersion      string
+	SuspectedVantages       int64
+	PortClosedVantages      int64
+	IndeterminateVantages   int64
+	QualityUnknownVantages  int64
+	ConclusiveVantages      int64
+	AgreementVantages       int64
+	DisagreementVantages    int64
+	AgreementRate           float64
+	ProviderDiversity       int64
+	ASNDiversity            int64
+	IndependenceHint        string
 }
 
 func (s *TSDBStore) CompareVantages(ctx context.Context, limit int) ([]VantageDiff, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT ip, port, vantages, ok_vantages, detail
-		FROM vantage_comparison ORDER BY ip, port LIMIT $1`, limit)
+		SELECT ip, port, vantages, ok_vantages, detail,
+			methodology_version, suspected_vantages, port_closed_vantages,
+			indeterminate_vantages, quality_unknown_vantages, conclusive_vantages,
+			agreement_vantages, disagreement_vantages, agreement_rate,
+			provider_diversity, asn_diversity, independence_hint
+		FROM vantage_comparison
+		ORDER BY disagreement_vantages DESC, vantages DESC, ip, port, methodology_version
+		LIMIT $1`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("compare vantages: %w", err)
 	}
@@ -25,7 +43,13 @@ func (s *TSDBStore) CompareVantages(ctx context.Context, limit int) ([]VantageDi
 	var result []VantageDiff
 	for rows.Next() {
 		var d VantageDiff
-		if err := rows.Scan(&d.IP, &d.Port, &d.Vantages, &d.OKVantages, &d.Detail); err != nil {
+		if err := rows.Scan(
+			&d.IP, &d.Port, &d.Vantages, &d.OKVantages, &d.Detail,
+			&d.MethodologyVersion, &d.SuspectedVantages, &d.PortClosedVantages,
+			&d.IndeterminateVantages, &d.QualityUnknownVantages, &d.ConclusiveVantages,
+			&d.AgreementVantages, &d.DisagreementVantages, &d.AgreementRate,
+			&d.ProviderDiversity, &d.ASNDiversity, &d.IndependenceHint,
+		); err != nil {
 			return nil, fmt.Errorf("scan vantage row: %w", err)
 		}
 		result = append(result, d)
