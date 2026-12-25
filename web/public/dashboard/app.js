@@ -15,6 +15,7 @@ const messages = {
     activityOverTime: "How many measurements were made", last24: "Last 24 hours", last7: "Last 7 days", last30: "Last 30 days", last90: "Last 90 days",
     measurementChart: "Number of measurements over time", loadingMeasurements: "Loading measurements…",
     anomalies: "Suspected outcomes", timeseriesPrivacy: "Charts combine all methodology versions unless a version-separated table is shown below.", methodologyQualityTitle: "Measurement quality by methodology", methodologyQualityNote: "Versions are separate. Unreliable vantage points are included in indeterminate; suspected is not confirmed blocking.", methodologyVersion: "Methodology", suspectedColumn: "Suspected", networkErrorsColumn: "Network errors", indeterminateColumn: "Indeterminate", unreliableColumn: "Unreliable vantage", portClosedColumn: "Port closed",
+    reliabilityTitle: "Control health, repeatability and cross-agent comparison", reliabilityNote: "Control and repeat metrics follow the selected date/provider filters. Cross-agent comparison uses the latest 24 hours across all providers.", controlHealthy: "Control healthy", controlDegraded: "Control degraded", controlUnavailable: "Control unavailable", controlUnknown: "Control unknown", repeatedMeasurements: "Repeated", repeatStable: "Stable", repeatUnstable: "Unstable", repeatIndeterminate: "Indeterminate", vantageGroups: "Comparable groups", vantageSamples: "Agent samples", agreement: "Agreement", disagreement: "Disagreement", vantageIndeterminate: "Indeterminate samples", agreementRate: "Agreement rate",
     anomalyAnalysis: "ANOMALY ANALYSIS", anomalyRateTrend: "How often suspected outcomes appeared",
     derivedMetric: "Share of checks with unusual results", anomalyRateChart: "Anomaly rate over time",
     loadingAnalytics: "Loading analytics…",
@@ -49,6 +50,7 @@ const messages = {
     activityOverTime: "Сколько измерений выполнялось", last24: "Последние 24 часа", last7: "Последние 7 дней", last30: "Последние 30 дней", last90: "Последние 90 дней",
     measurementChart: "Количество измерений во времени", loadingMeasurements: "Загрузка измерений…",
     anomalies: "Подозрительные результаты", timeseriesPrivacy: "Графики объединяют все версии методики; таблица ниже показывает версии отдельно.", methodologyQualityTitle: "Качество измерений по версиям методики", methodologyQualityNote: "Версии разделены. Ненадёжные точки входят в категорию недостаточных данных; подозрительные результаты не подтверждают блокировку.", methodologyVersion: "Методика", suspectedColumn: "Подозрительные", networkErrorsColumn: "Сетевые ошибки", indeterminateColumn: "Недостаточно данных", unreliableColumn: "Ненадёжная точка", portClosedColumn: "Порт закрыт",
+    reliabilityTitle: "Контрольная связность, повторы и сравнение агентов", reliabilityNote: "Контрольные проверки и повторы учитывают выбранные период и провайдера. Сравнение агентов — последние 24 часа по всем провайдерам.", controlHealthy: "Контроль доступен", controlDegraded: "Контроль деградировал", controlUnavailable: "Контроль недоступен", controlUnknown: "Контроль неизвестен", repeatedMeasurements: "Повторные", repeatStable: "Стабильные", repeatUnstable: "Нестабильные", repeatIndeterminate: "Недостаточно данных", vantageGroups: "Сравнимые группы", vantageSamples: "Выборка агентов", agreement: "Совпадение", disagreement: "Расхождение", vantageIndeterminate: "Недостаточно данных", agreementRate: "Доля совпадения",
     anomalyAnalysis: "АНАЛИЗ АНОМАЛИЙ", anomalyRateTrend: "Как часто появлялись подозрительные результаты",
     derivedMetric: "Доля проверок с необычным результатом", anomalyRateChart: "График доли аномалий",
     loadingAnalytics: "Загрузка аналитики…",
@@ -236,15 +238,34 @@ function renderProviderAnomalies(items) {
 function renderMethodologyQuality(items) {
   const root = document.getElementById("methodology-quality");
   if (!items.length) { root.innerHTML = emptyMessage("noMeasurements"); return; }
-  const rows = items.map(item => '<tr><th scope="row">' + safe(item.methodology_version) + '</th>' +
+  const qualityRows = items.map(item => '<tr><th scope="row">' + safe(item.methodology_version) + '</th>' +
     '<td>' + number(item.measurements) + '</td><td>' + number(item.suspected) + '</td>' +
     '<td>' + number(item.network_errors) + '</td><td>' + number(item.indeterminate) + '</td>' +
     '<td>' + number(item.potentially_unreliable) + '</td><td>' + number(item.port_closed) + '</td></tr>').join("");
+  const reliabilityRows = items.map(item => '<tr><th scope="row">' + safe(item.methodology_version) + '</th>' +
+    '<td>' + number(item.control_healthy) + '</td><td>' + number(item.control_degraded) + '</td>' +
+    '<td>' + number(item.control_unavailable) + '</td><td>' + number(item.control_unknown) + '</td>' +
+    '<td>' + number(item.repeated_measurements) + '</td><td>' + number(item.repeat_stable) + '</td>' +
+    '<td>' + number(item.repeat_unstable) + '</td><td>' + number(item.repeat_indeterminate) + '</td>' +
+    '<td>' + number(item.cross_vantage_groups) + '</td><td>' + number(item.cross_vantage_samples) + '</td>' +
+    '<td>' + number(item.cross_vantage_agreement) + '</td><td>' + number(item.cross_vantage_disagreement) + '</td>' +
+    '<td>' + number(item.cross_vantage_indeterminate) + '</td><td>' + Number(item.cross_vantage_agreement_rate || 0).toFixed(1) + '%</td></tr>').join("");
   root.innerHTML = '<div class="table-scroll"><table class="anomaly-table"><thead><tr>' +
     '<th>' + safe(t("methodologyVersion")) + '</th><th>' + safe(t("measurementsColumn")) + '</th>' +
     '<th>' + safe(t("suspectedColumn")) + '</th><th>' + safe(t("networkErrorsColumn")) + '</th>' +
     '<th>' + safe(t("indeterminateColumn")) + '</th><th>' + safe(t("unreliableColumn")) + '</th>' +
-    '<th>' + safe(t("portClosedColumn")) + '</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+    '<th>' + safe(t("portClosedColumn")) + '</th></tr></thead><tbody>' + qualityRows + '</tbody></table></div>' +
+    '<h3 class="quality-subheading">' + safe(t("reliabilityTitle")) + '</h3>' +
+    '<div class="table-scroll"><table class="anomaly-table"><thead><tr>' +
+    '<th>' + safe(t("methodologyVersion")) + '</th><th>' + safe(t("controlHealthy")) + '</th>' +
+    '<th>' + safe(t("controlDegraded")) + '</th><th>' + safe(t("controlUnavailable")) + '</th>' +
+    '<th>' + safe(t("controlUnknown")) + '</th><th>' + safe(t("repeatedMeasurements")) + '</th>' +
+    '<th>' + safe(t("repeatStable")) + '</th><th>' + safe(t("repeatUnstable")) + '</th>' +
+    '<th>' + safe(t("repeatIndeterminate")) + '</th><th>' + safe(t("vantageGroups")) + '</th>' +
+    '<th>' + safe(t("vantageSamples")) + '</th><th>' + safe(t("agreement")) + '</th>' +
+    '<th>' + safe(t("disagreement")) + '</th><th>' + safe(t("vantageIndeterminate")) + '</th>' +
+    '<th>' + safe(t("agreementRate")) + '</th></tr></thead><tbody>' + reliabilityRows + '</tbody></table></div>' +
+    '<p class="privacy-note">' + safe(t("reliabilityNote")) + '</p>';
 }
 
 function renderVerdicts(items) {
