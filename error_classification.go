@@ -33,11 +33,13 @@ func ClassifyErrorDetailed(err error) ErrorClassification {
 		case errors.Is(err, context.DeadlineExceeded):
 			code = "DEADLINE_EXCEEDED"
 		default:
-			var netErr net.Error
-			if errors.As(err, &netErr) && netErr.Timeout() {
-				code = "TIMEOUT"
-			} else if strings.HasPrefix(errType, "DNS_") {
+			if strings.HasPrefix(errType, "DNS_") {
 				code = errType
+			} else {
+				var netErr net.Error
+				if errors.As(err, &netErr) && netErr.Timeout() {
+					code = "TIMEOUT"
+				}
 			}
 		}
 	}
