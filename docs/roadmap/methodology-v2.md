@@ -1,0 +1,117 @@
+# Methodology v2 — measurement reliability and evidence quality
+
+**Priority:** P1, high  
+**Parent:** [CheckRKNTools roadmap](../ROADMAP.md)  
+**Scope:** scanner classification, agent control measurements, repeatability, cross-vantage verification and dashboard interpretation.
+
+## Goal
+
+Prevent an unreachable IP address from being automatically interpreted as a blocked IP address. Make results reproducible across agents, networks and time while retaining raw evidence and uncertainty.
+
+## Current problem statement
+
+- The observed share of `UNREACHABLE` has reached 97% in some runs.
+- TCP `TIMEOUT` is a major contributing outcome.
+- Initial comparisons show substantial agreement between agents on overlapping IPs, but the complete overlap population and its statistical properties have not yet been established.
+- Current outcomes do not reliably distinguish intentional blocking from routing failure, host/network unavailability, absence of a listening service, local agent problems or transient faults.
+
+These are investigation inputs, not proof that the scanner or network is responsible for every failure. Establish baselines from persisted raw observations before changing thresholds.
+
+## Work plan
+
+### 1. Evidence-aware result classification
+
+- Preserve and distinguish `UNREACHABLE`, `TIMEOUT`, `CONNECTION_REFUSED`, `HOST_UNREACH` and `NET_UNREACH`.
+- Preserve the originating stage, errno/error class and raw diagnostic details where safe.
+- Do not treat TCP timeout as standalone evidence of blocking.
+- Introduce an explicit indeterminate/insufficient-evidence category.
+- Keep transport observations separate from derived classifications; document the evidence required for any stronger verdict.
+
+### 2. Agent connectivity control measurements
+
+- Define a small configurable set of stable public TCP/443 control endpoints.
+- Record DNS resolution, TCP connect and TLS handshake as separate outcomes and timings.
+- Record endpoint identity, address family, resolver and timestamp.
+- If controls fail or degrade, mark measurements from the affected interval/agent as potentially unreliable; do not silently discard them.
+- Avoid depending on a single control endpoint or treating a public endpoint as infallible. Use bounded checks and document endpoint ownership/selection.
+
+### 3. Bounded repeat measurements
+
+- Retry only indeterminate outcomes according to an explicit policy.
+- Set a small maximum attempt count and bounded intervals/backoff.
+- Support cancellation and per-agent/per-target/global rate limits.
+- Record each attempt independently and derive stability from the sequence.
+- Distinguish transient failure from persistent failure without claiming that persistence alone proves intentional blocking.
+
+### 4. Cross-agent verification
+
+- Compare results for the same canonical IP and compatible measurement conditions.
+- Calculate overlap size, agreement rate, disagreement rate and missing observations.
+- Track vantage/network independence; agents behind the same ISP, NAT or upstream path are not necessarily independent.
+- Show sample sizes and confidence limitations.
+- Agreement between two agents is corroboration only, not proof of blocking.
+
+### 5. Adaptive scan parameters
+
+- Re-evaluate `timeout`, `workers` and `throttle` using measured agent throughput and channel quality.
+- Benchmark per hardware/network profile rather than assuming one global optimal setting.
+- Detect local resource saturation and control-endpoint degradation as possible confounders.
+- Keep concurrency, retry and total workload bounded. Do not increase load automatically in response to failures.
+
+### 6. Stage-level measurement model
+
+Record independent outcomes for:
+1. DNS resolution.
+2. TCP connect.
+3. TLS handshake.
+4. TLS/SNI and any authorized DPI-related analysis.
+
+A failure at one stage must not be rewritten as a result from a later stage. Preserve successful earlier stages and the exact failure stage.
+
+### 7. Dashboard and analytics
+
+- Separate supported blocking evidence from network/transport errors and indeterminate results.
+- Do not display `UNREACHABLE` as a blocking percentage.
+- Show indeterminate share, control-check health, repeat stability and cross-agent agreement/disagreement.
+- Display sample count, freshness and measurement-quality indicators.
+- Make the evidence and limitations behind a classification inspectable.
+- Filter or explicitly label aggregates by methodology version; do not silently mix versions.
+
+### 8. Methodology versioning
+
+- Add a `methodology_version` identifier to each scan/run context.
+- Persist the effective methodology version and relevant parameters with the scan.
+- Keep historical results immutable; do not retroactively relabel old scans as v2.
+- Support explicit comparison between versions with clear labels and compatible denominators.
+- Document classification rules and changes for each version.
+
+## Recommended implementation sequence
+
+1. Audit current classification code, persisted values and dashboard queries; quantify outcome distribution and agent overlap.
+2. Implement evidence-aware classification and stage-level observations.
+3. Add control endpoint measurements and quality flags.
+4. Add bounded repeat measurements.
+5. Add cross-agent agreement metrics with network-independence caveats.
+6. Benchmark and tune timeout/workers/throttle by profile.
+7. Update dashboard and introduce methodology versioning before publishing mixed-version comparisons.
+
+The first useful release should stop false certainty: separate timeout/network errors from confirmed evidence and identify unhealthy measurement vantage points. Do not block this on a sophisticated statistical model.
+
+## Acceptance criteria
+
+- TCP timeout is not independently classified as confirmed blocking.
+- DNS, TCP connect and TLS handshake outcomes are independently observable.
+- Control-check failures flag potentially unreliable agent/time windows.
+- Repeats are bounded, cancellable and rate-limited.
+- Cross-agent comparison reports overlap, agreement, disagreement and sample size.
+- Dashboard separates supported blocking evidence, network unavailability and indeterminate outcomes.
+- Every scan records `methodology_version`; cross-version comparisons are explicit.
+- Classification rules and known limitations are documented and covered by tests.
+
+## Non-goals and constraints
+
+- No complex correlation engine in the first increment.
+- No unbounded retries or automatic workload escalation.
+- No claim that control endpoints are universally reachable or authoritative.
+- No claim that cross-agent agreement alone proves blocking.
+- No retroactive reinterpretation of historical observations without an explicit versioned reprocessing operation.
