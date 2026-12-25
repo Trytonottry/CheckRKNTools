@@ -56,10 +56,10 @@ func TestClassifyErrorTypes(t *testing.T) {
 
 func TestClassifyErrorDetailed(t *testing.T) {
 	tests := []struct {
-		name      string
-		err       error
-		wantType  string
-		wantCode  string
+		name     string
+		err      error
+		wantType string
+		wantCode string
 	}{
 		{"nil", nil, "", ""},
 		{"refused", dialErr(syscall.ECONNREFUSED), "CONN_REFUSED", "ECONNREFUSED"},
