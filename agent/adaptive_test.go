@@ -12,6 +12,14 @@ func adaptiveSpec() models.ScanJobSpec {
 	return models.ScanJobSpec{Timeout: "3s", Workers: 20}
 }
 
+func throttleAdaptiveSpec() models.ScanJobSpec {
+	spec := adaptiveSpec()
+	spec.DoThrottle = true
+	spec.ThrottleSamples = 6
+	spec.ThrottleInterval = "50ms"
+	return spec
+}
+
 func controlReport(status string, observedAt time.Time, rtts ...float64) *models.ControlCheckReport {
 	configured := len(rtts)
 	if status == "degraded" || configured == 0 {
@@ -100,9 +108,47 @@ func TestAdaptScanParametersCapsTimeoutAndNeverReducesIt(t *testing.T) {
 	}
 }
 
+func TestAdaptThrottleParametersReduceLoadForDegradedControl(t *testing.T) {
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name          string
+		status        string
+		rtt           float64
+		wantSamples   int
+		wantInterval  string
+		wantReason    string
+	}{
+		{name: "degraded", status: "degraded", rtt: 100, wantSamples: 3, wantInterval: "100ms", wantReason: "control_degraded_throttle"},
+		{name: "unavailable", status: "unavailable", wantSamples: 1, wantInterval: "250ms", wantReason: "control_unavailable_throttle"},
+		{name: "high RTT", status: "healthy", rtt: 1000, wantSamples: 3, wantInterval: "100ms", wantReason: "control_rtt_throttle"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var report *models.ControlCheckReport
+			if test.rtt > 0 {
+				report = controlReport(test.status, now.Add(-time.Minute), test.rtt)
+			} else {
+				report = controlReport(test.status, now.Add(-time.Minute))
+			}
+			effective, decision := adaptScanParameters(throttleAdaptiveSpec(), report, 8, now)
+			if effective.ThrottleSamples != test.wantSamples || effective.ThrottleInterval != test.wantInterval {
+				t.Fatalf("effective throttle = %d samples / %s, want %d / %s",
+					effective.ThrottleSamples, effective.ThrottleInterval, test.wantSamples, test.wantInterval)
+			}
+			found := false
+			for _, reason := range decision.Reasons {
+				found = found || reason == test.wantReason
+			}
+			if !found {
+				t.Fatalf("decision reasons %v do not include %q", decision.Reasons, test.wantReason)
+			}
+		})
+	}
+}
+
 func TestRunConfigForReportRecordsAdaptiveDecision(t *testing.T) {
 	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
-	requested := adaptiveSpec()
+	requested := throttleAdaptiveSpec()
 	report := controlReport("degraded", now, 1000)
 	effective, decision := adaptScanParameters(requested, report, 4, now)
 	config := runConfigForReportWithAdaptive(map[string]string{"timeout": effective.Timeout, "workers": "4"}, requested, effective, decision)
@@ -112,6 +158,9 @@ func TestRunConfigForReportRecordsAdaptiveDecision(t *testing.T) {
 	for key, want := range map[string]string{
 		"requested_timeout": "3s", "effective_timeout": "4s",
 		"requested_workers": "20", "effective_workers": "4",
+		"requested_do_throttle": "true", "effective_do_throttle": "true",
+		"requested_throttle_samples": "6", "effective_throttle_samples": "3",
+		"requested_throttle_interval": "50ms", "effective_throttle_interval": "100ms",
 		"control_health": "degraded", "adaptive_policy_version": "1",
 	} {
 		if config[key] != want {
