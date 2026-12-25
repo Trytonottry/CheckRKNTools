@@ -111,12 +111,12 @@ func TestAdaptScanParametersCapsTimeoutAndNeverReducesIt(t *testing.T) {
 func TestAdaptThrottleParametersReduceLoadForDegradedControl(t *testing.T) {
 	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
 	tests := []struct {
-		name          string
-		status        string
-		rtt           float64
-		wantSamples   int
-		wantInterval  string
-		wantReason    string
+		name         string
+		status       string
+		rtt          float64
+		wantSamples  int
+		wantInterval string
+		wantReason   string
 	}{
 		{name: "degraded", status: "degraded", rtt: 100, wantSamples: 3, wantInterval: "100ms", wantReason: "control_degraded_throttle"},
 		{name: "unavailable", status: "unavailable", wantSamples: 1, wantInterval: "250ms", wantReason: "control_unavailable_throttle"},
