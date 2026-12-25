@@ -416,9 +416,9 @@ func TestTLSObservationFailedHandshakeValidationAndJSONRoundtrip(t *testing.T) {
 		Outcome: "timeout",
 		Attempts: 3,
 		ServerName: "example.test",
-		ErrorType: "TIMEOUT",
-		ErrorCode: "DEADLINE_EXCEEDED",
-		ErrorStage: "TLS_HANDSHAKE",
+		ErrorType:   "TIMEOUT",
+		ErrorCode:   "DEADLINE_EXCEEDED",
+		ErrorStage:  "TLS_HANDSHAKE",
 		ErrorDetail: "read tcp 192.0.2.1:1234->192.0.2.2:443: i/o timeout",
 	}
 	if err := want.Validate(); err != nil {
