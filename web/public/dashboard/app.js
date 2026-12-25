@@ -10,12 +10,12 @@ const messages = {
     timeRange: "Time range", analyticsFilters: "Analytics filters", dateFrom: "From", dateTo: "To", providerFilter: "Provider", allProviders: "All providers", bucketFilter: "Aggregation", bucket15m: "15 minutes", bucket1h: "1 hour", bucket6h: "6 hours", bucket1d: "1 day", applyFilters: "Apply filters", filterLimit: "Maximum selectable period: 366 days. Dates are interpreted in UTC.", overviewStats: "Overview statistics", totalScans: "Total scans",
     measurements: "Measurements", aggregateRegistered: "Aggregate count · registered agents",
     activeAgents: "Active agents", registeredAgents: "Registered agents",
-    recentAnomalies: "Recent anomalies", last24Hours: "Last 24 hours",
+    recentAnomalies: "Recent suspected outcomes", last24Hours: "Last 24 hours",
     completedJobs: "Completed jobs", measurementVolume: "MEASUREMENTS",
     activityOverTime: "How many measurements were made", last24: "Last 24 hours", last7: "Last 7 days", last30: "Last 30 days", last90: "Last 90 days",
     measurementChart: "Number of measurements over time", loadingMeasurements: "Loading measurements…",
     anomalies: "Suspected outcomes", timeseriesPrivacy: "Charts combine all methodology versions unless a version-separated table is shown below.", methodologyQualityTitle: "Measurement quality by methodology", methodologyQualityNote: "Versions are kept separate; suspected outcomes are not confirmed blocking.", methodologyVersion: "Methodology", suspectedColumn: "Suspected", networkErrorsColumn: "Network errors", indeterminateColumn: "Indeterminate", unreliableColumn: "Unreliable vantage", portClosedColumn: "Port closed",
-    anomalyAnalysis: "ANOMALY ANALYSIS", anomalyRateTrend: "How often unusual results appeared",
+    anomalyAnalysis: "ANOMALY ANALYSIS", anomalyRateTrend: "How often suspected outcomes appeared",
     derivedMetric: "Share of checks with unusual results", anomalyRateChart: "Anomaly rate over time",
     loadingAnalytics: "Loading analytics…",
     anomalyRateNote: "The percentage shows suspected outcomes only. It is not a confirmed blocking rate.",
@@ -33,8 +33,8 @@ const messages = {
     noProviderMeasurements: "No provider measurements in this period.", noComparison: "No provider comparison data in this period.",
     unavailable: "Dashboard data is temporarily unavailable. Retry shortly.",
     comparisonUnavailable: "Provider comparison is temporarily unavailable.",
-    updated: "UPDATED", measurementsShort: "measurements", agentsShort: "agents", allChecksLegend: "All measurements", unusualChecksLegend: "Measurements with unusual results", chartAxisCount: "Measurements", chartAxisPercent: "Share", chartHowToRead: "Each point represents one time interval. Higher values mean more measurements were recorded.", anomalyHowToRead: "This chart shows the percentage of suspected outcomes, not their number.", averageRate: "Average for the selected period",
-    temporalPatterns: "TEMPORAL PATTERNS", activityHeatmap: "Activity by weekday and hour", heatmapTimezone: "UTC", lessActivity: "Less", moreActivity: "More", heatmapNote: "Cells show measurement counts aggregated by UTC weekday and hour for the selected period and provider.", providerAnomaliesTitle: "Unusual results by internet provider", providerAnomaliesNote: "Results that need a closer look", providerAnomalyDefinition: "Suspected rate = suspected outcomes / all measurements. This is not a confirmed blocking rate.", weekdayNames: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], hourLabel: "Hour", providerColumn: "Provider", measurementsColumn: "Measurements", anomaliesColumn: "Anomalies", anomalyRateColumn: "Anomaly rate", leadingVerdictColumn: "Leading verdict",    switchToRussian: "Switch language to Russian", switchToEnglish: "Switch language to English"
+    updated: "UPDATED", measurementsShort: "measurements", agentsShort: "agents", allChecksLegend: "All measurements", unusualChecksLegend: "Suspected outcomes", chartAxisCount: "Measurements", chartAxisPercent: "Share", chartHowToRead: "Each point represents one time interval. Higher values mean more measurements were recorded.", anomalyHowToRead: "This chart shows the percentage of suspected outcomes, not their number.", averageRate: "Average for the selected period",
+    temporalPatterns: "TEMPORAL PATTERNS", activityHeatmap: "Activity by weekday and hour", heatmapTimezone: "UTC", lessActivity: "Less", moreActivity: "More", heatmapNote: "Cells show measurement counts aggregated by UTC weekday and hour for the selected period and provider.", providerAnomaliesTitle: "Suspected outcomes by internet provider", providerAnomaliesNote: "Results that need a closer look", providerAnomalyDefinition: "Suspected rate = suspected outcomes / all measurements. This is not a confirmed blocking rate.", weekdayNames: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], hourLabel: "Hour", providerColumn: "Provider", measurementsColumn: "Measurements", anomaliesColumn: "Anomalies", anomalyRateColumn: "Anomaly rate", leadingVerdictColumn: "Leading verdict",    switchToRussian: "Switch language to Russian", switchToEnglish: "Switch language to English"
   },
   ru: {
     portal: "ПУБЛИЧНЫЙ ИССЛЕДОВАТЕЛЬСКИЙ ПОРТАЛ", publicData: "ПУБЛИЧНЫЕ ДАННЫЕ", loading: "Загрузка…",
@@ -44,12 +44,12 @@ const messages = {
     timeRange: "Период", analyticsFilters: "Фильтры аналитики", dateFrom: "Начало", dateTo: "Окончание", providerFilter: "Провайдер", allProviders: "Все провайдеры", bucketFilter: "Интервал агрегации", bucket15m: "15 минут", bucket1h: "1 час", bucket6h: "6 часов", bucket1d: "1 день", applyFilters: "Применить фильтры", filterLimit: "Максимальный период: 366 дней. Даты интерпретируются в UTC.", overviewStats: "Общая статистика", totalScans: "Всего сканирований",
     measurements: "Измерения", aggregateRegistered: "Агрегированные данные · зарегистрированные агенты",
     activeAgents: "Активные агенты", registeredAgents: "Зарегистрированные агенты",
-    recentAnomalies: "Недавние аномалии", last24Hours: "За последние 24 часа",
+    recentAnomalies: "Недавние подозрительные результаты", last24Hours: "За последние 24 часа",
     completedJobs: "Завершённые задания", measurementVolume: "КОЛИЧЕСТВО ПРОВЕРОК",
     activityOverTime: "Сколько измерений выполнялось", last24: "Последние 24 часа", last7: "Последние 7 дней", last30: "Последние 30 дней", last90: "Последние 90 дней",
     measurementChart: "Количество измерений во времени", loadingMeasurements: "Загрузка измерений…",
     anomalies: "Подозрительные результаты", timeseriesPrivacy: "Графики объединяют все версии методики; таблица ниже показывает версии отдельно.", methodologyQualityTitle: "Качество измерений по версиям методики", methodologyQualityNote: "Версии не смешиваются. Подозрительные результаты не являются подтверждённой блокировкой.", methodologyVersion: "Методика", suspectedColumn: "Подозрительные", networkErrorsColumn: "Сетевые ошибки", indeterminateColumn: "Недостаточно данных", unreliableColumn: "Ненадёжная точка", portClosedColumn: "Порт закрыт",
-    anomalyAnalysis: "АНАЛИЗ АНОМАЛИЙ", anomalyRateTrend: "Как часто появлялись необычные результаты",
+    anomalyAnalysis: "АНАЛИЗ АНОМАЛИЙ", anomalyRateTrend: "Как часто появлялись подозрительные результаты",
     derivedMetric: "Доля проверок с необычным результатом", anomalyRateChart: "График доли аномалий",
     loadingAnalytics: "Загрузка аналитики…",
     anomalyRateNote: "Показатель учитывает только подозрительные результаты. Это не доля подтверждённых блокировок.",
@@ -67,7 +67,7 @@ const messages = {
     noProviderMeasurements: "За этот период нет измерений с данными о провайдерах.", noComparison: "За этот период нет данных для сравнения провайдеров.",
     unavailable: "Данные панели временно недоступны. Повторите попытку позже.",
     comparisonUnavailable: "Сравнение провайдеров временно недоступно.",
-    updated: "ОБНОВЛЕНО", measurementsShort: "измерений", agentsShort: "агентов", allChecksLegend: "Все измерения", unusualChecksLegend: "Измерения с необычным результатом", chartAxisCount: "Измерения", chartAxisPercent: "Доля", chartHowToRead: "Каждая точка — отдельный временной интервал. Чем выше значение, тем больше измерений зафиксировано.", anomalyHowToRead: "Здесь показан процент подозрительных результатов, а не их количество.", averageRate: "Среднее за выбранный период",
+    updated: "ОБНОВЛЕНО", measurementsShort: "измерений", agentsShort: "агентов", allChecksLegend: "Все измерения", unusualChecksLegend: "Подозрительные результаты", chartAxisCount: "Измерения", chartAxisPercent: "Доля", chartHowToRead: "Каждая точка — отдельный временной интервал. Чем выше значение, тем больше измерений зафиксировано.", anomalyHowToRead: "Здесь показан процент подозрительных результатов, а не их количество.", averageRate: "Среднее за выбранный период",
     temporalPatterns: "ВРЕМЕННЫЕ ЗАКОНОМЕРНОСТИ", activityHeatmap: "Активность по дням недели и часам", heatmapTimezone: "UTC", lessActivity: "Меньше", moreActivity: "Больше", heatmapNote: "Ячейки показывают количество измерений по дню недели и часу UTC за выбранный период и провайдера.", providerAnomaliesTitle: "Подозрительные результаты у разных интернет-провайдеров", providerAnomaliesNote: "Подозрительные результаты", providerAnomalyDefinition: "Доля подозрительных результатов = подозрительные измерения / все измерения. Это не доля подтверждённых блокировок.", weekdayNames: ["Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"], hourLabel: "Час", providerColumn: "Провайдер", measurementsColumn: "Измерения", anomaliesColumn: "Аномалии", anomalyRateColumn: "Доля аномалий", leadingVerdictColumn: "Основной вердикт",    switchToRussian: "Переключить язык на русский", switchToEnglish: "Switch language to English"
   }
 };
