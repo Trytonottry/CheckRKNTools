@@ -98,6 +98,8 @@ missing observations.
 - Benchmark per hardware/network profile rather than assuming one global optimal setting.
 - Detect local resource saturation and control-endpoint degradation as possible confounders.
 - Keep concurrency, retry and total workload bounded. Do not increase load automatically in response to failures.
+- Current policy only reduces requested load: cap workers at twice the CPU count; halve throttle samples and enforce at least a 100 ms interval on degraded controls/high RTT; use one throttle sample and at least 250 ms when controls are unavailable. Cap the throttle interval at 1 second.
+- Persist requested and effective timeout, workers, throttle enablement, sample count and interval in `run_config`, together with control health and adaptive reasons.
 
 ### 6. Stage-level measurement model
 
