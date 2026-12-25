@@ -13,6 +13,7 @@ const (
 	adaptiveHighRTTMs     = 750.0
 	adaptiveRTTMultiplier = 4.0
 	adaptiveMaxTimeout    = 10 * time.Second
+	adaptiveMaxThrottleInterval = time.Second
 )
 
 type adaptiveDecision struct {
@@ -92,7 +93,47 @@ func adaptScanParameters(
 		}
 		effective.Timeout = effectiveTimeout.String()
 	}
+	adaptThrottleParameters(&effective, decision)
 	return effective, decision
+}
+
+func adaptThrottleParameters(effective *models.ScanJobSpec, decision adaptiveDecision) {
+	if !effective.DoThrottle || effective.ThrottleSamples < 1 {
+		return
+	}
+	interval, err := time.ParseDuration(effective.ThrottleInterval)
+	if err != nil {
+		return
+	}
+	factor := 1
+	minimumInterval := time.Duration(0)
+	reason := ""
+	switch decision.ControlStatus {
+	case "degraded":
+		factor, minimumInterval, reason = 2, 100*time.Millisecond, "control_degraded_throttle"
+	case "unavailable":
+		factor, minimumInterval, reason = 4, 250*time.Millisecond, "control_unavailable_throttle"
+	default:
+		if decision.ControlMedianRTTMs > adaptiveHighRTTMs {
+			factor, minimumInterval, reason = 2, 100*time.Millisecond, "control_rtt_throttle"
+		}
+	}
+	if factor == 1 {
+		return
+	}
+	effective.ThrottleSamples = (effective.ThrottleSamples + factor - 1) / factor
+	if effective.ThrottleSamples < 1 {
+		effective.ThrottleSamples = 1
+	}
+	interval *= time.Duration(factor)
+	if interval < minimumInterval {
+		interval = minimumInterval
+	}
+	if interval > adaptiveMaxThrottleInterval {
+		interval = adaptiveMaxThrottleInterval
+	}
+	effective.ThrottleInterval = interval.String()
+	decision.Reasons = append(decision.Reasons, reason)
 }
 
 func medianControlRTT(observations []models.ControlObservation) float64 {
