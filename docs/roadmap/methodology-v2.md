@@ -66,10 +66,11 @@ Implemented in the scanner and report validator:
 - A mixed sequence produces `UNSTABLE`; repeated transient failures remain
   `INDETERMINATE`. The effective policy is recorded in `run_config`.
 
+- Persistence of a failure is still not proof of intentional blocking.
+
 The limiter is process-wide per agent, not a cross-agent cluster-wide quota.
 The server scheduler's job concurrency remains the cluster-level workload
 control; do not describe the per-agent limiter as a global cluster limit.
-- Distinguish transient failure from persistent failure without claiming that persistence alone proves intentional blocking.
 
 ### 4. Cross-agent verification
 

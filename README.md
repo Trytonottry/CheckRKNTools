@@ -191,7 +191,7 @@ The default Grafana address is [http://127.0.0.1:3000](http://127.0.0.1:3000). S
 | `TLS_BLOCK_SUSPECTED` | TCP is reachable, but all tested TLS handshakes fail. |
 | `TLS_UNAVAILABLE` | The server responds, but TLS negotiation does not complete. |
 | `HTTP_BLOCKPAGE` | HTTP 451 or a recognized block page is returned. |
-| | `UNSTABLE` | TCP attempts disagree, or packet loss/high connection jitter is observed. |
+| `UNSTABLE` | TCP attempts disagree, or packet loss/high connection jitter is observed. |
 
 Verdicts ending in `_SUSPECTED` are heuristic. Correlate results from multiple agents using the Telegram bot's `/compare` command, `checkrkn-server analyze vantage`, or Grafana.
 
