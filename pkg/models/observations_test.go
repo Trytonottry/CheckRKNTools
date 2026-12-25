@@ -410,11 +410,11 @@ func TestTCPObservationStructuredErrorJSONRoundtrip(t *testing.T) {
 // version or cipher suite exists.
 func TestTLSObservationFailedHandshakeValidationAndJSONRoundtrip(t *testing.T) {
 	want := TLObservation{
-		Profile: "stdlib_sni",
-		Success: false,
-		Outcome: "timeout",
-		Attempts: 3,
-			ServerName: "example.test",
+		Profile:    "stdlib_sni",
+		Success:    false,
+		Outcome:    "timeout",
+		Attempts:   3,
+		ServerName: "example.test",
 
 		ErrorType:   "TIMEOUT",
 		ErrorCode:   "DEADLINE_EXCEEDED",
