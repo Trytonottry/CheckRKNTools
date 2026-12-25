@@ -1,6 +1,6 @@
 # CheckRKNTools — roadmap
 
-**Status baseline:** `master` at `f29e2c2200e63e206f1911c72043dab7c83f6a58` (2026-12-22); latest published release `v0.2.0` at `9bf4b5840e91ca48b74f1a3ff64706c079aa527f`  
+**Status baseline:** master at `a3ba127c4ce14bee11ed5f328eb9df2c38b7cc07` (2026-12-24). Release state and implementation evidence are maintained in `docs/AI/IMPLEMENTATION-STATUS.md`.  
 **Purpose:** strategic roadmap for the existing CheckRKNTools project. This document describes the intended product direction and ordered work; it does not claim that unchecked items are implemented.
 
 ## 1. Product mission
@@ -80,20 +80,77 @@ CI passing is not equivalent to production acceptance. Do not mark installation,
 
 ## 4. Roadmap overview
 
-| Stage | Workstream | Priority | Exit condition |
-|---|---|---:|---|
-| 0 | Production acceptance of the existing platform | P0 | Clean install, previous-schema upgrade and authorized end-to-end scan are demonstrated |
-| 1 | Observation persistence and probe capability contract | P0/P1 | Typed observations survive scanner → agent → API → database → read path; mixed-version behavior is tested |
-| 2 | Dataset ingestion and provenance | P2 | Immutable, reproducible dataset snapshots can be imported and compared |
-| 3 | Target authorization foundation and probe expansion | P2 | Default-deny IP/CIDR/domain allowlist is implemented; later probes require typed persistence and capability tests |
-| 4 | Protocol analysis | P2 | Repeatable protocol comparison scenarios produce evidence-linked findings |
-| 5 | Controlled stream measurements | P2 | Bounded tests against project-owned endpoints produce reproducible transfer observations |
-| 6 | DNS analysis | P2 | Resolver and transport differences are measured and analyzed without false certainty |
-| 7 | Dataset-to-measurement correlation | P2 | Dataset membership is correlated with measured availability and confidence, with provenance preserved |
-| 8 | Research analytics | P2/P3 | Cross-vantage and temporal analysis links every finding to source observations |
-| 9 | Path diagnostics and intervention localization | P3 | Traceroute observations are correlated with existing measurements and express uncertainty |
-| 10 | Authorized hop/service inspection | P3, gated | Optional Nmap checks run only against explicitly authorized targets and their results are linked to path evidence |
-| 11 | Operations maturity | P1/P3, continuous | Retention, backup/restore, SLOs and recovery procedures are tested and documented |
+| Execution order | Workstream | Priority | Start condition / exit condition |
+|---:|---|---:|---|
+| 0 | Production baseline and acceptance (Stage 0) | P0 | Existing release, database, dashboard privacy, DNS path and independent-agent operation are verified; unresolved risks recorded |
+| 1 | Methodology v2 — measurement reliability (Stage 17) | P0/P1 | Classification and control measurements prevent timeout/UNREACHABLE from being presented as confirmed blocking; methodology is versioned |
+| 2 | Shared dispatch design and migration (Stage 16) | P0/P1 | Reviewed design and feature-flagged shared queue with atomic claims, idempotency, leases, fencing and rollback |
+| 3 | Agent progress telemetry and Watchdog (Stage 11) | P1 | Progress is observable; Watchdog detects incidents with bounded reads and separate SQLite history |
+| 4 | Recovery, installation and operational acceptance (Stages 0/11) | P0/P1 | Clean install/upgrade, independent networks, recovery, alerts, backup/restore and RPO/RTO demonstrated |
+| 5 | Agent performance and ARM profiles (Stage 12) | P1 | Benchmarks establish safe batch, concurrency and timeout settings |
+| 6 | Operator portal and methodology-aware analytics (Stage 13) | P1/P2 | Operators inspect fleet health and measurement evidence; public/private boundaries and methodology versions enforced |
+| 7 | Observation contract completion (Stage 1) | P1 | Typed TLS metadata and remaining mixed-version/data-path gaps tested end-to-end |
+| 8 | Dataset ingestion/provenance audit (Stage 2) | P2, maintenance | Existing import pipeline verified reproducible; only concrete gaps addressed |
+| 9 | Remaining DNS analysis (Stage 6) | P2 | Multi-resolver and cross-vantage DNS differences reproducible and linked to raw observations |
+| 10 | Controlled probe expansion (Stage 3) | P2 | TCP/TLS/HTTP/IPv4-vs-IPv6 gaps implemented with typed observations, authorization and bounded resources; UDP/QUIC gated |
+| 11 | Protocol analysis (Stage 4) | P2 | Controlled protocol comparisons produce reproducible, evidence-linked findings |
+| 12 | Controlled stream measurements (Stage 5) | P2 | Bounded authorized transfers produce repeatable measurements with controls |
+| 13 | Dataset-to-measurement correlation (Stage 7) | P2 | Dataset provenance, measured availability and confidence remain separate and queryable |
+| 14 | Research analytics (Stage 8) | P2 | Cross-vantage and temporal analysis reports sample sizes, uncertainty and methodology version |
+| 15 | Traceroute/path diagnostics (Stage 9) | P2 | Rate-limited diagnostics link path observations to source results and preserve uncertainty |
+| 16 | Automated processing and ML datasets (Stage 14) | P2, gated | Reproducible Parquet datasets; ML only after labels and leakage-safe evaluation |
+| 17 | Authorized hop/service inspection (Stage 10) | P3, gated | Explicit authorization, operator approval, narrow scope and audit trail |
+| 18 | Container orchestration evaluation (Stage 15) | P3, deferred | K3s/Kubernetes considered only after application-level failover and a measured managed-pool need |
+
+The execution order above supersedes the historical Stage numbers for prioritization. Stage numbers remain stable identifiers for existing detailed sections and cross-references; they are not an execution sequence.
+
+### Delivery policy — one active workstream
+
+- Work strictly from execution order 0 downward. Only the first unfinished item is the active workstream.
+- Keep one primary feature/workstream in active implementation. Prerequisite fixes and production incidents may proceed only when they directly unblock or protect it.
+- A workstream is complete only when its exit criteria are demonstrated in code/tests and, where required, on the operator's real environment.
+- If a prerequisite fails, stop and resolve it before moving forward; do not silently skip it.
+- Reassess the order only when new production evidence changes risk or dependencies; record the reason here.
+- Verify completed foundations and close acceptance gaps instead of rebuilding them.
+- Do not start ML, orchestration, broad probe expansion or automatic diagnostics while measurement quality, dispatch and recovery remain unaccepted.
+
+### Release and versioning policy
+
+Every completed top-level item in the **Immediate execution queue** produces exactly one Git tag and one GitHub Release. A release represents an accepted deliverable, not merely merged code or a collection of commits.
+
+- Use Semantic Versioning: `MAJOR.MINOR.PATCH`. Increment **MINOR** for a completed roadmap workstream that adds or materially changes product capability; **PATCH** for backward-compatible fixes and maintenance releases between workstream milestones; **MAJOR** only for an intentional incompatible public/API/data-contract change.
+- Use a plain immutable tag such as `v0.4.0`. The GitHub Release title names the roadmap item (for example, `Methodology v2`); the release body records its execution-order number and roadmap link. Do not encode roadmap labels into the SemVer tag.
+- Assign the actual version only when the item is accepted, based on the latest published release. Do not pre-allocate versions or create placeholder tags.
+- Create the tag on the exact commit that passed acceptance and is intended for release. Never move or reuse a published tag. If a release must be corrected, publish a new patch version.
+- Each release must include: scope and user-visible changes; linked roadmap item and Issues; migration/configuration/compatibility notes; security and authorization implications; tests and production acceptance evidence; known limitations; upgrade and rollback notes; supported artifact/platform matrix where applicable.
+- Update `CHANGELOG.md` (or the repository's established changelog location) as part of the same delivery. Keep release notes and changelog consistent.
+- A roadmap item may contain multiple Issues and implementation PRs, but they do not each create a separate milestone release. Split a roadmap item into separately releasable deliverables only by explicitly updating the roadmap and defining independent acceptance criteria first.
+- Documentation-only roadmap maintenance (including this PR) does not count as completion of a product workstream and does not create a product release.
+- An acceptance/operations-only roadmap item still gets a GitHub Release if it is a top-level queue item; clearly label it as an acceptance milestone and do not imply that new binaries were produced when they were not.
+- Do not mark an item complete or start the next item until its acceptance evidence is recorded, the changelog is updated, and its tag and GitHub Release are published.
+
+The mapping below is intentionally version-neutral until each item is accepted. Release versions are assigned sequentially at release time.
+
+| Execution order | Roadmap item | Release title | Tag / status |
+|---:|---|---|---|
+| 0 | Production baseline and acceptance | Production baseline acceptance | Pending |
+| 1 | Methodology v2 | Methodology v2 | Pending |
+| 2 | Shared dispatch | Shared dispatch | Pending |
+| 3 | Progress telemetry and Watchdog | Agent telemetry and Watchdog | Pending |
+| 4 | Recovery and production operations | Recovery and operations | Pending |
+| 5 | ARM/performance | ARM performance | Pending |
+| 6 | Operator portal | Operator portal and analytics | Pending |
+| 7 | Observation contract completion | Observation contract completion | Pending |
+| 8 | Research foundations | Dataset ingestion and provenance audit | Pending |
+| 9 | Remaining DNS analysis | DNS analysis | Pending |
+| 10 | Probe expansion | Controlled probe expansion | Pending |
+| 11 | Protocol analysis | Protocol analysis | Pending |
+| 12 | Controlled stream measurement | Controlled stream measurement | Pending |
+| 13 | Dataset correlation and research analytics | Research analytics | Pending |
+| 14 | Traceroute diagnostics | Traceroute diagnostics | Pending |
+| 15 | Processing/Parquet/ML | Data processing and ML foundations | Pending |
+| 16 | Authorized service inspection | Authorized service inspection | Pending |
+| 17 | Orchestration evaluation | Orchestration evaluation | Pending |
 
 Stages may be split into small releases. Do not start a downstream stage while its data-contract or safety prerequisites are missing.
 
@@ -308,6 +365,7 @@ Do not add ML or complex scoring until sufficient quality-controlled data exists
 
 ## 14. Stage 9 — Path diagnostics and intervention localization
 
+**Priority:** P2, after the diagnostic job contract and rate limits are agreed.  
 **Goal:** determine where along a measured route network behavior begins to differ and correlate that evidence with prior scan observations.
 
 ### 9.1 Traceroute measurements
@@ -380,21 +438,30 @@ A module is done only when the behavior is implemented, persisted where required
 
 ## 18. Immediate execution queue
 
-Updated 2026-12-22 after dashboard implementation in master:
+Updated 2026-12-25. This is the single ordered execution list. Only the first unfinished item is active; later items are not parallel projects.
 
-1. **P0 operator acceptance:** preview the public dashboard against a disposable/backup copy of the operator database; verify API privacy, sparse-cohort behavior, empty states and query performance. Do not expose it publicly yet.
-2. **P0 operator acceptance:** complete DNS job end-to-end validation on the operator's lab hardware.
-3. **Next feature:** Stage 7 dataset-to-measurement correlation; ingestion, persistence, refresh and snapshot diff are already implemented.
-4. **P1 operations:** clean-VM installation of the actual release archives.
-5. **P1 operations:** sustained two-agent test from independent networks through the intended TLS reverse proxy.
-6. **P1 operations:** validate Prometheus scrape health and actionable alerts under controlled failure conditions.
-7. **P1 operations:** define RPO/RTO and implement WAL/PITR only when supported by operator infrastructure.
-8. **P2:** typed TLS metadata in a separate increment.
-9. **P3:** UDP/QUIC and richer vantage analytics after their data contracts are defined.
-10. **P3:** traceroute/path diagnostics.
-11. **P3 gated:** opt-in Nmap inspection only for explicitly authorized targets.
+1. **Production baseline and acceptance (P0):** review implementation/status against the deployed release; preview the public dashboard against a disposable database copy; verify privacy, sparse/empty states and query performance; complete distributed DNS end-to-end validation. Record actual gaps rather than assuming old acceptance statements are current.
+2. **Methodology v2 (P0/P1):** audit verdict classification and persisted observations; separate DNS/TCP/TLS stages and network error classes; implement independent control endpoints and measurement-quality flags. Then add bounded repeats, cross-agent comparison, adaptive parameters and methodology versioning. TCP timeout is not proof of blocking.
+3. **Shared dispatch (P0/P1):** finish [design issue #31](https://github.com/Trytonottry/CheckRKNTools/issues/31), then implement the smallest feature-flagged shared-queue migration. Preserve pinned jobs, idempotency, capabilities, fairness, leases, fencing, retries and rollback. No switch before concurrency and mixed-version tests pass.
+4. **Progress telemetry and Watchdog (P1):** implement [progress telemetry #27](https://github.com/Trytonottry/CheckRKNTools/issues/27), then [Watchdog MVP #26](https://github.com/Trytonottry/CheckRKNTools/issues/26). Keep Watchdog detection/reporting-only with separate SQLite history and bounded PostgreSQL reads.
+5. **Recovery and production operations (P0/P1):** validate lease expiry, retry, fencing, duplicate delivery, server restart and agent-loss recovery (including [issue #7](https://github.com/Trytonottry/CheckRKNTools/issues/7)); verify clean-VM install/upgrade, independent-network operation, alerts, backup/restore and WAL/PITR/RPO/RTO.
+6. **ARM/performance (P1):** run [5,000 vs 10,000 target benchmark #28](https://github.com/Trytonottry/CheckRKNTools/issues/28) on Orange Pi Zero 3. Measure throughput, p50/p95, CPU, RSS, failures, retries, queue latency and DB/scheduler overhead. Do not change global defaults before evidence.
+7. **Operator portal (P1/P2):** implement [portal work #29](https://github.com/Trytonottry/CheckRKNTools/issues/29) after the methodology data contract is stable. Separate public aggregate data from privileged operator views; expose measurement quality, uncertainty and methodology version.
+8. **Observation contract completion (P1):** finish typed TLS handshake metadata and verify scanner→agent→API→database→read path, including compatibility.
+9. **Research foundations (P2):** audit the already implemented dataset ingestion/provenance path and close only demonstrated gaps. Do not rebuild completed ingestion work.
+10. **Remaining DNS analysis (P2):** bounded multi-resolver, transport and cross-vantage comparison with raw observations and time context.
+11. **Probe expansion (P2):** complete only justified TCP/TLS/HTTP and IPv4/IPv6 gaps. UDP and QUIC/HTTP3 remain separate gated increments after capability and persistence acceptance.
+12. **Protocol analysis (P2):** controlled TLS/SNI/ALPN/HTTP scenarios with repeated samples and explicit controls.
+13. **Controlled stream measurement (P2):** bounded transfers only against project-owned or explicitly authorized endpoints.
+14. **Dataset correlation and research analytics (P2):** preserve source provenance; report sample sizes, freshness, uncertainty and methodology version.
+15. **Traceroute diagnostics (P2):** rate-limited, deduplicated diagnostic jobs linked to originating observations. No automatic Nmap against discovered hops.
+16. **Processing/Parquet/ML (P2, gated):** build an idempotent worker and reproducible versioned datasets. Do not train models until labels, baselines and leakage-safe evaluation are defined.
+17. **Authorized service inspection (P3, gated):** opt-in only, explicit allowlist/authorization, operator confirmation and audit.
+18. **Orchestration evaluation (P3, deferred):** consider K3s/Kubernetes only after application-level failover is proven and a managed container pool creates a measurable need.
 
-Do not start all workstreams in parallel. Finish and verify one dependency chain before expanding scope.
+Operational monitoring, security fixes, backup verification and production incident response remain continuous. They do not authorize parallel feature development.
+
+Do not run heavy analytics in the server request path. Do not let a single anomaly create an unbounded diagnostic queue. Every automated action must be rate-limited, idempotent, observable and persisted.
 
 ## 19. Source documents and status maintenance
 
@@ -404,3 +471,85 @@ Do not start all workstreams in parallel. Finish and verify one dependency chain
 - This file — strategic product roadmap.
 
 When these documents disagree with source code, current source and tests take precedence. Update the status baseline and evidence whenever implementation changes materially. Historical audit statements must remain clearly labeled as historical.
+
+
+## 20. Watchdog, agent telemetry and fault tolerance
+
+**Priority:** P0/P1. Detailed design: [reliability-and-agents.md](roadmap/reliability-and-agents.md).
+
+The Watchdog is initially an embedded background component of `checkrkn-server`, not a new service. It reads agent/job state from PostgreSQL and writes events, incident transitions and reports to a separate SQLite database. It must not change the existing portal-facing PostgreSQL schema in the MVP.
+
+The first increment is detection and reporting only: no automatic process restart, job mutation or agent remediation. Use bounded snapshot queries and aggregate queue statistics; do not reuse capped list methods as a complete view of the queue. SQLite uses WAL, explicit migrations and a documented backup/restore procedure.
+
+Progress telemetry is a separate agent→server contract. It reports processed/total work, rate and last-progress time, allowing Watchdog to distinguish a slow job from a stalled one. Recovery remains the responsibility of the existing lease/retry/fencing mechanisms.
+
+## 21. ARM performance and adaptive job sizing
+
+**Priority:** P1. Detailed plan: [arm-performance.md](roadmap/arm-performance.md).
+
+The proposed 5,000-target batch for Orange Pi Zero 3 is a benchmark hypothesis, not a default change. Compare 5,000 and 10,000 targets under the same workload. Measure total throughput, p50/p95 job duration, CPU, RSS, failure/retry rate, queue latency and PostgreSQL/Scheduler overhead. Choose per-agent or per-profile limits only after results are recorded. Keep x86-64 behavior unchanged until separately measured.
+
+Release builds should explicitly cover the supported Linux architectures (initially amd64/arm64); 32-bit ARM is a separate compatibility decision. CI cross-compilation is not a substitute for runtime tests on representative boards.
+
+## 22. Portal and research analytics
+
+**Priority:** P1/P2. Detailed plan: [portal-and-analytics.md](roadmap/portal-and-analytics.md).
+
+Expand the operator portal with system overview, queue/scheduler health, agent fleet, measurement analytics, anomaly detail and diagnostic history. Provide filters, time comparisons, pagination, exports and drill-down to source observations. Keep public aggregate endpoints separate from privileged operator views; never expose agent identifiers, hostnames, raw target data or sensitive job details through public endpoints. Show freshness, sample counts and uncertainty next to derived metrics.
+
+## 23. Automated diagnostics, result processing and ML data
+
+**Priority:** P2. Detailed plan: [diagnostics-and-ml.md](roadmap/diagnostics-and-ml.md).
+
+An anomaly may enqueue a bounded traceroute diagnostic job. The diagnostic run is linked to the originating result/observation, job, agent, destination and timestamp; hop data preserves TTL, responder, RTT, response type and timeouts. Traceroute output is evidence, not proof of the location or cause of filtering. Rate limits, deduplication and authorization checks are mandatory.
+
+A separate worker processes persisted results outside the server request path. Processing is incremental, idempotent, retryable and replayable for a selected period. Versioned Parquet datasets retain source-result references, schema/feature version, time range, transformation version, row counts, quality checks and checksums. Define the ML target/labeling protocol and prevent temporal/source leakage before training models. Model output never replaces raw observations or becomes ground truth.
+
+## 24. Orchestration decision gate
+
+**Priority:** P3, deferred. Detailed plan: [orchestration.md](roadmap/orchestration.md).
+
+K3s/Kubernetes is not a prerequisite for agent failover. First prove application-level reassignment after heartbeat loss/lease expiry and recovery through the existing scheduler. Kubernetes can restart or reschedule containers on surviving nodes; it cannot repair a powered-off or disconnected physical SBC. Evaluate it only for a managed pool of container-capable nodes when measured operational benefits exceed control-plane, resource and maintenance costs.
+
+## 25. Automated work tracking and persistence
+
+The roadmap is maintained in this directory and linked GitHub Issues are the execution queue. Every work item must have an owner/priority, scope, dependencies, acceptance criteria and links to design/implementation evidence. Use issues for actionable tasks and milestones for coherent releases; do not duplicate already-open issues. Update this roadmap when scope or sequencing changes, and update implementation status only after source, tests and required operator acceptance have been checked. Architecture decisions with lasting consequences belong in `docs/adr/` (create only when a real decision is made).
+
+
+## 26. Shared dispatch and agent enrollment
+
+**Priority:** P0/P1. Detailed design: [dispatch-and-enrollment.md](roadmap/dispatch-and-enrollment.md). Tracking: [Issue #31](https://github.com/Trytonottry/CheckRKNTools/issues/31).
+
+The current scheduler's per-agent fan-out can materialize large queues before actual agent capacity is known. The target direction is a shared pool of logical work items, claimed by authenticated agents only when they have an available execution slot. This retains the existing outbound pull model; it changes queue ownership and dispatch semantics.
+
+The default is one in-flight job per agent, with a bounded configurable limit. Preserve manual pinning, capability matching, fair scheduling, backpressure, lease renewal/expiry, fencing, bounded retry, cancellation and idempotent result delivery. Separate logical work from execution attempts where the current data model permits it; verify source/schema before proposing migrations.
+
+Client-generated UUIDs are identifiers, not credentials. Extend the existing single-use enrollment-token flow and per-agent permanent credentials established during enrollment (client-generated and stored server-side as hashes). Evaluate optional manual approval, enrollment rate limits, revocation and credential rotation. A container image does not grant trust; containerized agents use the same enrollment and identity lifecycle.
+
+Migration must be feature-flagged and staged. Existing pinned jobs remain drainable, and legacy and shared dispatch paths must never duplicate work. Do not introduce a broker or Kubernetes without measured justification.
+
+
+## 27. Methodology v2 — measurement reliability and evidence quality
+
+**Priority:** P1, high. Detailed plan: [methodology-v2.md](roadmap/methodology-v2.md).
+
+**Goal:** prevent network unavailability and measurement failures from being misclassified as intentional blocking, and improve reproducibility across agents and time.
+
+The current high share of `UNREACHABLE` results (observed up to 97%) and the prevalence of TCP `TIMEOUT` require a methodology review. A timeout is an observation about a failed connection attempt; by itself it does not identify the cause. The same applies to a single agent verdict or agreement between only two agents.
+
+Implementation order:
+
+1. Audit existing scanner outcomes and define evidence-aware categories for `UNREACHABLE`, `TIMEOUT`, `CONNECTION_REFUSED`, `HOST_UNREACH` and `NET_UNREACH`; preserve raw OS/network errors and introduce an explicit indeterminate category.
+2. Add agent connectivity controls that separately record DNS resolution, TCP connect and TLS handshake against configured public TCP/443 endpoints. Mark affected measurements as potentially unreliable when controls fail.
+3. Add bounded retries for indeterminate results, with explicit attempt limits, intervals, cancellation and global/per-agent rate limits.
+4. Compare overlapping target measurements across agents; report agreement and disagreement rates while accounting for vantage/network independence. Agreement is corroboration, not proof.
+5. Benchmark and tune timeout, workers and throttle by hardware profile and channel quality; prevent local CPU, socket or link saturation from contaminating results.
+6. Persist DNS, TCP connect, TLS handshake and TLS/SNI/DPI-related observations as separate stages, without collapsing them into one opaque verdict.
+7. Update dashboard analytics to distinguish confirmed evidence, network errors and indeterminate outcomes; show measurement quality and uncertainty rather than presenting `UNREACHABLE` as a blocking percentage.
+8. Version the methodology using `methodology_version` on each scan, and make comparisons across versions explicit.
+
+**Exit criteria:** TCP timeout is never independently treated as confirmed blocking; agent connectivity failures are detectable; repeated and cross-agent measurements quantify stability; dashboard separates blocking evidence, network unavailability and indeterminate outcomes; methodology versions are persisted and documented.
+
+**Dependencies:** agent diagnostics, source audit of current verdict classification, observation persistence and dashboard analytics.
+
+**Engineering constraint:** deliver the smallest reliable first increment—classification plus control measurements. Add retries, cross-vantage statistics and adaptive behavior incrementally, only when supported by observed need. Do not build a complex correlation engine prematurely.
