@@ -143,19 +143,27 @@ func (t *TCPObservation) Validate() error {
 
 // TLObservation — наблюдение за TLS-рукопожатием
 type TLObservation struct {
-	Version        string            `json:"version"`      // TLSv1.2, TLSv1.3
-	CipherSuite    string            `json:"cipher_suite"` // TLS_AES_256_GCM_SHA384
-	Protocol       string            `json:"protocol"`     // ALPN protocol
-	ServerName     string            `json:"server_name"`
-	CertChainValid bool              `json:"cert_chain_valid"`
+	Profile        string            `json:"profile,omitempty"`
+	Success        bool              `json:"success,omitempty"`
+	Outcome        string            `json:"outcome,omitempty"`
+	Attempts       int               `json:"attempts,omitempty"`
+	Version        string            `json:"version,omitempty"`      // TLSv1.2, TLSv1.3
+	CipherSuite    string            `json:"cipher_suite,omitempty"` // TLS_AES_256_GCM_SHA384
+	Protocol       string            `json:"protocol,omitempty"`     // ALPN protocol
+	ServerName     string            `json:"server_name,omitempty"`
+	CertChainValid bool              `json:"cert_chain_valid,omitempty"`
 	CertIssuer     string            `json:"cert_issuer,omitempty"`
 	CertSubject    string            `json:"cert_subject,omitempty"`
 	CertValidFrom  string            `json:"cert_valid_from,omitempty"`
 	CertValidTo    string            `json:"cert_valid_to,omitempty"`
-	HandshakeMs    float64           `json:"handshake_ms"`
+	HandshakeMs    float64           `json:"handshake_ms,omitempty"`
 	SNIMismatch    bool              `json:"sni_mismatch,omitempty"`
-	ClientHello    []byte            `json:"client_hello,omitempty"` // для baseline comparison
+	ClientHello    []byte            `json:"client_hello,omitempty"`
 	HandshakeLog   []TLSHandshakeLog `json:"handshake_log,omitempty"`
+	ErrorType      string            `json:"error_type,omitempty"`
+	ErrorCode      string            `json:"error_code,omitempty"`
+	ErrorStage     string            `json:"error_stage,omitempty"`
+	ErrorDetail    string            `json:"error_detail,omitempty"`
 }
 
 type TLSHandshakeLog struct {
@@ -167,6 +175,26 @@ type TLSHandshakeLog struct {
 }
 
 func (t *TLObservation) Validate() error {
+	if t.Outcome != "" {
+		if t.Attempts < 1 {
+			return &ValidationError{Field: "attempts", Message: "must be at least one when outcome is present"}
+		}
+		if t.Success {
+			if t.Version == "" {
+				return &ValidationError{Field: "version", Message: "required for successful handshake"}
+			}
+			if t.CipherSuite == "" {
+				return &ValidationError{Field: "cipher_suite", Message: "required for successful handshake"}
+			}
+			if t.ErrorType != "" || t.ErrorCode != "" || t.ErrorStage != "" || t.ErrorDetail != "" {
+				return &ValidationError{Field: "error", Message: "must be empty for successful handshake"}
+			}
+		} else if t.ErrorType == "" && t.ErrorCode == "" && t.ErrorDetail == "" {
+			return &ValidationError{Field: "error", Message: "failure requires structured error details"}
+		}
+		return nil
+	}
+	// Legacy observations retain the original negotiated-field requirements.
 	if t.Version == "" {
 		return &ValidationError{Field: "version", Message: "required"}
 	}
