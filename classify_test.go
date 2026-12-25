@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"ip_checker/pkg/models"
 )
 
 func dialErr(errno syscall.Errno) error {
@@ -128,4 +130,34 @@ func TestProbeIPWithoutContextStillMeasures(t *testing.T) {
 	if !res.IsAlive || res.ErrorType != "" || res.ObservedAt == nil || res.MethodologyVersion != methodologyVersion {
 		t.Fatalf("normal probe broken by the context change: %+v", res)
 	}
+}
+
+
+func TestBuildProbeObservationsPreservesStructuredTCPError(t *testing.T) {
+	res := ProbeResult{
+		IsAlive:     false,
+		ErrorType:   "TIMEOUT",
+		ErrorCode:   "ETIMEDOUT",
+		ErrorStage:  "TCP_CONNECT",
+		ErrorDetail: "dial tcp 192.0.2.10:443: i/o timeout",
+	}
+	observations := buildProbeObservations(res, "192.0.2.10", 443)
+	if len(observations) != 1 || observations[0].TCP == nil {
+		t.Fatalf("expected one TCP observation, got %+v", observations)
+	}
+
+	tcp := observations[0].TCP
+	if tcp.ErrorType != res.ErrorType ||
+		tcp.ErrorCode != res.ErrorCode ||
+		tcp.ErrorStage != res.ErrorStage ||
+		tcp.ErrorDetail != res.ErrorDetail {
+		t.Fatalf("structured error metadata was not propagated: %+v", tcp)
+	}
+	if tcp.Error != res.ErrorType {
+		t.Fatalf("legacy error = %q, want %q", tcp.Error, res.ErrorType)
+	}
+
+	// Keep the shared model type explicit in this test: this payload is what
+	// the agent serializes and the server persists in the observations envelope.
+	var _ *models.TCPObservation = tcp
 }
