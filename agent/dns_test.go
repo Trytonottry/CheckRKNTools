@@ -173,7 +173,7 @@ func TestParseDNSResponseAAAAandMX(t *testing.T) {
 func TestClassifyDNSErrorDetailed(t *testing.T) {
 	tests := []struct {
 		name, prefix, stage, wantType, wantCode, wantStage string
-		err error
+		err                                                error
 	}{
 		{"timeout", "DNS_TIMEOUT", "DNS_UDP_EXCHANGE", "DNS_TIMEOUT", "ETIMEDOUT", "DNS_UDP_EXCHANGE", &net.OpError{Op: "read", Net: "udp", Err: syscall.ETIMEDOUT}},
 		{"refused", "CONNECTION_REFUSED", "DNS_TCP_EXCHANGE", "CONNECTION_REFUSED", "ECONNREFUSED", "DNS_TCP_EXCHANGE", &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}},
