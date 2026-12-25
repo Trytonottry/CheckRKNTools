@@ -21,25 +21,35 @@ func TestVantageComparisonAndStoredObservations(t *testing.T) {
 	t.Cleanup(store.Close)
 
 	const ip = "198.51.100.77"
-	for name, verdict := range map[string]string{"vantage-a": "OK", "vantage-b": "SNI_BLOCK_SUSPECTED"} {
+	samples := []struct {
+		name, verdict, provider string
+		asn                     uint64
+	}{
+		{name: "vantage-a", verdict: "OK", provider: "Provider A", asn: 64501},
+		{name: "vantage-b", verdict: "SNI_BLOCK_SUSPECTED", provider: "Provider B", asn: 64502},
+		{name: "vantage-c", verdict: "INDETERMINATE", provider: "Provider C", asn: 64503},
+	}
+	for _, sample := range samples {
 		id, err := newUUID()
 		if err != nil {
 			t.Fatal(err)
 		}
 		hash := hashSecret(id)
 		if _, err := store.pool.Exec(ctx, `INSERT INTO agents (id, name, token_hash) VALUES ($1, $2, $3)`,
-			id, name+"-"+id, hash[:]); err != nil {
+			id, sample.name+"-"+id, hash[:]); err != nil {
 			t.Fatal(err)
 		}
+		agentID := id
 		t.Cleanup(func() {
-			// Runs before store.Close: cleanups are last in, first out.
-			_, _ = store.pool.Exec(context.Background(), `DELETE FROM agents WHERE id = $1`, id)
+			_, _ = store.pool.Exec(context.Background(), `DELETE FROM agents WHERE id = $1`, agentID)
 		})
 		report := &models.Report{Results: []models.ProbeResult{{
-			IP: ip, Port: 443, IsAlive: true, Verdict: verdict, MethodologyVersion: "test",
-			DPI: models.DPIAnalysis{StdOutcome: "reset"},
+			IP: ip, Port: 443, IsAlive: sample.verdict != "INDETERMINATE",
+			Verdict: sample.verdict, MethodologyVersion: "test-v2",
+			ErrorType: "TIMEOUT", DPI: models.DPIAnalysis{StdOutcome: "reset"},
 		}}}
-		if err := store.SaveReport(report, &models.SourceInfo{AgentID: id}); err != nil {
+		source := &models.SourceInfo{AgentID: id, ProviderLabel: sample.provider, ASN: sample.asn}
+		if err := store.SaveReport(report, source); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -50,7 +60,15 @@ func TestVantageComparisonAndStoredObservations(t *testing.T) {
 	}
 	found := false
 	for _, d := range diffs {
-		if d.IP == ip && d.Vantages == 2 && d.OKVantages == 1 {
+		if d.IP == ip {
+			if d.Vantages != 3 || d.OKVantages != 1 || d.SuspectedVantages != 1 ||
+				d.IndeterminateVantages != 1 || d.QualityUnknownVantages != 3 || d.ConclusiveVantages != 2 ||
+				d.AgreementVantages != 1 || d.DisagreementVantages != 1 ||
+				d.AgreementRate != 50 || d.ProviderDiversity != 3 || d.ASNDiversity != 3 ||
+				d.IndependenceHint != "multiple_providers_and_asns" || d.MethodologyVersion != "test-v2" ||
+				d.MeasurementProfile != "legacy|timeout=legacy|workers=legacy|dpi=legacy|throttle=legacy|targetDomain=legacy|control_domain=legacy|throttle_samples=legacy|throttle_interval=legacy|repeat_max_attempts=1|repeat_interval=legacy|repeat_rate_limit=legacy" {
+				t.Fatalf("unexpected cross-agent comparison: %+v", d)
+			}
 			found = true
 		}
 	}

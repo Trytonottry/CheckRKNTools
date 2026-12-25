@@ -40,6 +40,12 @@ var agentOwnershipMigration string
 //go:embed migrations/011_bulk_scan_target_lists.sql
 var bulkScanTargetListsMigration string
 
+//go:embed migrations/012_agent_control_checks.sql
+var agentControlChecksMigration string
+
+//go:embed migrations/013_vantage_comparison_v2.sql
+var vantageComparisonV2Migration string
+
 const schemaMigrationLockKey int64 = 0x43484B524E
 
 type schemaMigration struct {
@@ -69,6 +75,8 @@ func (s *TSDBStore) applyMigrations(ctx context.Context) error {
 		{version: "009_scan_target_rules", sql: scanTargetRulesMigration},
 		{version: "010_agent_ownership", sql: agentOwnershipMigration},
 		{version: "011_bulk_scan_target_lists", sql: bulkScanTargetListsMigration},
+		{version: "012_agent_control_checks", sql: agentControlChecksMigration},
+		{version: "013_vantage_comparison_v2", sql: vantageComparisonV2Migration},
 	}
 	for _, migration := range migrations {
 		if err := s.applyMigration(ctx, migration); err != nil {

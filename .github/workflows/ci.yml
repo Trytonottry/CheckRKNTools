@@ -9,6 +9,101 @@ permissions:
   contents: read
 
 jobs:
+  windows-agent-build:
+    name: Windows amd64 agent cross-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Verify dependencies
+        run: |
+          go mod download
+          go mod verify
+
+      - name: Build Windows agent and scanner
+        env:
+          GOOS: windows
+          GOARCH: amd64
+          CGO_ENABLED: "0"
+        run: |
+          set -Eeuo pipefail
+          mkdir -p dist/windows-amd64
+          go build -mod=readonly -trimpath -o dist/windows-amd64/checkrkn-agent.exe ./agent
+          go build -mod=readonly -trimpath -o dist/windows-amd64/ip_checker.exe .
+          test -s dist/windows-amd64/checkrkn-agent.exe
+          test -s dist/windows-amd64/ip_checker.exe
+          file dist/windows-amd64/*.exe
+
+  openwrt-agent-build:
+    name: OpenWrt ${{ matrix.target }} agent cross-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86-64
+            goarch: amd64
+          - target: aarch64
+            goarch: arm64
+          - target: armv7
+            goarch: arm
+            goarm: "7"
+          - target: mipsel-24kc
+            goarch: mipsle
+            gomips: softfloat
+          - target: mips-24kc
+            goarch: mips
+            gomips: softfloat
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Verify dependencies
+        run: |
+          go mod download
+          go mod verify
+
+      - name: Build OpenWrt agent and scanner
+        env:
+          GOOS: linux
+          GOARCH: ${{ matrix.goarch }}
+          GOARM: ${{ matrix.goarm }}
+          GOMIPS: ${{ matrix.gomips }}
+          CGO_ENABLED: "0"
+        run: |
+          set -Eeuo pipefail
+          target="openwrt-${{ matrix.target }}"
+          mkdir -p "dist/$target"
+          go build -mod=readonly -trimpath -o "dist/$target/checkrkn-agent" ./agent
+          go build -mod=readonly -trimpath -o "dist/$target/ip_checker" .
+          test -s "dist/$target/checkrkn-agent"
+          test -s "dist/$target/ip_checker"
+          file "dist/$target/"*
+
+      - name: Upload OpenWrt binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: checkrkntools-${{ matrix.target }}
+          path: dist/openwrt-${{ matrix.target }}/
+          if-no-files-found: error
+          retention-days: 14
   test:
     name: Test, integration and deployment-stack validation
     runs-on: ubuntu-latest

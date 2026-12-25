@@ -29,6 +29,10 @@ type runSettings struct {
 // string map (see docs/OBSERVATIONS.md). Only settings that influenced the run
 // are included: the control domain, for example, is meaningless without DPI.
 func buildRunConfig(s runSettings) map[string]string {
+	repeatMaxAttempts := s.probe.repeatMaxAttempts
+	if repeatMaxAttempts < 1 {
+		repeatMaxAttempts = 1
+	}
 	c := map[string]string{
 		// Written by earlier versions; kept unchanged for existing readers.
 		"timeout":      s.probe.timeout.String(),
@@ -40,8 +44,13 @@ func buildRunConfig(s runSettings) map[string]string {
 		"config_schema":       runConfigSchema,
 		"methodology_version": methodologyVersion,
 		"probe":               probeKindTCPTLS,
+		"repeat_max_attempts": strconv.Itoa(repeatMaxAttempts),
 		"rdns":                strconv.FormatBool(s.probe.doRDNS),
 		"whois":               strconv.FormatBool(s.probe.doWhois),
+	}
+	if repeatMaxAttempts > 1 {
+		c["repeat_interval"] = s.probe.repeatInterval.String()
+		c["repeat_rate_limit"] = s.probe.repeatRateLimit.String()
 	}
 	if len(s.ports) > 0 {
 		parts := make([]string, len(s.ports))

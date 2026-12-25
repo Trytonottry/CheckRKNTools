@@ -9,6 +9,11 @@ agent:
   state_file: "/var/lib/checkrkntools-agent/state.json"
   heartbeat_interval: "5m"
   network_poll_interval: "15m"
+  # Independently operated public TCP/443 controls. Up to five DNS hostnames.
+  control_endpoints:
+    - "www.cloudflare.com"
+    - "www.google.com"
+    - "www.microsoft.com"
   job_poll_interval: "30s"
   checker_binary: "/usr/local/bin/ip_checker"
   spool_dir: "/var/lib/checkrkntools-agent/spool"

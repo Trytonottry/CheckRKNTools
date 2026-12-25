@@ -156,7 +156,7 @@ func TestHandleHeartbeatRequiresToken(t *testing.T) {
 
 func TestHandleHeartbeatRecordsNetwork(t *testing.T) {
 	app, store := newTestAPI()
-	body := `{"metadata":{"hostname":"node1","os":"linux","arch":"amd64","version":"test"},"network":{"public_ipv4":"8.8.8.8","asn":15169,"asn_org":"Google LLC","provider_label":"Google","source":"test"}}`
+	body := `{"metadata":{"hostname":"node1","os":"linux","arch":"amd64","version":"test"},"network":{"public_ipv4":"8.8.8.8","asn":15169,"asn_org":"Google LLC","provider_label":"Google","source":"test"},"control_check":{"observed_at":"2026-12-25T10:00:00Z","status":"healthy","configured_endpoints":1,"healthy_endpoints":1,"observations":[{"endpoint":"www.example.com","hostname":"www.example.com","address":"8.8.8.8","address_family":"ipv4","resolver":"system","observed_at":"2026-12-25T10:00:00Z","dns_success":true,"tcp_success":true,"tcp_connect_ms":10,"tls_success":true,"tls_handshake_ms":20,"tls_version":"TLS 1.3","tls_cipher_suite":"TLS_AES_128_GCM_SHA256"}]}}`
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/agents/heartbeat", strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer valid-agent-token")
 	response := httptest.NewRecorder()
@@ -166,6 +166,10 @@ func TestHandleHeartbeatRecordsNetwork(t *testing.T) {
 	}
 	if store.heartbeat == nil || store.heartbeat.Network == nil || store.heartbeat.Network.PublicIPv4 != "8.8.8.8" {
 		t.Fatalf("heartbeat was not passed to storage: %+v", store.heartbeat)
+	}
+	if store.heartbeat.ControlCheck == nil || store.heartbeat.ControlCheck.Status != "healthy" ||
+		len(store.heartbeat.ControlCheck.Observations) != 1 {
+		t.Fatalf("control check was not passed to storage: %+v", store.heartbeat.ControlCheck)
 	}
 }
 

@@ -25,6 +25,7 @@ var (
 	ErrInvalidEnrollmentToken    = errors.New("enrollment token is invalid, expired, or already used")
 	ErrInvalidEnrollmentInput    = errors.New("invalid enrollment request")
 	ErrInvalidNetworkObservation = errors.New("invalid network observation")
+	ErrInvalidControlObservation = errors.New("invalid control observation")
 	ErrAgentNotFound             = errors.New("agent not found or revoked")
 	ErrInvalidAgentName          = errors.New("agent name must be 1-64 characters: letters, digits, dot, underscore or hyphen")
 	ErrAgentNameAlreadyUsed      = errors.New("agent name already exists; use a new name to preserve agent history")
@@ -323,6 +324,9 @@ func (s *TSDBStore) RecordAgentHeartbeat(ctx context.Context, agentID string, he
 			return fmt.Errorf("%w: public_ipv6: %v", ErrInvalidNetworkObservation, err)
 		}
 	}
+	if err := heartbeat.ControlCheck.Validate(); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidControlObservation, err)
+	}
 
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -386,6 +390,24 @@ func (s *TSDBStore) RecordAgentHeartbeat(ctx context.Context, agentID string, he
 			VALUES ($1, $2::inet, $3::inet, $4, $5, $6, $7, $8)
 		`, agentID, ipv4, ipv6, observedASN, asnOrg, provider, bounded(network.Source, 80), clientObservedAt); err != nil {
 			return fmt.Errorf("insert network observation: %w", err)
+		}
+	}
+
+	if check := heartbeat.ControlCheck; check != nil {
+		observations, err := json.Marshal(check.Observations)
+		if err != nil {
+			return fmt.Errorf("%w: encode observations: %v", ErrInvalidControlObservation, err)
+		}
+		var clientObservedAt any
+		if !check.ObservedAt.IsZero() {
+			clientObservedAt = check.ObservedAt.UTC()
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO agent_control_checks
+				(agent_id, client_observed_at, status, configured_endpoints, healthy_endpoints, observations)
+			VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+		`, agentID, clientObservedAt, check.Status, check.ConfiguredEndpoints, check.HealthyEndpoints, string(observations)); err != nil {
+			return fmt.Errorf("insert agent control check: %w", err)
 		}
 	}
 

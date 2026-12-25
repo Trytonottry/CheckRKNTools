@@ -381,6 +381,14 @@ func (b *Bot) cmdStatus(ctx context.Context, m *Message) {
 	b.reply(ctx, m, text)
 }
 
+func shortProfile(profile string) string {
+	runes := []rune(profile)
+	if len(runes) > 64 {
+		return string(runes[:61]) + "..."
+	}
+	return profile
+}
+
 func (b *Bot) cmdCompare(ctx context.Context, m *Message) {
 	if b.db == nil {
 		b.reply(ctx, m, "Для сравнения нужна база данных (database.url)")
@@ -393,13 +401,22 @@ func (b *Bot) cmdCompare(ctx context.Context, m *Message) {
 		return
 	}
 	if len(rows) == 0 {
-		b.reply(ctx, m, "Различий между агентами за 24 часа нет")
+		b.reply(ctx, m, "Нет пересекающихся измерений от нескольких агентов за 24 часа")
 		return
 	}
 	var sb strings.Builder
-	sb.WriteString("🌍 <b>Доступно не из всех сетей:</b>\n")
+	sb.WriteString("🌍 <b>Сопоставление агентов за 24 часа:</b>\n")
 	for _, r := range rows {
-		sb.WriteString(fmt.Sprintf("• <code>%s:%d</code> %d/%d — %s\n", esc(r.IP), r.Port, r.OKVantages, r.Vantages, esc(r.Detail)))
+		agreement := "n/a"
+		if r.ConclusiveVantages > 0 {
+			agreement = fmt.Sprintf("%.0f%%", r.AgreementRate)
+		}
+		sb.WriteString(fmt.Sprintf(
+			"• <code>%s:%d</code> v=%d n=%d agree=%d/%s mismatch=%d uncertain=%d quality_unknown=%d providers/ASN=%d/%d (%s) [%s] profile=%s\n",
+			esc(r.IP), r.Port, r.Vantages, r.ConclusiveVantages, r.AgreementVantages, agreement,
+			r.DisagreementVantages, r.IndeterminateVantages, r.QualityUnknownVantages,
+			r.ProviderDiversity, r.ASNDiversity, esc(r.IndependenceHint), esc(r.MethodologyVersion), esc(shortProfile(r.MeasurementProfile)),
+		))
 	}
 	b.reply(ctx, m, sb.String())
 }

@@ -60,6 +60,16 @@ func (s *dashboardTestStore) PublicDashboardProviderAnomalies(context.Context, t
 	return []db.PublicDashboardProviderAnomalies{{Provider: "Example ISP", Measurements: 100, Anomalies: 12, AnomalyRate: 12, TopVerdict: "SNI_BLOCK_SUSPECTED", TopVerdictCount: 8}}, nil
 }
 
+func (s *dashboardTestStore) PublicDashboardMethodologyQuality(context.Context, time.Time, time.Time, string) ([]db.PublicDashboardMethodologyQuality, error) {
+	return []db.PublicDashboardMethodologyQuality{
+		{MethodologyVersion: "v2", Measurements: 100, Suspected: 10, NetworkErrors: 25, Indeterminate: 30, PotentiallyUnreliable: 5, PortClosed: 8,
+			ControlHealthy: 7, ControlDegraded: 2, ControlUnavailable: 1, ControlUnknown: 0,
+			RepeatedMeasurements: 40, RepeatStable: 30, RepeatUnstable: 5, RepeatIndeterminate: 5,
+			CrossVantageGroups: 12, CrossVantageSamples: 36, CrossVantageAgreement: 20,
+			CrossVantageDisagreement: 4, CrossVantageIndeterminate: 12, CrossVantageAgreementRate: 83.3},
+	}, nil
+}
+
 func (s *dashboardTestStore) PublicDashboardComparisonFiltered(context.Context, time.Time, time.Time, string) ([]db.PublicDashboardComparison, error) {
 	return []db.PublicDashboardComparison{{Provider: "Example ISP", Verdict: "OK", Agents: 4, Measurements: 20, Share: 80}}, nil
 }
@@ -270,5 +280,29 @@ func TestPublicDashboardProviderAnomaliesReturnsAggregateMetrics(t *testing.T) {
 	}
 	if len(got.Items) != 1 || got.Items[0].Anomalies != 12 || got.Items[0].AnomalyRate != 12 {
 		t.Fatalf("unexpected provider anomaly response: %+v", got)
+	}
+}
+
+func TestPublicDashboardMethodologyQualitySeparatesVersions(t *testing.T) {
+	app, _ := newDashboardTestAPI()
+	response := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/public/dashboard/analytics/methodology-quality?from=2026-12-01&to=2026-12-22&bucket=1+day&provider=Example+ISP", nil)
+	app.handlePublicAnalyticsMethodologyQuality(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+	var got struct {
+		Items []db.PublicDashboardMethodologyQuality `json:"items"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Items) != 1 || got.Items[0].MethodologyVersion != "v2" ||
+		got.Items[0].Suspected != 10 || got.Items[0].NetworkErrors != 25 ||
+		got.Items[0].Indeterminate != 30 || got.Items[0].PotentiallyUnreliable != 5 ||
+		got.Items[0].ControlDegraded != 2 || got.Items[0].RepeatedMeasurements != 40 ||
+		got.Items[0].RepeatUnstable != 5 || got.Items[0].CrossVantageAgreement != 20 ||
+		got.Items[0].CrossVantageDisagreement != 4 {
+		t.Fatalf("unexpected methodology quality response: %+v", got)
 	}
 }

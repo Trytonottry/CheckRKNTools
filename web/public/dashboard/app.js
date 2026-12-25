@@ -10,15 +10,16 @@ const messages = {
     timeRange: "Time range", analyticsFilters: "Analytics filters", dateFrom: "From", dateTo: "To", providerFilter: "Provider", allProviders: "All providers", bucketFilter: "Aggregation", bucket15m: "15 minutes", bucket1h: "1 hour", bucket6h: "6 hours", bucket1d: "1 day", applyFilters: "Apply filters", filterLimit: "Maximum selectable period: 366 days. Dates are interpreted in UTC.", overviewStats: "Overview statistics", totalScans: "Total scans",
     measurements: "Measurements", aggregateRegistered: "Aggregate count · registered agents",
     activeAgents: "Active agents", registeredAgents: "Registered agents",
-    recentAnomalies: "Recent anomalies", last24Hours: "Last 24 hours",
+    recentAnomalies: "Recent suspected outcomes", last24Hours: "Last 24 hours",
     completedJobs: "Completed jobs", measurementVolume: "MEASUREMENTS",
     activityOverTime: "How many measurements were made", last24: "Last 24 hours", last7: "Last 7 days", last30: "Last 30 days", last90: "Last 90 days",
     measurementChart: "Number of measurements over time", loadingMeasurements: "Loading measurements…",
-    anomalies: "Unusual results", timeseriesPrivacy: "Time buckets and verdict categories include measurements from registered agents.",
-    anomalyAnalysis: "ANOMALY ANALYSIS", anomalyRateTrend: "How often unusual results appeared",
-    derivedMetric: "Share of checks with unusual results", anomalyRateChart: "Anomaly rate over time",
+    anomalies: "Suspected outcomes", timeseriesPrivacy: "Charts combine all methodology versions unless a version-separated table is shown below.", methodologyQualityTitle: "Measurement quality by methodology", methodologyQualityNote: "Versions are separate. Unreliable vantage points are included in indeterminate; suspected is not confirmed blocking.", methodologyVersion: "Methodology", suspectedColumn: "Suspected", networkErrorsColumn: "Network errors", indeterminateColumn: "Indeterminate", unreliableColumn: "Unreliable vantage", portClosedColumn: "Port closed", indeterminateShare: "Indeterminate share",
+    reliabilityTitle: "Control health, repeatability and cross-agent comparison", reliabilityNote: "Control health follows the selected date/provider filters. Repeat stability and cross-agent comparison use the latest 24 hours across all providers.", controlHealthy: "Healthy scans", controlDegraded: "Degraded scans", controlUnavailable: "Unavailable scans", controlUnknown: "Unknown scans", repeatedMeasurements: "Repeated", repeatStable: "Consistent", repeatUnstable: "Mixed outcomes", repeatIndeterminate: "Indeterminate verdict", vantageGroups: "Comparable groups", vantageSamples: "Agent samples", agreement: "Agreement", disagreement: "Disagreement", vantageIndeterminate: "Indeterminate samples", agreementRate: "Agreement rate",
+    anomalyAnalysis: "SUSPECTED OUTCOME ANALYSIS", anomalyRateTrend: "How often suspected outcomes appeared",
+    derivedMetric: "Share of checks with suspected outcomes", anomalyRateChart: "Suspected outcome rate over time",
     loadingAnalytics: "Loading analytics…",
-    anomalyRateNote: "The percentage shows how many checks had an unusual result. A higher value means unusual results were more frequent; it does not by itself prove that access was blocked.",
+    anomalyRateNote: "The percentage shows suspected outcomes only. It is not a confirmed blocking rate.",
     classification: "CLASSIFICATION", verdictDistribution: "What results did the checks return?",
     loadingVerdicts: "Loading verdicts…", networkContext: "NETWORK CONTEXT",
     providerActivity: "Checks by internet provider", loadingProviders: "Loading providers…",
@@ -33,8 +34,8 @@ const messages = {
     noProviderMeasurements: "No provider measurements in this period.", noComparison: "No provider comparison data in this period.",
     unavailable: "Dashboard data is temporarily unavailable. Retry shortly.",
     comparisonUnavailable: "Provider comparison is temporarily unavailable.",
-    updated: "UPDATED", measurementsShort: "measurements", agentsShort: "agents", allChecksLegend: "All measurements", unusualChecksLegend: "Measurements with unusual results", chartAxisCount: "Measurements", chartAxisPercent: "Share", chartHowToRead: "Each point represents one time interval. Higher values mean more measurements were recorded.", anomalyHowToRead: "This chart shows the percentage of checks with unusual results, not their number.", averageRate: "Average for the selected period",
-    temporalPatterns: "TEMPORAL PATTERNS", activityHeatmap: "Activity by weekday and hour", heatmapTimezone: "UTC", lessActivity: "Less", moreActivity: "More", heatmapNote: "Cells show measurement counts aggregated by UTC weekday and hour for the selected period and provider.", providerAnomaliesTitle: "Unusual results by internet provider", providerAnomaliesNote: "Results that need a closer look", providerAnomalyDefinition: "Anomaly rate = non-OK measurements / all measurements. Leading verdict is the most frequent non-OK category.", weekdayNames: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], hourLabel: "Hour", providerColumn: "Provider", measurementsColumn: "Measurements", anomaliesColumn: "Anomalies", anomalyRateColumn: "Anomaly rate", leadingVerdictColumn: "Leading verdict",    switchToRussian: "Switch language to Russian", switchToEnglish: "Switch language to English"
+    updated: "UPDATED", measurementsShort: "measurements", agentsShort: "agents", allChecksLegend: "All measurements", unusualChecksLegend: "Suspected outcomes", chartAxisCount: "Measurements", chartAxisPercent: "Share", chartHowToRead: "Each point represents one time interval. Higher values mean more measurements were recorded.", anomalyHowToRead: "This chart shows the percentage of suspected outcomes, not their number.", averageRate: "Average for the selected period",
+    temporalPatterns: "TEMPORAL PATTERNS", activityHeatmap: "Activity by weekday and hour", heatmapTimezone: "UTC", lessActivity: "Less", moreActivity: "More", heatmapNote: "Cells show measurement counts aggregated by UTC weekday and hour for the selected period and provider.", providerAnomaliesTitle: "Suspected outcomes by internet provider", providerAnomaliesNote: "Results that need a closer look", providerAnomalyDefinition: "Suspected rate = suspected outcomes / all measurements. This is not a confirmed blocking rate.", weekdayNames: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], hourLabel: "Hour", providerColumn: "Provider", measurementsColumn: "Measurements", anomaliesColumn: "Suspected", anomalyRateColumn: "Suspected rate", leadingVerdictColumn: "Leading verdict",    switchToRussian: "Switch language to Russian", switchToEnglish: "Switch language to English"
   },
   ru: {
     portal: "ПУБЛИЧНЫЙ ИССЛЕДОВАТЕЛЬСКИЙ ПОРТАЛ", publicData: "ПУБЛИЧНЫЕ ДАННЫЕ", loading: "Загрузка…",
@@ -44,15 +45,16 @@ const messages = {
     timeRange: "Период", analyticsFilters: "Фильтры аналитики", dateFrom: "Начало", dateTo: "Окончание", providerFilter: "Провайдер", allProviders: "Все провайдеры", bucketFilter: "Интервал агрегации", bucket15m: "15 минут", bucket1h: "1 час", bucket6h: "6 часов", bucket1d: "1 день", applyFilters: "Применить фильтры", filterLimit: "Максимальный период: 366 дней. Даты интерпретируются в UTC.", overviewStats: "Общая статистика", totalScans: "Всего сканирований",
     measurements: "Измерения", aggregateRegistered: "Агрегированные данные · зарегистрированные агенты",
     activeAgents: "Активные агенты", registeredAgents: "Зарегистрированные агенты",
-    recentAnomalies: "Недавние аномалии", last24Hours: "За последние 24 часа",
+    recentAnomalies: "Недавние подозрительные результаты", last24Hours: "За последние 24 часа",
     completedJobs: "Завершённые задания", measurementVolume: "КОЛИЧЕСТВО ПРОВЕРОК",
     activityOverTime: "Сколько измерений выполнялось", last24: "Последние 24 часа", last7: "Последние 7 дней", last30: "Последние 30 дней", last90: "Последние 90 дней",
     measurementChart: "Количество измерений во времени", loadingMeasurements: "Загрузка измерений…",
-    anomalies: "Необычные результаты", timeseriesPrivacy: "Временные интервалы и категории вердиктов включают измерения зарегистрированных агентов.",
-    anomalyAnalysis: "АНАЛИЗ АНОМАЛИЙ", anomalyRateTrend: "Как часто появлялись необычные результаты",
-    derivedMetric: "Доля проверок с необычным результатом", anomalyRateChart: "График доли аномалий",
+    anomalies: "Подозрительные результаты", timeseriesPrivacy: "Графики объединяют все версии методики; таблица ниже показывает версии отдельно.", methodologyQualityTitle: "Качество измерений по версиям методики", methodologyQualityNote: "Версии разделены. Ненадёжные точки входят в категорию недостаточных данных; подозрительные результаты не подтверждают блокировку.", methodologyVersion: "Методика", suspectedColumn: "Подозрительные", networkErrorsColumn: "Сетевые ошибки", indeterminateColumn: "Недостаточно данных", unreliableColumn: "Ненадёжная точка", portClosedColumn: "Порт закрыт", indeterminateShare: "Доля недостаточных данных",
+    reliabilityTitle: "Контрольная связность, повторы и сравнение агентов", reliabilityNote: "Контрольная связность учитывает выбранные период и провайдера. Повторы и сравнение агентов — последние 24 часа по всем провайдерам. INDETERMINATE — итоговая категория, а не отдельная непересекающаяся группа.", controlHealthy: "Сканы: контроль доступен", controlDegraded: "Сканы: контроль деградировал", controlUnavailable: "Сканы: контроль недоступен", controlUnknown: "Сканы: статус неизвестен", repeatedMeasurements: "Повторные", repeatStable: "Одинаковый исход", repeatUnstable: "Разные исходы", repeatIndeterminate: "Итог INDETERMINATE", vantageGroups: "Сравнимые группы", vantageSamples: "Выборка агентов", agreement: "Совпадение", disagreement: "Расхождение", vantageIndeterminate: "Недостаточно данных", agreementRate: "Доля совпадения",
+    anomalyAnalysis: "АНАЛИЗ ПОДОЗРИТЕЛЬНЫХ РЕЗУЛЬТАТОВ", anomalyRateTrend: "Как часто появлялись подозрительные результаты",
+    derivedMetric: "Доля проверок с подозрительными результатами", anomalyRateChart: "Доля подозрительных результатов во времени",
     loadingAnalytics: "Загрузка аналитики…",
-    anomalyRateNote: "Процент показывает, в какой части проверок получен необычный результат. Чем выше значение, тем чаще он встречался. Сам по себе этот показатель не доказывает блокировку.",
+    anomalyRateNote: "Показатель учитывает только подозрительные результаты. Это не доля подтверждённых блокировок.",
     classification: "КЛАССИФИКАЦИЯ", verdictDistribution: "Какие результаты получили проверки?",
     loadingVerdicts: "Загрузка вердиктов…", networkContext: "СЕТЕВОЙ КОНТЕКСТ",
     providerActivity: "Количество проверок по интернет-провайдерам", loadingProviders: "Загрузка провайдеров…",
@@ -67,8 +69,8 @@ const messages = {
     noProviderMeasurements: "За этот период нет измерений с данными о провайдерах.", noComparison: "За этот период нет данных для сравнения провайдеров.",
     unavailable: "Данные панели временно недоступны. Повторите попытку позже.",
     comparisonUnavailable: "Сравнение провайдеров временно недоступно.",
-    updated: "ОБНОВЛЕНО", measurementsShort: "измерений", agentsShort: "агентов", allChecksLegend: "Все измерения", unusualChecksLegend: "Измерения с необычным результатом", chartAxisCount: "Измерения", chartAxisPercent: "Доля", chartHowToRead: "Каждая точка — отдельный временной интервал. Чем выше значение, тем больше измерений зафиксировано.", anomalyHowToRead: "Здесь показан процент проверок с необычным результатом, а не количество таких проверок.", averageRate: "Среднее за выбранный период",
-    temporalPatterns: "ВРЕМЕННЫЕ ЗАКОНОМЕРНОСТИ", activityHeatmap: "Активность по дням недели и часам", heatmapTimezone: "UTC", lessActivity: "Меньше", moreActivity: "Больше", heatmapNote: "Ячейки показывают количество измерений по дню недели и часу UTC за выбранный период и провайдера.", providerAnomaliesTitle: "Необычные результаты у разных интернет-провайдеров", providerAnomaliesNote: "Результаты, требующие внимания", providerAnomalyDefinition: "Доля аномалий = измерения с вердиктом, отличным от OK / все измерения. Основной вердикт — самая частая категория аномалий.", weekdayNames: ["Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"], hourLabel: "Час", providerColumn: "Провайдер", measurementsColumn: "Измерения", anomaliesColumn: "Аномалии", anomalyRateColumn: "Доля аномалий", leadingVerdictColumn: "Основной вердикт",    switchToRussian: "Переключить язык на русский", switchToEnglish: "Switch language to English"
+    updated: "ОБНОВЛЕНО", measurementsShort: "измерений", agentsShort: "агентов", allChecksLegend: "Все измерения", unusualChecksLegend: "Подозрительные результаты", chartAxisCount: "Измерения", chartAxisPercent: "Доля", chartHowToRead: "Каждая точка — отдельный временной интервал. Чем выше значение, тем больше измерений зафиксировано.", anomalyHowToRead: "Здесь показан процент подозрительных результатов, а не их количество.", averageRate: "Среднее за выбранный период",
+    temporalPatterns: "ВРЕМЕННЫЕ ЗАКОНОМЕРНОСТИ", activityHeatmap: "Активность по дням недели и часам", heatmapTimezone: "UTC", lessActivity: "Меньше", moreActivity: "Больше", heatmapNote: "Ячейки показывают количество измерений по дню недели и часу UTC за выбранный период и провайдера.", providerAnomaliesTitle: "Подозрительные результаты у разных интернет-провайдеров", providerAnomaliesNote: "Подозрительные результаты", providerAnomalyDefinition: "Доля подозрительных результатов = подозрительные измерения / все измерения. Это не доля подтверждённых блокировок.", weekdayNames: ["Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"], hourLabel: "Час", providerColumn: "Провайдер", measurementsColumn: "Измерения", anomaliesColumn: "Подозрительные", anomalyRateColumn: "Доля подозрительных", leadingVerdictColumn: "Основной вердикт",    switchToRussian: "Переключить язык на русский", switchToEnglish: "Switch language to English"
   }
 };
 
@@ -233,6 +235,44 @@ function renderProviderAnomalies(items) {
     '<th>' + safe(t("leadingVerdictColumn")) + '</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
 }
 
+function renderMethodologyQuality(items) {
+  const root = document.getElementById("methodology-quality");
+  if (!items.length) { root.innerHTML = emptyMessage("noMeasurements"); return; }
+  const qualityRows = items.map(item => '<tr><th scope="row">' + safe(item.methodology_version) + '</th>' +
+    '<td>' + number(item.measurements) + '</td><td>' + number(item.suspected) + '</td>' +
+    '<td>' + number(item.network_errors) + '</td><td>' + number(item.indeterminate) + '</td>' +
+    '<td>' + (Number(item.measurements) ? (Number(item.indeterminate) / Number(item.measurements) * 100).toFixed(1) + '%' : '0.0%') + '</td>' +
+    '<td>' + number(item.potentially_unreliable) + '</td><td>' + number(item.port_closed) + '</td></tr>').join("");
+  const reliabilityRows = items.map(item => {
+    const conclusive = Number(item.cross_vantage_agreement) + Number(item.cross_vantage_disagreement);
+    const agreementRate = conclusive > 0 ? Number(item.cross_vantage_agreement_rate).toFixed(1) + '%' : '—';
+    return '<tr><th scope="row">' + safe(item.methodology_version) + '</th>' +
+      '<td>' + number(item.control_healthy) + '</td><td>' + number(item.control_degraded) + '</td>' +
+      '<td>' + number(item.control_unavailable) + '</td><td>' + number(item.control_unknown) + '</td>' +
+      '<td>' + number(item.repeated_measurements) + '</td><td>' + number(item.repeat_stable) + '</td>' +
+      '<td>' + number(item.repeat_unstable) + '</td><td>' + number(item.repeat_indeterminate) + '</td>' +
+      '<td>' + number(item.cross_vantage_groups) + '</td><td>' + number(item.cross_vantage_samples) + '</td>' +
+      '<td>' + number(item.cross_vantage_agreement) + '</td><td>' + number(item.cross_vantage_disagreement) + '</td>' +
+      '<td>' + number(item.cross_vantage_indeterminate) + '</td><td>' + agreementRate + '</td></tr>';
+  }).join("");
+  root.innerHTML = '<div class="table-scroll"><table class="anomaly-table"><thead><tr>' +
+    '<th>' + safe(t("methodologyVersion")) + '</th><th>' + safe(t("measurementsColumn")) + '</th>' +
+    '<th>' + safe(t("suspectedColumn")) + '</th><th>' + safe(t("networkErrorsColumn")) + '</th>' +
+    '<th>' + safe(t("indeterminateColumn")) + '</th><th>' + safe(t("indeterminateShare")) + '</th><th>' + safe(t("unreliableColumn")) + '</th>' +
+    '<th>' + safe(t("portClosedColumn")) + '</th></tr></thead><tbody>' + qualityRows + '</tbody></table></div>' +
+    '<h3 class="quality-subheading">' + safe(t("reliabilityTitle")) + '</h3>' +
+    '<div class="table-scroll"><table class="anomaly-table"><thead><tr>' +
+    '<th>' + safe(t("methodologyVersion")) + '</th><th>' + safe(t("controlHealthy")) + '</th>' +
+    '<th>' + safe(t("controlDegraded")) + '</th><th>' + safe(t("controlUnavailable")) + '</th>' +
+    '<th>' + safe(t("controlUnknown")) + '</th><th>' + safe(t("repeatedMeasurements")) + '</th>' +
+    '<th>' + safe(t("repeatStable")) + '</th><th>' + safe(t("repeatUnstable")) + '</th>' +
+    '<th>' + safe(t("repeatIndeterminate")) + '</th><th>' + safe(t("vantageGroups")) + '</th>' +
+    '<th>' + safe(t("vantageSamples")) + '</th><th>' + safe(t("agreement")) + '</th>' +
+    '<th>' + safe(t("disagreement")) + '</th><th>' + safe(t("vantageIndeterminate")) + '</th>' +
+    '<th>' + safe(t("agreementRate")) + '</th></tr></thead><tbody>' + reliabilityRows + '</tbody></table></div>' +
+    '<p class="privacy-note">' + safe(t("reliabilityNote")) + '</p>';
+}
+
 function renderVerdicts(items) {
   const root = document.getElementById("verdicts");
   if (!items.length) { root.innerHTML = emptyMessage("noClassified"); return; }
@@ -257,11 +297,12 @@ async function refresh() {
   setText("series-note", document.getElementById("filter-from").value + " — " + document.getElementById("filter-to").value);
   try {
     const query = analyticsQuery();
-    const [overview, series, verdicts, providers, comparison, heatmap, providerAnomalies] = await Promise.all([
+    const [overview, series, verdicts, providers, comparison, heatmap, providerAnomalies, methodologyQuality] = await Promise.all([
       get(API + "/overview"), get(API + "/analytics" + query),
       get(API + "/analytics/verdicts" + query), get(API + "/analytics/providers" + query),
       get(API + "/analytics/comparison" + query), get(API + "/analytics/heatmap" + query),
-      get(API + "/analytics/provider-anomalies" + query)
+      get(API + "/analytics/provider-anomalies" + query),
+      get(API + "/analytics/methodology-quality" + query)
     ]);
     const providerSelect = document.getElementById("filter-provider");
     const selectedProvider = providerSelect.value;
@@ -286,12 +327,14 @@ async function refresh() {
     renderComparison(comparison.items || []);
     renderActivityHeatmap(heatmap.items || []);
     renderProviderAnomalies(providerAnomalies.items || []);
+    renderMethodologyQuality(methodologyQuality.items || []);
   } catch (error) {
     document.getElementById("timeseries").innerHTML = emptyMessage("unavailable");
     document.getElementById("anomaly-rate").innerHTML = emptyMessage("unavailable");
     document.getElementById("comparison").innerHTML = emptyMessage("comparisonUnavailable");
     document.getElementById("activity-heatmap").innerHTML = emptyMessage("unavailable");
     document.getElementById("provider-anomalies").innerHTML = emptyMessage("unavailable");
+    document.getElementById("methodology-quality").innerHTML = emptyMessage("unavailable");
     console.error("dashboard refresh failed", error);
   }
 }

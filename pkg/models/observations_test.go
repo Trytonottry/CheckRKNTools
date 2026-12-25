@@ -447,3 +447,49 @@ func TestTLSObservationSuccessfulHandshakeRequiresNegotiatedFields(t *testing.T)
 		t.Fatalf("complete successful TLS observation must be valid: %v", err)
 	}
 }
+
+func TestProbeResultValidatesBoundedTCPAttemptSequence(t *testing.T) {
+	base := ProbeResult{
+		IP: "192.0.2.1", Port: 443, IsAlive: true,
+		Observations: []Observation{
+			{Protocol: "tcp", Direction: "outbound", TCP: &TCPObservation{Destination: "192.0.2.1:443", Attempt: 1, Success: false, ErrorType: "TIMEOUT"}},
+			{Protocol: "tcp", Direction: "outbound", TCP: &TCPObservation{Destination: "192.0.2.1:443", Attempt: 2, Success: true}},
+		},
+	}
+	if err := base.Validate(); err != nil {
+		t.Fatalf("valid two-attempt result rejected: %v", err)
+	}
+	base.Observations = append(base.Observations, Observation{
+		Protocol: "tcp", Direction: "outbound",
+		TCP: &TCPObservation{Destination: "192.0.2.1:443", Attempt: 4, Success: true},
+	})
+	if err := base.Validate(); err == nil {
+		t.Fatal("attempt count above the hard maximum must be rejected")
+	}
+}
+
+func TestProbeResultRejectsDuplicateTCPAttemptNumbers(t *testing.T) {
+	result := ProbeResult{
+		IP: "192.0.2.1", Port: 443, IsAlive: false,
+		Observations: []Observation{
+			{Protocol: "tcp", Direction: "outbound", TCP: &TCPObservation{Destination: "192.0.2.1:443", Attempt: 1, Success: false, ErrorType: "TIMEOUT"}},
+			{Protocol: "tcp", Direction: "outbound", TCP: &TCPObservation{Destination: "192.0.2.1:443", Attempt: 1, Success: false, ErrorType: "TIMEOUT"}},
+		},
+	}
+	if err := result.Validate(); err == nil {
+		t.Fatal("duplicate TCP attempt numbers must be rejected")
+	}
+}
+
+func TestProbeResultRejectsMixedLegacyAndNumberedTCPAttempts(t *testing.T) {
+	result := ProbeResult{
+		IP: "192.0.2.1", Port: 443, IsAlive: true,
+		Observations: []Observation{
+			{Protocol: "tcp", Direction: "outbound", TCP: &TCPObservation{Destination: "192.0.2.1:443", Success: false}},
+			{Protocol: "tcp", Direction: "outbound", TCP: &TCPObservation{Destination: "192.0.2.1:443", Attempt: 1, Success: true}},
+		},
+	}
+	if err := result.Validate(); err == nil {
+		t.Fatal("mixed legacy and numbered attempts must be rejected")
+	}
+}

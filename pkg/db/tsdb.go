@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -183,18 +184,46 @@ func insertReportTx(ctx context.Context, tx pgx.Tx, report *models.Report, sourc
 		}
 	}
 
+	controlHealth := "unknown"
+	measurementQuality := "unknown"
+	var controlObservedAt any
+	if id, ok := agentID.(string); ok && id != "" {
+		var status string
+		var observedAt time.Time
+		err := tx.QueryRow(ctx, `
+			SELECT status, observed_at
+			FROM agent_control_checks
+			WHERE agent_id = $1 AND observed_at >= $2
+			ORDER BY observed_at DESC
+			LIMIT 1
+		`, id, scanTime.Add(-30*time.Minute)).Scan(&status, &observedAt)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return 0, fmt.Errorf("load recent agent control health: %w", err)
+		}
+		if err == nil {
+			controlHealth = status
+			controlObservedAt = observedAt
+			if status == "healthy" {
+				measurementQuality = "normal"
+			} else {
+				measurementQuality = "potentially_unreliable"
+			}
+		}
+	}
+
 	var scanID int64
 	err := tx.QueryRow(ctx, `
 		INSERT INTO scans (
             time, client_timestamp, agent_id, duration_ms, targets_count, anomalies_count,
             source_ip, source_org, source_location, source_asn, source_asn_org,
-            source_provider_label, source_network_observed_at, run_config
+            source_provider_label, source_network_observed_at, run_config,
+            control_health, control_observed_at, measurement_quality
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id`,
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING id`,
 		scanTime, clientTimestamp, agentID, report.Metadata.DurationMs, report.Metadata.Targets,
 		report.Metadata.Anomalies, sourceIP, sourceOrg, location,
 		sourceASN, sourceASNOrg, sourceProvider, sourceNetworkObservedAt,
-		runConfigJSON(report.Metadata.Config)).Scan(&scanID)
+		runConfigJSON(report.Metadata.Config), controlHealth, controlObservedAt, measurementQuality).Scan(&scanID)
 	if err != nil {
 		return 0, fmt.Errorf("insert scan metadata: %w", err)
 	}

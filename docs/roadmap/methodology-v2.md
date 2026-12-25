@@ -35,21 +35,62 @@ These are investigation inputs, not proof that the scanner or network is respons
 - If controls fail or degrade, mark measurements from the affected interval/agent as potentially unreliable; do not silently discard them.
 - Avoid depending on a single control endpoint or treating a public endpoint as infallible. Use bounded checks and document endpoint ownership/selection.
 
+### 2a. Control measurement implementation notes
+
+- The agent sends control results through its authenticated heartbeat, not once
+  per target batch. This keeps storage bounded for large target lists.
+- The default set is three independently operated public services; operators
+  can configure up to five DNS hostnames. Each endpoint is resolved through
+  the system resolver and at most one address per family is measured.
+- TLS certificate verification remains enabled. Certificate or interception
+  failures are retained as TLS-stage failures.
+- Control checks are stored separately and the latest fresh (30-minute) status
+  is attached to scans. A degraded/unavailable control set marks the scan as
+  potentially unreliable; it never becomes a block verdict.
+
 ### 3. Bounded repeat measurements
 
-- Retry only indeterminate outcomes according to an explicit policy.
-- Set a small maximum attempt count and bounded intervals/backoff.
-- Support cancellation and per-agent/per-target/global rate limits.
-- Record each attempt independently and derive stability from the sequence.
-- Distinguish transient failure from persistent failure without claiming that persistence alone proves intentional blocking.
+Implemented in the scanner and report validator:
+
+- Retry only transient transport failures that contribute to indeterminate
+  outcomes: timeout, host/network unreachable, connection reset and abort.
+  Connection refusal, local errors and unknown errors are terminal.
+- Default is two total attempts; the hard maximum is three.
+- Per-target backoff starts at 500 ms and doubles for the third attempt.
+- A shared ticker rate-limits retries across all workers in one agent scanner
+  process; default interval 20 ms (50 retries/second).
+- Cancellation interrupts both backoff and limiter waits.
+- Every attempt is persisted as a typed TCP observation with its sequence
+  number. The server validates ordering, uniqueness, maximum count and final
+  outcome consistency.
+- A mixed sequence produces `UNSTABLE`; repeated transient failures remain
+  `INDETERMINATE`. The effective policy is recorded in `run_config`.
+
+- Persistence of a failure is still not proof of intentional blocking.
+
+The limiter is process-wide per agent, not a cross-agent cluster-wide quota.
+The server scheduler's job concurrency remains the cluster-level workload
+control; do not describe the per-agent limiter as a global cluster limit.
 
 ### 4. Cross-agent verification
 
-- Compare results for the same canonical IP and compatible measurement conditions.
-- Calculate overlap size, agreement rate, disagreement rate and missing observations.
-- Track vantage/network independence; agents behind the same ISP, NAT or upstream path are not necessarily independent.
-- Show sample sizes and confidence limitations.
-- Agreement between two agents is corroboration only, not proof of blocking.
+Implemented in `vantage_comparison`, `checkrkn-server analyze vantage` and
+the bot's `/compare` command:
+
+- Select the latest result per agent/target within 24 hours.
+- Group by methodology version and compatible measurement profile (probe,
+  timeout, workers, DPI/throttle and retry settings).
+- Report observed overlap, conclusive sample size, majority agreement,
+  disagreement, indeterminate and unknown-quality counts.
+- Track provider and ASN diversity and expose an `independence_hint`.
+- Treat `potentially_unreliable` measurements as indeterminate.
+
+Provider/ASN diversity is a proxy, not proof of independent network paths.
+Agreement is corroboration only, not proof of blocking. The schema does not
+record the expected agent set for each target, so numeric missing-observation
+counts are intentionally not fabricated; `vantages` is the actual sample
+size. A future target-assignment ledger would be required to calculate true
+missing observations.
 
 ### 5. Adaptive scan parameters
 
@@ -57,6 +98,8 @@ These are investigation inputs, not proof that the scanner or network is respons
 - Benchmark per hardware/network profile rather than assuming one global optimal setting.
 - Detect local resource saturation and control-endpoint degradation as possible confounders.
 - Keep concurrency, retry and total workload bounded. Do not increase load automatically in response to failures.
+- Current policy only reduces requested load: cap workers at twice the CPU count; halve throttle samples and enforce at least a 100 ms interval on degraded controls/high RTT; use one throttle sample and at least 250 ms when controls are unavailable. Cap the throttle interval at 1 second.
+- Persist requested and effective timeout, workers, throttle enablement, sample count and interval in `run_config`, together with control health and adaptive reasons.
 
 ### 6. Stage-level measurement model
 
@@ -72,15 +115,22 @@ A failure at one stage must not be rewritten as a result from a later stage. Pre
 
 - Separate supported blocking evidence from network/transport errors and indeterminate results.
 - Do not display `UNREACHABLE` as a blocking percentage.
-- Show indeterminate share, control-check health, repeat stability and cross-agent agreement/disagreement.
+- Show indeterminate share, control-check health, repeat stability and cross-agent agreement/disagreement. The public dashboard reports these as aggregate counts/rates, with the cross-agent window clearly labeled.
 - Display sample count, freshness and measurement-quality indicators.
 - Make the evidence and limitations behind a classification inspectable.
 - Filter or explicitly label aggregates by methodology version; do not silently mix versions.
+
+Implemented dashboard behavior:
+- The public dashboard's anomaly series and provider anomaly rates count only suspected outcomes (`SNI_BLOCK_SUSPECTED`, `TLS_FINGERPRINT_SUSPECTED`, `TLS_BLOCK_SUSPECTED`, `HTTP_BLOCKPAGE`). They do not treat every non-`OK` result as a suspected block, and they exclude scans marked `potentially_unreliable`; those samples contribute to indeterminate instead.
+- A methodology-quality table groups measurements by the persisted `methodology_version` and separates suspected outcomes, network errors, indeterminate outcomes, potentially unreliable vantage points and closed ports. The primary outcome categories are mutually exclusive; potentially unreliable is a disclosed subset of indeterminate.
+- Existing general-purpose volume and provider charts remain explicitly labeled as aggregates across all methodology versions. The methodology-quality table and cross-vantage comparison keep versions separate.
+- Public dashboard responses remain aggregate-only; no agent IDs, hostnames, target IPs or raw observations are exposed.
 
 ### 8. Methodology versioning
 
 - Add a `methodology_version` identifier to each scan/run context.
 - Persist the effective methodology version and relevant parameters with the scan.
+- New scanner observations use the explicit identifier `methodology-v2`; historical `2026-12-1` and empty legacy versions remain unchanged.
 - Keep historical results immutable; do not retroactively relabel old scans as v2.
 - Support explicit comparison between versions with clear labels and compatible denominators.
 - Document classification rules and changes for each version.
@@ -101,7 +151,10 @@ The first useful release should stop false certainty: separate timeout/network e
 
 - TCP timeout is not independently classified as confirmed blocking.
 - DNS, TCP connect and TLS handshake outcomes are independently observable.
-- Control-check failures flag potentially unreliable agent/time windows.
+- Control-check failures flag potentially unreliable agent/time windows. The
+  initial implementation attaches the latest fresh 30-minute status to each
+  scan as `measurement_quality`; dashboard exposure and historical interval
+  analysis remain in the dashboard/analytics work below.
 - Repeats are bounded, cancellable and rate-limited.
 - Cross-agent comparison reports overlap, agreement, disagreement and sample size.
 - Dashboard separates supported blocking evidence, network unavailability and indeterminate outcomes.

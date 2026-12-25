@@ -27,6 +27,7 @@ type publicDashboardStore interface {
 	PublicDashboardComparisonFiltered(context.Context, time.Time, time.Time, string) ([]db.PublicDashboardComparison, error)
 	PublicDashboardHeatmap(context.Context, time.Time, time.Time, string) ([]db.PublicDashboardHeatmapCell, error)
 	PublicDashboardProviderAnomalies(context.Context, time.Time, time.Time, string) ([]db.PublicDashboardProviderAnomalies, error)
+	PublicDashboardMethodologyQuality(context.Context, time.Time, time.Time, string) ([]db.PublicDashboardMethodologyQuality, error)
 }
 
 func registerPublicDashboard(mux *http.ServeMux, app *api) {
@@ -46,6 +47,7 @@ func registerPublicDashboard(mux *http.ServeMux, app *api) {
 	mux.HandleFunc("GET /api/v1/public/dashboard/analytics/comparison", app.handlePublicAnalyticsComparison)
 	mux.HandleFunc("GET /api/v1/public/dashboard/analytics/heatmap", app.handlePublicAnalyticsHeatmap)
 	mux.HandleFunc("GET /api/v1/public/dashboard/analytics/provider-anomalies", app.handlePublicAnalyticsProviderAnomalies)
+	mux.HandleFunc("GET /api/v1/public/dashboard/analytics/methodology-quality", app.handlePublicAnalyticsMethodologyQuality)
 }
 
 func (a *api) publicStore(w http.ResponseWriter) (publicDashboardStore, bool) {
@@ -334,6 +336,21 @@ func (a *api) handlePublicAnalyticsProviderAnomalies(w http.ResponseWriter, r *h
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 	result, err := store.PublicDashboardProviderAnomalies(ctx, f.From, f.To, f.Provider)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "dashboard_query_failed", "dashboard data is temporarily unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": result})
+}
+
+func (a *api) handlePublicAnalyticsMethodologyQuality(w http.ResponseWriter, r *http.Request) {
+	store, f, ok := a.dashboardFilterRequest(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+	result, err := store.PublicDashboardMethodologyQuality(ctx, f.From, f.To, f.Provider)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "dashboard_query_failed", "dashboard data is temporarily unavailable")
 		return

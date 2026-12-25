@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -152,6 +153,34 @@ func runConfigForReport(checker map[string]string, spec models.ScanJobSpec) map[
 	return models.SanitizeRunConfig(config)
 }
 
+func runConfigForReportWithAdaptive(
+	checker map[string]string,
+	requested models.ScanJobSpec,
+	effective models.ScanJobSpec,
+	decision adaptiveDecision,
+) map[string]string {
+	config := runConfigForReport(checker, requested)
+	config["adaptive_policy_version"] = "1"
+	config["requested_timeout"] = requested.Timeout
+	config["requested_workers"] = strconv.Itoa(requested.Workers)
+	config["effective_timeout"] = effective.Timeout
+	config["effective_workers"] = strconv.Itoa(effective.Workers)
+	config["requested_do_throttle"] = strconv.FormatBool(requested.DoThrottle)
+	config["effective_do_throttle"] = strconv.FormatBool(effective.DoThrottle)
+	config["requested_throttle_samples"] = strconv.Itoa(requested.ThrottleSamples)
+	config["effective_throttle_samples"] = strconv.Itoa(effective.ThrottleSamples)
+	config["requested_throttle_interval"] = requested.ThrottleInterval
+	config["effective_throttle_interval"] = effective.ThrottleInterval
+	config["agent_cpu_count"] = strconv.Itoa(decision.CPUCount)
+	config["control_health"] = decision.ControlStatus
+	config["control_median_rtt_ms"] = strconv.FormatFloat(decision.ControlMedianRTTMs, 'f', 2, 64)
+	config["adaptive_reasons"] = strings.Join(decision.Reasons, ",")
+	if !decision.ControlObservedAt.IsZero() {
+		config["control_observed_at"] = decision.ControlObservedAt.UTC().Format(time.RFC3339Nano)
+	}
+	return models.SanitizeRunConfig(config)
+}
+
 func (a *agentRuntime) executeScanJob(parent context.Context, job models.ScanJob, network *models.NetworkObservation) (models.ReportPayload, error) {
 	var payload models.ReportPayload
 	if err := job.Spec.Validate(); err != nil {
@@ -181,7 +210,8 @@ func (a *agentRuntime) executeScanJob(parent context.Context, job models.ScanJob
 		return payload, fmt.Errorf("write job targets: %w", err)
 	}
 	reportFile := filepath.Join(tempDir, "report.json")
-	args := buildCheckerArgs(job.Spec, targetFile, reportFile)
+	effectiveSpec, adaptive := adaptScanParameters(job.Spec, a.currentControlCheck(), runtime.NumCPU(), time.Now().UTC())
+	args := buildCheckerArgs(effectiveSpec, targetFile, reportFile)
 	if err := os.MkdirAll(a.cfg.Agent.SpoolDir, 0700); err != nil {
 		return payload, fmt.Errorf("create spool directory: %w", err)
 	}
@@ -226,7 +256,7 @@ func (a *agentRuntime) executeScanJob(parent context.Context, job models.ScanJob
 		JobID: job.ID, JobAttempt: job.Attempt, TaskID: job.ID, AgentID: a.state.AgentID,
 		Timestamp: checkedAt.UTC(), DurationMs: report.Metadata.DurationMs,
 		TargetsCount: report.Metadata.Targets, Ports: report.Metadata.Ports,
-		RunConfig: runConfigForReport(report.Metadata.Config, job.Spec),
+		RunConfig: runConfigForReportWithAdaptive(report.Metadata.Config, job.Spec, effectiveSpec, adaptive),
 		Results:   report.Results, SpeedTest: report.SpeedTest,
 	}
 	if network != nil {

@@ -123,6 +123,7 @@ func (e *ValidationError) Error() string {
 // TCPObservation — наблюдение за TCP-соединением
 type TCPObservation struct {
 	Destination string  `json:"destination"` // IP:port
+	Attempt     int     `json:"attempt,omitempty"`
 	Success     bool    `json:"success"`
 	ConnectMs   float64 `json:"connect_ms"`
 	SYNACKMs    float64 `json:"synack_ms"`
@@ -137,6 +138,9 @@ type TCPObservation struct {
 func (t *TCPObservation) Validate() error {
 	if t.Destination == "" {
 		return &ValidationError{Field: "destination", Message: "required"}
+	}
+	if t.Attempt < 0 || t.Attempt > 3 {
+		return &ValidationError{Field: "attempt", Message: "must be 1..3 when present"}
 	}
 	return nil
 }
@@ -366,10 +370,34 @@ func (p ProbeResult) Validate() error {
 	if p.Port < 0 || p.Port > 65535 {
 		return &ValidationError{Field: "port", Message: "must be 0-65535"}
 	}
+	legacyTCP := false
+	maxAttempt := 0
+	lastAttemptSuccess := false
 	for _, obs := range p.Observations {
 		if err := obs.Validate(); err != nil {
 			return err
 		}
+		if obs.TCP == nil {
+			continue
+		}
+		if obs.TCP.Attempt == 0 {
+			legacyTCP = true
+			continue
+		}
+		if legacyTCP || obs.TCP.Attempt != maxAttempt+1 {
+			return &ValidationError{Field: "observations.tcp.attempt", Message: "attempts must be numbered sequentially from one"}
+		}
+		maxAttempt = obs.TCP.Attempt
+		lastAttemptSuccess = obs.TCP.Success
+	}
+	if legacyTCP && maxAttempt > 0 {
+		return &ValidationError{Field: "observations.tcp.attempt", Message: "legacy and numbered attempts cannot be mixed"}
+	}
+	if maxAttempt > 3 {
+		return &ValidationError{Field: "observations.tcp.attempt", Message: "maximum of three attempts exceeded"}
+	}
+	if maxAttempt > 0 && lastAttemptSuccess != p.IsAlive {
+		return &ValidationError{Field: "is_alive", Message: "must match the final TCP attempt"}
 	}
 	return nil
 }

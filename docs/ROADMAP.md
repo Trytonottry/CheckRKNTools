@@ -553,3 +553,24 @@ Implementation order:
 **Dependencies:** agent diagnostics, source audit of current verdict classification, observation persistence and dashboard analytics.
 
 **Engineering constraint:** deliver the smallest reliable first increment—classification plus control measurements. Add retries, cross-vantage statistics and adaptive behavior incrementally, only when supported by observed need. Do not build a complex correlation engine prematurely.
+
+## 28. Windows Agent build and platform support
+
+**Priority:** backlog; does not block Methodology v2 or its release.
+
+**Goal:** provide a native Windows build of the CheckRKN Agent so Windows hosts can participate as measurement agents.
+
+Initial scope:
+- Add a Windows `amd64` cross-build to GitHub Actions and include the executable in release artifacts.
+- Audit platform-specific code and dependencies; isolate Linux-only process, signal, filesystem and service-management behavior behind platform-specific implementations where required.
+- Document Windows configuration paths, state/spool directories, enrollment, execution and upgrade procedures.
+- Define service installation and lifecycle behavior (for example, Windows Service support) separately from the initial cross-compilation task; do not claim service support until implemented and tested.
+- Keep Linux amd64/arm64 builds and behavior unchanged.
+
+Acceptance criteria:
+- CI successfully builds the Windows amd64 agent from the same tagged source as other release artifacts.
+- Agent unit tests compile and run on a Windows runner where supported; platform-specific exclusions are explicit and justified.
+- A Windows runtime smoke test covers configuration loading, enrollment/heartbeat, job polling, one authorized job, result delivery and graceful shutdown.
+- Release notes and the supported-platform matrix distinguish cross-compilation from verified runtime support.
+
+Do not add Windows Server support or Windows arm64 to the initial scope without a concrete requirement. This work is a separate platform-support backlog item and must not split the one-release-per-top-level-roadmap-item policy for Methodology v2.

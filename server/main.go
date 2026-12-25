@@ -383,11 +383,20 @@ func runAdminCommand(args []string) error {
 			return err
 		}
 		if len(rows) == 0 {
-			fmt.Println("No differences between vantage points in the last 24h")
+			fmt.Println("No overlapping agent measurements in the last 24h")
 			return nil
 		}
 		for _, row := range rows {
-			fmt.Printf("%s:%d ok=%d/%d %s\n", row.IP, row.Port, row.OKVantages, row.Vantages, row.Detail)
+			agreement := "n/a"
+			if row.ConclusiveVantages > 0 {
+				agreement = fmt.Sprintf("%.1f%%", row.AgreementRate)
+			}
+			fmt.Printf(
+				"%s:%d method=%s vantages=%d conclusive=%d agreement=%d/%s disagreement=%d indeterminate=%d quality_unknown=%d providers=%d asns=%d independence=%s profile=%s detail=%s\n",
+				row.IP, row.Port, row.MethodologyVersion, row.Vantages, row.ConclusiveVantages,
+				row.AgreementVantages, agreement, row.DisagreementVantages, row.IndeterminateVantages,
+				row.QualityUnknownVantages, row.ProviderDiversity, row.ASNDiversity, row.IndependenceHint, row.MeasurementProfile, row.Detail,
+			)
 		}
 		return nil
 	case "jobs":
@@ -673,6 +682,10 @@ func (a *api) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, db.ErrInvalidNetworkObservation) {
 			writeError(w, http.StatusBadRequest, "invalid_network_observation", err.Error())
+			return
+		}
+		if errors.Is(err, db.ErrInvalidControlObservation) {
+			writeError(w, http.StatusBadRequest, "invalid_control_observation", err.Error())
 			return
 		}
 		log.Printf("heartbeat persistence failed for agent %s: %v", agent.ID, err)

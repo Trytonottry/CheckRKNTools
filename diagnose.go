@@ -20,15 +20,17 @@ import (
 // Verdicts describe what one vantage point observed. "SUSPECTED" verdicts are
 // heuristics: confirm them by comparing agents in different networks.
 const (
-	VerdictOK             = "OK"
-	VerdictUnreachable    = "UNREACHABLE"
-	VerdictPortClosed     = "PORT_CLOSED"
-	VerdictSNIBlock       = "SNI_BLOCK_SUSPECTED"
-	VerdictFingerprint    = "TLS_FINGERPRINT_SUSPECTED"
-	VerdictTLSBlock       = "TLS_BLOCK_SUSPECTED"
-	VerdictTLSUnavailable = "TLS_UNAVAILABLE"
-	VerdictBlockPage      = "HTTP_BLOCKPAGE"
-	VerdictUnstable       = "UNSTABLE"
+	VerdictOK               = "OK"
+	VerdictUnreachable      = "UNREACHABLE" // Legacy only; new transport failures use INDETERMINATE.
+	VerdictIndeterminate    = "INDETERMINATE"
+	VerdictMeasurementError = "MEASUREMENT_ERROR"
+	VerdictPortClosed       = "PORT_CLOSED"
+	VerdictSNIBlock         = "SNI_BLOCK_SUSPECTED"
+	VerdictFingerprint      = "TLS_FINGERPRINT_SUSPECTED"
+	VerdictTLSBlock         = "TLS_BLOCK_SUSPECTED"
+	VerdictTLSUnavailable   = "TLS_UNAVAILABLE"
+	VerdictBlockPage        = "HTTP_BLOCKPAGE"
+	VerdictUnstable         = "UNSTABLE"
 )
 
 const (
@@ -205,12 +207,40 @@ func probeHTTP(address, host string, timeout time.Duration) (status int, blocked
 
 func httpAddress(ip string) string { return net.JoinHostPort(ip, strconv.Itoa(80)) }
 
+func tcpAttemptsDisagree(r ProbeResult) bool {
+	seen := false
+	var firstSuccess bool
+	var firstErrorType, firstErrorCode string
+	for _, observation := range r.Observations {
+		if observation.TCP == nil {
+			continue
+		}
+		if !seen {
+			seen = true
+			firstSuccess = observation.TCP.Success
+			firstErrorType = observation.TCP.ErrorType
+			firstErrorCode = observation.TCP.ErrorCode
+			continue
+		}
+		if firstSuccess != observation.TCP.Success ||
+			firstErrorType != observation.TCP.ErrorType ||
+			firstErrorCode != observation.TCP.ErrorCode {
+			return true
+		}
+	}
+	return false
+}
+
 func overallVerdict(r ProbeResult) string {
 	switch {
+	case tcpAttemptsDisagree(r):
+		return VerdictUnstable
 	case !r.IsAlive && r.ErrorType == "CONN_REFUSED":
 		return VerdictPortClosed
+	case !r.IsAlive && strings.HasPrefix(r.ErrorType, "LOCAL_"):
+		return VerdictMeasurementError
 	case !r.IsAlive:
-		return VerdictUnreachable
+		return VerdictIndeterminate
 	case r.HTTPBlockPage:
 		return VerdictBlockPage
 	case r.DPI.Verdict != "":

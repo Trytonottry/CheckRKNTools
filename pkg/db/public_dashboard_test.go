@@ -37,6 +37,9 @@ func TestPublicDashboardQueries(t *testing.T) {
 	if _, err := store.PublicProviderComparison(ctx, time.Now().Add(-24*time.Hour)); err != nil {
 		t.Fatalf("PublicProviderComparison: %v", err)
 	}
+	if _, err := store.PublicDashboardMethodologyQuality(ctx, time.Now().Add(-24*time.Hour), time.Now(), ""); err != nil {
+		t.Fatalf("PublicDashboardMethodologyQuality: %v", err)
+	}
 }
 
 // TestPublicDashboardIncludesSingleAgentCohorts verifies that aggregate
