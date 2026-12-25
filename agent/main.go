@@ -66,6 +66,9 @@ type agentRuntime struct {
 
 	networkMu sync.RWMutex
 	network   *models.NetworkObservation
+
+	controlMu     sync.RWMutex
+	controlReport *models.ControlCheckReport
 }
 
 // A narrow wrapper keeps request timeout policy in one place.
@@ -382,6 +385,7 @@ func (a *agentRuntime) runHeartbeatLoop(ctx context.Context) {
 		if networkDue.IsZero() || !time.Now().Before(networkDue) {
 			network = a.discoverNetwork(ctx)
 			controlCheck = runControlChecks(ctx, a.cfg.Agent.ControlEndpoints)
+			a.setControlCheck(controlCheck)
 			networkDue = time.Now().Add(a.networkInterval())
 		}
 		if err := a.sendHeartbeatWithControl(ctx, network, controlCheck); err != nil {
@@ -397,6 +401,28 @@ func (a *agentRuntime) runHeartbeatLoop(ctx context.Context) {
 		case <-ticker.C:
 		}
 	}
+}
+
+func (a *agentRuntime) setControlCheck(report *models.ControlCheckReport) {
+	if report == nil {
+		return
+	}
+	snapshot := *report
+	snapshot.Observations = append([]models.ControlObservation(nil), report.Observations...)
+	a.controlMu.Lock()
+	a.controlReport = &snapshot
+	a.controlMu.Unlock()
+}
+
+func (a *agentRuntime) currentControlCheck() *models.ControlCheckReport {
+	a.controlMu.RLock()
+	defer a.controlMu.RUnlock()
+	if a.controlReport == nil {
+		return nil
+	}
+	snapshot := *a.controlReport
+	snapshot.Observations = append([]models.ControlObservation(nil), a.controlReport.Observations...)
+	return &snapshot
 }
 
 func (a *agentRuntime) discoverNetwork(ctx context.Context) *models.NetworkObservation {
