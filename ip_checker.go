@@ -68,6 +68,7 @@ type DPIAnalysis struct {
 	StdOutcome            string `json:"std_outcome,omitempty"`
 	NoSNIOutcome          string `json:"no_sni_outcome,omitempty"`
 	Verdict               string `json:"verdict,omitempty"`
+	TLSObservations       []models.TLObservation `json:"-"`
 }
 
 type ProbeResult struct {
@@ -207,6 +208,16 @@ func classifyDPIResults(utlsWithSNI, stdWithSNI, stdWithoutSNI bool) DPIAnalysis
 	}
 }
 
+func toTLSObservation(profile, serverName string, result handshakeResult) models.TLObservation {
+	return models.TLObservation{
+		Profile: profile, Success: result.Outcome == outcomeOK, Outcome: result.Outcome,
+		Attempts: result.Attempts, Version: result.Version, CipherSuite: result.CipherSuite,
+		Protocol: result.ALPN, ServerName: serverName, HandshakeMs: result.DurationMs,
+		ErrorType: result.ErrorType, ErrorCode: result.ErrorCode,
+		ErrorStage: result.ErrorStage, ErrorDetail: result.ErrorDetail,
+	}
+}
+
 // analyzeDPI compares TLS client behavior and SNI/no-SNI behavior.
 // Differences are observations, not proof of filtering or blocking.
 func analyzeDPI(ip string, port int, targetDomain, controlDomain string, timeout time.Duration) DPIAnalysis {
@@ -219,10 +230,16 @@ func analyzeDPI(ip string, port int, targetDomain, controlDomain string, timeout
 	noSNI := handshake(ip, port, "", false, timeout)
 	control := handshake(ip, port, controlDomain, false, timeout)
 
-	result := classifyDPIResults(chrome == outcomeOK, std == outcomeOK, noSNI == outcomeOK)
-	result.ChromeOutcome, result.StdOutcome = chrome, std
-	result.NoSNIOutcome, result.ControlSNIOutcome = noSNI, control
-	result.Verdict = dpiVerdict(chrome, std, noSNI, control)
+	result := classifyDPIResults(chrome.Outcome == outcomeOK, std.Outcome == outcomeOK, noSNI.Outcome == outcomeOK)
+	result.ChromeOutcome, result.StdOutcome = chrome.Outcome, std.Outcome
+	result.NoSNIOutcome, result.ControlSNIOutcome = noSNI.Outcome, control.Outcome
+	result.Verdict = dpiVerdict(chrome.Outcome, std.Outcome, noSNI.Outcome, control.Outcome)
+	result.TLSObservations = []models.TLObservation{
+		toTLSObservation("utls_chrome_sni", targetDomain, chrome),
+		toTLSObservation("stdlib_sni", targetDomain, std),
+		toTLSObservation("stdlib_no_sni", "", noSNI),
+		toTLSObservation("stdlib_control_sni", controlDomain, control),
+	}
 	return result
 }
 
@@ -483,6 +500,16 @@ func buildProbeObservations(res ProbeResult, ip string, port int) []models.Obser
 		Protocol: "tcp", Direction: "outbound", StartedAt: started,
 		TCP: tcp,
 	})
+
+	// Each TLS client/SNI profile is persisted independently. Failed
+	// handshakes remain valid observations without negotiated parameters.
+	for _, tlsResult := range res.DPI.TLSObservations {
+		observation := tlsResult
+		observations = append(observations, models.Observation{
+			Protocol: "tls", Direction: "outbound", StartedAt: started,
+			TLS: &observation,
+		})
+	}
 
 	// HTTP was probed only for port 80/443 when DPI testing was enabled; the
 	// result fields are zero when the request failed before a response.
