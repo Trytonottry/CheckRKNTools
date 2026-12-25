@@ -14,7 +14,7 @@ const messages = {
     completedJobs: "Completed jobs", measurementVolume: "MEASUREMENTS",
     activityOverTime: "How many measurements were made", last24: "Last 24 hours", last7: "Last 7 days", last30: "Last 30 days", last90: "Last 90 days",
     measurementChart: "Number of measurements over time", loadingMeasurements: "Loading measurements…",
-    anomalies: "Unusual results", timeseriesPrivacy: "Time buckets and verdict categories include measurements from registered agents.",
+    anomalies: "Suspected outcomes", timeseriesPrivacy: "Charts combine all methodology versions unless a version-separated table is shown below.", methodologyQualityTitle: "Measurement quality by methodology", methodologyQualityNote: "Versions are kept separate; suspected outcomes are not confirmed blocking.", methodologyVersion: "Methodology", suspectedColumn: "Suspected", networkErrorsColumn: "Network errors", indeterminateColumn: "Indeterminate", unreliableColumn: "Unreliable vantage", portClosedColumn: "Port closed",
     anomalyAnalysis: "ANOMALY ANALYSIS", anomalyRateTrend: "How often unusual results appeared",
     derivedMetric: "Share of checks with unusual results", anomalyRateChart: "Anomaly rate over time",
     loadingAnalytics: "Loading analytics…",
@@ -48,7 +48,7 @@ const messages = {
     completedJobs: "Завершённые задания", measurementVolume: "КОЛИЧЕСТВО ПРОВЕРОК",
     activityOverTime: "Сколько измерений выполнялось", last24: "Последние 24 часа", last7: "Последние 7 дней", last30: "Последние 30 дней", last90: "Последние 90 дней",
     measurementChart: "Количество измерений во времени", loadingMeasurements: "Загрузка измерений…",
-    anomalies: "Необычные результаты", timeseriesPrivacy: "Временные интервалы и категории вердиктов включают измерения зарегистрированных агентов.",
+    anomalies: "Подозрительные результаты", timeseriesPrivacy: "Графики объединяют все версии методики; таблица ниже показывает версии отдельно.", methodologyQualityTitle: "Качество измерений по версиям методики", methodologyQualityNote: "Версии не смешиваются. Подозрительные результаты не являются подтверждённой блокировкой.", methodologyVersion: "Методика", suspectedColumn: "Подозрительные", networkErrorsColumn: "Сетевые ошибки", indeterminateColumn: "Недостаточно данных", unreliableColumn: "Ненадёжная точка", portClosedColumn: "Порт закрыт",
     anomalyAnalysis: "АНАЛИЗ АНОМАЛИЙ", anomalyRateTrend: "Как часто появлялись необычные результаты",
     derivedMetric: "Доля проверок с необычным результатом", anomalyRateChart: "График доли аномалий",
     loadingAnalytics: "Загрузка аналитики…",
@@ -233,6 +233,20 @@ function renderProviderAnomalies(items) {
     '<th>' + safe(t("leadingVerdictColumn")) + '</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
 }
 
+function renderMethodologyQuality(items) {
+  const root = document.getElementById("methodology-quality");
+  if (!items.length) { root.innerHTML = emptyMessage("noMeasurements"); return; }
+  const rows = items.map(item => '<tr><th scope="row">' + safe(item.methodology_version) + '</th>' +
+    '<td>' + number(item.measurements) + '</td><td>' + number(item.suspected) + '</td>' +
+    '<td>' + number(item.network_errors) + '</td><td>' + number(item.indeterminate) + '</td>' +
+    '<td>' + number(item.potentially_unreliable) + '</td><td>' + number(item.port_closed) + '</td></tr>').join("");
+  root.innerHTML = '<div class="table-scroll"><table class="anomaly-table"><thead><tr>' +
+    '<th>' + safe(t("methodologyVersion")) + '</th><th>' + safe(t("measurementsColumn")) + '</th>' +
+    '<th>' + safe(t("suspectedColumn")) + '</th><th>' + safe(t("networkErrorsColumn")) + '</th>' +
+    '<th>' + safe(t("indeterminateColumn")) + '</th><th>' + safe(t("unreliableColumn")) + '</th>' +
+    '<th>' + safe(t("portClosedColumn")) + '</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+}
+
 function renderVerdicts(items) {
   const root = document.getElementById("verdicts");
   if (!items.length) { root.innerHTML = emptyMessage("noClassified"); return; }
@@ -257,11 +271,12 @@ async function refresh() {
   setText("series-note", document.getElementById("filter-from").value + " — " + document.getElementById("filter-to").value);
   try {
     const query = analyticsQuery();
-    const [overview, series, verdicts, providers, comparison, heatmap, providerAnomalies] = await Promise.all([
+    const [overview, series, verdicts, providers, comparison, heatmap, providerAnomalies, methodologyQuality] = await Promise.all([
       get(API + "/overview"), get(API + "/analytics" + query),
       get(API + "/analytics/verdicts" + query), get(API + "/analytics/providers" + query),
       get(API + "/analytics/comparison" + query), get(API + "/analytics/heatmap" + query),
-      get(API + "/analytics/provider-anomalies" + query)
+      get(API + "/analytics/provider-anomalies" + query),
+      get(API + "/analytics/methodology-quality" + query)
     ]);
     const providerSelect = document.getElementById("filter-provider");
     const selectedProvider = providerSelect.value;
@@ -286,6 +301,7 @@ async function refresh() {
     renderComparison(comparison.items || []);
     renderActivityHeatmap(heatmap.items || []);
     renderProviderAnomalies(providerAnomalies.items || []);
+    renderMethodologyQuality(methodologyQuality.items || []);
   } catch (error) {
     document.getElementById("timeseries").innerHTML = emptyMessage("unavailable");
     document.getElementById("anomaly-rate").innerHTML = emptyMessage("unavailable");
