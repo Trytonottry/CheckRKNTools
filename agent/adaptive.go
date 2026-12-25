@@ -8,13 +8,7 @@ import (
 	"ip_checker/pkg/models"
 )
 
-const (
-	adaptiveControlMaxAge = 30 * time.Minute
-	adaptiveHighRTTMs     = 750.0
-	adaptiveRTTMultiplier = 4.0
-	adaptiveMaxTimeout    = 10 * time.Second
-	adaptiveMaxThrottleInterval = time.Second
-)
+const (\n\tadaptiveControlMaxAge       = 30 * time.Minute\n\tadaptiveHighRTTMs           = 750.0\n\tadaptiveRTTMultiplier       = 4.0\n\tadaptiveMaxTimeout          = 10 * time.Second\n\tadaptiveMaxThrottleInterval = time.Second\n)
 
 type adaptiveDecision struct {
 	CPUCount           int
@@ -24,8 +18,8 @@ type adaptiveDecision struct {
 	Reasons            []string
 }
 
-// adaptScanParameters only reduces concurrency and raises timeout when fresh
-// control measurements show a slower path. It never increases requested load.
+// adaptScanParameters caps concurrency and reduces optional measurement load
+// when fresh control measurements show a degraded path. It never increases load.
 func adaptScanParameters(
 	requested models.ScanJobSpec,
 	control *models.ControlCheckReport,
