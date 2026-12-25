@@ -559,7 +559,7 @@ type PublicDashboardMethodologyQuality struct {
 	CrossVantageIndeterminate int64   `json:"cross_vantage_indeterminate"`
 	CrossVantageAgreementRate float64 `json:"cross_vantage_agreement_rate"`
 }
- 
+
 // PublicDashboardMethodologyQuality keeps aggregates separated by the
 // methodology version that produced each observation.
 func (s *TSDBStore) PublicDashboardMethodologyQuality(ctx context.Context, from, to time.Time, provider string) ([]PublicDashboardMethodologyQuality, error) {
