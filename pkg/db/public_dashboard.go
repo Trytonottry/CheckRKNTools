@@ -676,22 +676,20 @@ func (s *TSDBStore) PublicDashboardMethodologyQuality(ctx context.Context, from,
 	for vantageRows.Next() {
 		var version string
 		var item PublicDashboardMethodologyQuality
-		var conclusive int64
 		if err := vantageRows.Scan(&version, &item.CrossVantageGroups, &item.CrossVantageSamples,
 			&item.CrossVantageAgreement, &item.CrossVantageDisagreement,
 			&item.CrossVantageIndeterminate); err != nil {
 			vantageRows.Close()
 			return nil, fmt.Errorf("scan public dashboard cross-vantage quality: %w", err)
 		}
-		_ = conclusive
 		if i, ok := index[version]; ok {
+			out[i].CrossVantageGroups = item.CrossVantageGroups
+			out[i].CrossVantageSamples = item.CrossVantageSamples
+			out[i].CrossVantageAgreement = item.CrossVantageAgreement
+			out[i].CrossVantageDisagreement = item.CrossVantageDisagreement
+			out[i].CrossVantageIndeterminate = item.CrossVantageIndeterminate
 			total := item.CrossVantageAgreement + item.CrossVantageDisagreement
 			if total > 0 {
-				out[i].CrossVantageGroups = item.CrossVantageGroups
-				out[i].CrossVantageSamples = item.CrossVantageSamples
-				out[i].CrossVantageAgreement = item.CrossVantageAgreement
-				out[i].CrossVantageDisagreement = item.CrossVantageDisagreement
-				out[i].CrossVantageIndeterminate = item.CrossVantageIndeterminate
 				out[i].CrossVantageAgreementRate = float64(item.CrossVantageAgreement) * 100 / float64(total)
 			}
 		}
