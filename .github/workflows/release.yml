@@ -160,7 +160,7 @@ jobs:
 
           VERSION="${GITHUB_REF_NAME#v}"
 
-          while IFS=' ' read -r TARGET GOARCH GOARM GOMIPS; do
+          while IFS='|' read -r TARGET GOARCH GOARM GOMIPS; do
             [[ -n "$TARGET" ]] || continue
 
             OUT="dist/checkrntools_${VERSION}_agent_openwrt_${TARGET}"
@@ -168,15 +168,15 @@ jobs:
 
             export GOOS=linux
             export GOARCH
-            if [[ -n "${GOARM:-}" ]]; then
-              export GOARM
-            else
+            if [[ "$GOARM" == "-" ]]; then
               unset GOARM
-            fi
-            if [[ -n "${GOMIPS:-}" ]]; then
-              export GOMIPS
             else
+              export GOARM
+            fi
+            if [[ "$GOMIPS" == "-" ]]; then
               unset GOMIPS
+            else
+              export GOMIPS
             fi
             export CGO_ENABLED=0
 
@@ -193,11 +193,11 @@ jobs:
 
             tar -C dist -czf "${OUT}.tar.gz" "${OUT##*/}"
           done <<'TARGETS'
-          x86-64 amd64 "" ""
-          aarch64 arm64 "" ""
-          armv7 arm 7 ""
-          mipsel-24kc mipsle "" softfloat
-          mips-24kc mips "" softfloat
+          x86-64|amd64|-|-
+          aarch64|arm64|-|-
+          armv7|arm|7|-
+          mipsel-24kc|mipsle|-|softfloat
+          mips-24kc|mips|-|softfloat
           TARGETS
 
       - name: Validate release archives and checksums
