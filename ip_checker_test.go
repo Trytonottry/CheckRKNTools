@@ -405,3 +405,9 @@ func TestOverallVerdictSeparatesIndeterminateAndUnstableTCP(t *testing.T) {
 		t.Fatalf("mixed TCP attempts verdict = %q, want %q", got, VerdictUnstable)
 	}
 }
+
+func TestMethodologyVersionIsExplicitV2(t *testing.T) {
+	if methodologyVersion != "methodology-v2" {
+		t.Fatalf("methodologyVersion = %q, want methodology-v2", methodologyVersion)
+	}
+}
