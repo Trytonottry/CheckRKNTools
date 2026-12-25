@@ -77,10 +77,10 @@ type handshakeResult struct {
 	CipherSuite  string
 	ALPN         string
 	DurationMs   float64
-	ErrorType    string
-	ErrorCode    string
-	ErrorStage   string
-	ErrorDetail  string
+	ErrorType   string
+	ErrorCode   string
+	ErrorStage  string
+	ErrorDetail string
 }
 
 func handshakeOnce(ip string, port int, sni string, chrome bool, timeout time.Duration) handshakeResult {
