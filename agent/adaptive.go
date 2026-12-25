@@ -93,11 +93,11 @@ func adaptScanParameters(
 		}
 		effective.Timeout = effectiveTimeout.String()
 	}
-	adaptThrottleParameters(&effective, decision)
+	adaptThrottleParameters(&effective, &decision)
 	return effective, decision
 }
 
-func adaptThrottleParameters(effective *models.ScanJobSpec, decision adaptiveDecision) {
+func adaptThrottleParameters(effective *models.ScanJobSpec, decision *adaptiveDecision) {
 	if !effective.DoThrottle || effective.ThrottleSamples < 1 {
 		return
 	}
