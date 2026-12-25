@@ -75,6 +75,8 @@ type ProbeResult struct {
 	Port           int     `json:"port"`
 	IsAlive        bool    `json:"is_alive"`
 	ErrorType      string  `json:"error_type,omitempty"`
+	ErrorCode      string  `json:"error_code,omitempty"`
+	ErrorStage     string  `json:"error_stage,omitempty"`
 	ErrorDetail    string  `json:"error_detail,omitempty"`
 	TCPHandshakeMs float64 `json:"tcp_handshake_ms"`
 	TotalMs        float64 `json:"total_ms"`
@@ -397,7 +399,8 @@ func probeIP(ip string, port int, cfg probeConfig) ProbeResult {
 
 	if err != nil {
 		res.IsAlive = false
-		res.ErrorType, res.ErrorDetail = ClassifyError(err)
+		classification := ClassifyErrorDetailed(err)
+		res.ErrorType, res.ErrorCode, res.ErrorStage, res.ErrorDetail = classification.Type, classification.Code, "TCP_CONNECT", classification.Detail
 	} else {
 		res.IsAlive = true
 		conn.Close()
@@ -468,6 +471,10 @@ func buildProbeObservations(res ProbeResult, ip string, port int) []models.Obser
 		Destination: net.JoinHostPort(ip, strconv.Itoa(port)),
 		Success:     res.IsAlive,
 		ConnectMs:   res.TCPHandshakeMs,
+		ErrorType:   res.ErrorType,
+		ErrorCode:   res.ErrorCode,
+		ErrorStage:  res.ErrorStage,
+		ErrorDetail: res.ErrorDetail,
 	}
 	if !res.IsAlive && res.ErrorDetail != "" {
 		tcp.Error = res.ErrorType

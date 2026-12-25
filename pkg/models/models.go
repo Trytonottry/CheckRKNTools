@@ -127,7 +127,11 @@ type TCPObservation struct {
 	ConnectMs   float64 `json:"connect_ms"`
 	SYNACKMs    float64 `json:"synack_ms"`
 	LastByteMs  float64 `json:"last_byte_ms"`
-	Error       string  `json:"error,omitempty"`
+	Error       string  `json:"error,omitempty"` // Deprecated; use the structured error fields below.
+	ErrorType   string  `json:"error_type,omitempty"`
+	ErrorCode   string  `json:"error_code,omitempty"`
+	ErrorStage  string  `json:"error_stage,omitempty"`
+	ErrorDetail string  `json:"error_detail,omitempty"`
 }
 
 func (t *TCPObservation) Validate() error {
@@ -300,6 +304,8 @@ type ProbeResult struct {
 	Port           int     `json:"port"`
 	IsAlive        bool    `json:"is_alive"`
 	ErrorType      string  `json:"error_type,omitempty"`
+	ErrorCode      string  `json:"error_code,omitempty"`
+	ErrorStage     string  `json:"error_stage,omitempty"`
 	ErrorDetail    string  `json:"error_detail,omitempty"`
 	TCPHandshakeMs float64 `json:"tcp_handshake_ms"`
 	TotalMs        float64 `json:"total_ms"`
