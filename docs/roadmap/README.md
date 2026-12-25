@@ -2,15 +2,15 @@
 
 The strategic roadmap is maintained in [../ROADMAP.md](../ROADMAP.md). This directory contains implementation-oriented workstream notes.
 
-| Document | Scope | Priority |
-|---|---|---:|
-| [Reliability and agents](reliability-and-agents.md) | Watchdog, progress telemetry, lease recovery | P0/P1 |
-| [Shared dispatch and enrollment](dispatch-and-enrollment.md) | Shared pull queue, bounded concurrency, enrollment security and migration | P0/P1 |
-| [Methodology v2](methodology-v2.md) | Evidence-aware verdicts, agent control checks, bounded repeats, cross-vantage verification and methodology versioning | P1 |
-| [ARM performance](arm-performance.md) | Batch-size experiment, hardware profiles, cross-builds | P1 |
-| [Portal and analytics](portal-and-analytics.md) | Operator dashboards, privacy boundary, drill-down | P1/P2 |
-| [Diagnostics and ML](diagnostics-and-ml.md) | Traceroute correlation, automated processing, datasets | P2 |
-| [Orchestration](orchestration.md) | K3s/Kubernetes evaluation gate | P3 |
+| Execution order | Document | Scope | Priority |
+|---:|---|---|---:|
+| 1 | [Methodology v2](methodology-v2.md) | Evidence-aware verdicts, control checks, bounded repeats, cross-vantage verification and versioning | P0/P1 |
+| 2 | [Shared dispatch and enrollment](dispatch-and-enrollment.md) | Shared pull queue, bounded concurrency, enrollment security and migration | P0/P1 |
+| 3 | [Reliability and agents](reliability-and-agents.md) | Progress telemetry, Watchdog, lease recovery and operational history | P1 |
+| 4 | [ARM performance](arm-performance.md) | Batch sizing, hardware profiles and sustained ARM benchmarks | P1 |
+| 5 | [Portal and analytics](portal-and-analytics.md) | Operator views, privacy boundary and methodology-aware drill-down | P1/P2 |
+| 6 | [Diagnostics and ML](diagnostics-and-ml.md) | Traceroute, result processing, Parquet and ML data quality | P2, gated |
+| 7 | [Orchestration](orchestration.md) | K3s/Kubernetes decision gate | P3, deferred |
 
 ## Maintenance rules
 
