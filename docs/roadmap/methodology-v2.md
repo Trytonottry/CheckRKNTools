@@ -74,11 +74,23 @@ control; do not describe the per-agent limiter as a global cluster limit.
 
 ### 4. Cross-agent verification
 
-- Compare results for the same canonical IP and compatible measurement conditions.
-- Calculate overlap size, agreement rate, disagreement rate and missing observations.
-- Track vantage/network independence; agents behind the same ISP, NAT or upstream path are not necessarily independent.
-- Show sample sizes and confidence limitations.
-- Agreement between two agents is corroboration only, not proof of blocking.
+Implemented in `vantage_comparison`, `checkrkn-server analyze vantage` and
+the bot's `/compare` command:
+
+- Select the latest result per agent/target within 24 hours.
+- Group by methodology version and compatible measurement profile (probe,
+  timeout, workers, DPI/throttle and retry settings).
+- Report observed overlap, conclusive sample size, majority agreement,
+  disagreement, indeterminate and unknown-quality counts.
+- Track provider and ASN diversity and expose an `independence_hint`.
+- Treat `potentially_unreliable` measurements as indeterminate.
+
+Provider/ASN diversity is a proxy, not proof of independent network paths.
+Agreement is corroboration only, not proof of blocking. The schema does not
+record the expected agent set for each target, so numeric missing-observation
+counts are intentionally not fabricated; `vantages` is the actual sample
+size. A future target-assignment ledger would be required to calculate true
+missing observations.
 
 ### 5. Adaptive scan parameters
 

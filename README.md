@@ -141,7 +141,7 @@ The dashboard currently provides:
 - A plain-language chart of completed checks over time and a separate percentage chart for unusual results.
 - Filters for date range, provider and aggregation interval, plus temporal and provider analytics.
 - Verdict distribution and observed provider aggregates.
-- Provider-level verdict comparison across independent agent cohorts.
+- Provider-level verdict comparison across observed agent cohorts, with sample-size and network-diversity caveats.
 - Automatic refresh every 30 seconds.
 
 Build and run the server as described above, with `database.url` configured. The dashboard is served on the configured `server.listen_addr`; for a local preview using the default loopback listener, open:
@@ -202,6 +202,8 @@ SNI checks run on port 443. HTTP block-page checks run on ports 80 and 443.
 Scan results retain the agent-side measurement timestamp (`observed_at`), methodology version (`methodology_version`), and a JSONB observation envelope. Typed TCP observations preserve each bounded connection attempt; TLS handshake metadata (version, cipher suite, ALPN) and HTTP/DNS measurements are persisted as typed observations. Transient TCP errors may be retried (two attempts by default, hard maximum three) with bounded backoff and a per-agent process-wide rate limiter. New verdicts distinguish `INDETERMINATE`, `MEASUREMENT_ERROR`, `PORT_CLOSED`, and `UNSTABLE`; a timeout alone is not evidence of blocking.
 
 Agent capability negotiation is implemented: agents advertise supported probe kinds, the server stores normalized capabilities, and job claims are filtered accordingly. The currently implemented distributed probe kinds are `tcp_tls` and `dns`; model types for other protocols do not mean those probes are implemented.
+
+Cross-agent comparisons use the latest overlapping results from the last 24 hours and group by methodology version plus measurement profile. They report conclusive sample size, agreement/disagreement, indeterminate and unknown-quality samples, and provider/ASN diversity. Network diversity is only a proxy for independence; agreement is corroboration, not proof. The schema does not yet track which agents were expected to measure each target, so missing observations are not guessed.
 
 ## Throughput measurements
 

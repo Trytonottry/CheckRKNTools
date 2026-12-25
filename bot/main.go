@@ -382,8 +382,9 @@ func (b *Bot) cmdStatus(ctx context.Context, m *Message) {
 }
 
 func shortProfile(profile string) string {
-	if len(profile) > 64 {
-		return profile[:61] + "..."
+	runes := []rune(profile)
+	if len(runes) > 64 {
+		return string(runes[:61]) + "..."
 	}
 	return profile
 }

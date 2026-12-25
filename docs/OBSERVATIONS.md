@@ -67,6 +67,26 @@ recorded in `scans.run_config`. If attempts disagree, the derived verdict is
 a confirmed blocking verdict. Historical observations without attempt numbers
 remain valid as legacy records.
 
+## Cross-agent comparison
+
+The `vantage_comparison` view and `/compare` command use the latest result
+per agent, target, methodology version and compatible measurement profile
+within the last 24 hours. The profile includes probe kind, timeout, worker
+count, DPI/throttle settings and repeat policy, so unlike configurations are
+not silently compared.
+
+The comparison reports observed overlap (`vantages`), conclusive sample size,
+majority agreement and disagreement counts, indeterminate outcomes,
+unknown-quality samples, provider/ASN diversity and a coarse
+`independence_hint`. A `potentially_unreliable` measurement is treated as
+indeterminate even if its raw verdict is `OK`.
+
+Provider/ASN diversity is only a network-metadata proxy; it does not prove
+independent routes or upstreams. Agreement between agents is corroboration,
+not proof of blocking. The current schema has no per-target expected-agent
+assignment ledger, so absent observations are not inferred as a numeric
+"missing" count; `vantages` is the actual observed sample size.
+
 ## Typed observation model: current implementation
 
 `models.Observation` is nested in `models.ProbeResult.Observations`, validated by `ProbeResult.Validate`, emitted by the scanner for the measurements it already performs, and persisted by `rawObservations` inside the same `results.observations` JSONB envelope. The TCP/TLS/HTTP scanner emits typed tcp observations and conditional http observations. Typed TLS handshake details (version, cipher, ALPN) are extracted and persisted as independent handshake observations. The distributed DNS executor emits a typed dns observation containing query type/name, resolver IP, actual transport, response code, parsed answers and TTL, timing, raw question and answer data, and error information. DNS uses the existing ProbeResult.Observations payload and is persisted under the existing results.observations JSONB envelope; it introduces no separate table or migration. The job validator checks the single result against resolver:53 and the assigned query name/type, and bounds the answer count. UDP, stream and ICMP model structs do not mean those measurement executors are implemented.
