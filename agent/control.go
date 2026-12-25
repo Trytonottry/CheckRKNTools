@@ -59,11 +59,11 @@ func measureControlEndpoint(parent context.Context, hostname string) []models.Co
 	cancel()
 
 	if err != nil {
-		typ, code, detail := controlError(err)
+		code, detail := controlError(err)
 		return []models.ControlObservation{{
 			Endpoint: hostname, Hostname: hostname, AddressFamily: "unknown",
 			Resolver: controlResolverName, ObservedAt: observedAt,
-			DNSDurationMs: dnsDuration, DNSErrorType: typ, DNSErrorCode: code, DNSErrorDetail: detail,
+			DNSDurationMs: dnsDuration, DNSErrorType: "DNS_ERROR", DNSErrorCode: code, DNSErrorDetail: detail,
 		}}
 	}
 
@@ -127,8 +127,9 @@ func measureControlAddress(parent context.Context, observation *models.ControlOb
 	conn, err := (&net.Dialer{}).DialContext(dialCtx, "tcp", net.JoinHostPort(observation.Address, "443"))
 	observation.TCPConnectMs = float64(time.Since(started)) / float64(time.Millisecond)
 	if err != nil {
-		observation.TCPErrorType, observation.TCPErrorCode, observation.TCPErrorDetail = controlError(err)
-		observation.TLSErrorType, observation.TLSErrorCode, observation.TLSErrorDetail = observation.TCPErrorType, observation.TCPErrorCode, observation.TCPErrorDetail
+		code, detail := controlError(err)
+		observation.TCPErrorType, observation.TCPErrorCode, observation.TCPErrorDetail = "TCP_ERROR", code, detail
+		observation.TLSErrorType, observation.TLSErrorCode, observation.TLSErrorDetail = "TLS_ERROR", code, detail
 		observation.TLSErrorStage = "TLS_CONNECT"
 		return
 	}
@@ -138,10 +139,13 @@ func measureControlAddress(parent context.Context, observation *models.ControlOb
 	tlsConn := tls.Client(conn, &tls.Config{ServerName: observation.Hostname, MinVersion: tls.VersionTLS12})
 	_ = tlsConn.SetDeadline(time.Now().Add(controlStageTimeout))
 	started = time.Now()
-	err = tlsConn.HandshakeContext(parent)
+	tlsCtx, tlsCancel := context.WithTimeout(parent, controlStageTimeout)
+	err = tlsConn.HandshakeContext(tlsCtx)
+	tlsCancel()
 	observation.TLSHandshakeMs = float64(time.Since(started)) / float64(time.Millisecond)
 	if err != nil {
-		observation.TLSErrorType, observation.TLSErrorCode, observation.TLSErrorDetail = controlError(err)
+		code, detail := controlError(err)
+		observation.TLSErrorType, observation.TLSErrorCode, observation.TLSErrorDetail = "TLS_ERROR", code, detail
 		observation.TLSErrorStage = "TLS_HANDSHAKE"
 		return
 	}
@@ -152,7 +156,7 @@ func measureControlAddress(parent context.Context, observation *models.ControlOb
 	observation.TLSALPN = state.NegotiatedProtocol
 }
 
-func controlError(err error) (string, string, string) {
+func controlError(err error) (string, string) {
 	code := "OTHER"
 	var networkError net.Error
 	switch {
@@ -173,5 +177,5 @@ func controlError(err error) (string, string, string) {
 	if len(detail) > 512 {
 		detail = detail[:512]
 	}
-	return "NETWORK_ERROR", code, detail
+	return code, detail
 }

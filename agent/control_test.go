@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net"
 	"testing"
 	"time"
@@ -73,5 +74,13 @@ func TestControlCheckReportValidation(t *testing.T) {
 	report.HealthyEndpoints = 0
 	if err := report.Validate(); err == nil {
 		t.Fatal("healthy status with zero healthy endpoints must be rejected")
+	}
+}
+
+
+func TestControlErrorClassifiesTimeout(t *testing.T) {
+	code, detail := controlError(context.DeadlineExceeded)
+	if code != "TIMEOUT" || detail == "" {
+		t.Fatalf("controlError(deadline) = %q, %q", code, detail)
 	}
 }
