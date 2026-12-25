@@ -392,10 +392,10 @@ func runAdminCommand(args []string) error {
 				agreement = fmt.Sprintf("%.1f%%", row.AgreementRate)
 			}
 			fmt.Printf(
-				"%s:%d method=%s vantages=%d conclusive=%d agreement=%s disagreement=%d indeterminate=%d providers=%d asns=%d independence=%s detail=%s\n",
+				"%s:%d method=%s vantages=%d conclusive=%d agreement=%d/%s disagreement=%d indeterminate=%d quality_unknown=%d providers=%d asns=%d independence=%s detail=%s\n",
 				row.IP, row.Port, row.MethodologyVersion, row.Vantages, row.ConclusiveVantages,
-				agreement, row.DisagreementVantages, row.IndeterminateVantages,
-				row.ProviderDiversity, row.ASNDiversity, row.IndependenceHint, row.Detail,
+				row.AgreementVantages, agreement, row.DisagreementVantages, row.IndeterminateVantages,
+				row.QualityUnknownVantages, row.ProviderDiversity, row.ASNDiversity, row.IndependenceHint, row.Detail,
 			)
 		}
 		return nil

@@ -62,7 +62,7 @@ func TestVantageComparisonAndStoredObservations(t *testing.T) {
 	for _, d := range diffs {
 		if d.IP == ip {
 			if d.Vantages != 3 || d.OKVantages != 1 || d.SuspectedVantages != 1 ||
-				d.IndeterminateVantages != 1 || d.ConclusiveVantages != 2 ||
+				d.IndeterminateVantages != 1 || d.QualityUnknownVantages != 3 || d.ConclusiveVantages != 2 ||
 				d.AgreementVantages != 1 || d.DisagreementVantages != 1 ||
 				d.AgreementRate != 50 || d.ProviderDiversity != 3 || d.ASNDiversity != 3 ||
 				d.IndependenceHint != "multiple_providers_and_asns" || d.MethodologyVersion != "test-v2" {
