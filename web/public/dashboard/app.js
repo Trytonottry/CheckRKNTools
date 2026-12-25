@@ -243,14 +243,18 @@ function renderMethodologyQuality(items) {
     '<td>' + number(item.network_errors) + '</td><td>' + number(item.indeterminate) + '</td>' +
     '<td>' + (Number(item.measurements) ? (Number(item.indeterminate) / Number(item.measurements) * 100).toFixed(1) + '%' : '0.0%') + '</td>' +
     '<td>' + number(item.potentially_unreliable) + '</td><td>' + number(item.port_closed) + '</td></tr>').join("");
-  const reliabilityRows = items.map(item => '<tr><th scope="row">' + safe(item.methodology_version) + '</th>' +
-    '<td>' + number(item.control_healthy) + '</td><td>' + number(item.control_degraded) + '</td>' +
-    '<td>' + number(item.control_unavailable) + '</td><td>' + number(item.control_unknown) + '</td>' +
-    '<td>' + number(item.repeated_measurements) + '</td><td>' + number(item.repeat_stable) + '</td>' +
-    '<td>' + number(item.repeat_unstable) + '</td><td>' + number(item.repeat_indeterminate) + '</td>' +
-    '<td>' + number(item.cross_vantage_groups) + '</td><td>' + number(item.cross_vantage_samples) + '</td>' +
-    '<td>' + number(item.cross_vantage_agreement) + '</td><td>' + number(item.cross_vantage_disagreement) + '</td>' +
-    '<td>' + number(item.cross_vantage_indeterminate) + '</td><td>' + Number(item.cross_vantage_agreement_rate || 0).toFixed(1) + '%</td></tr>').join("");
+  const reliabilityRows = items.map(item => {
+    const conclusive = Number(item.cross_vantage_agreement) + Number(item.cross_vantage_disagreement);
+    const agreementRate = conclusive > 0 ? Number(item.cross_vantage_agreement_rate).toFixed(1) + '%' : '—';
+    return '<tr><th scope="row">' + safe(item.methodology_version) + '</th>' +
+      '<td>' + number(item.control_healthy) + '</td><td>' + number(item.control_degraded) + '</td>' +
+      '<td>' + number(item.control_unavailable) + '</td><td>' + number(item.control_unknown) + '</td>' +
+      '<td>' + number(item.repeated_measurements) + '</td><td>' + number(item.repeat_stable) + '</td>' +
+      '<td>' + number(item.repeat_unstable) + '</td><td>' + number(item.repeat_indeterminate) + '</td>' +
+      '<td>' + number(item.cross_vantage_groups) + '</td><td>' + number(item.cross_vantage_samples) + '</td>' +
+      '<td>' + number(item.cross_vantage_agreement) + '</td><td>' + number(item.cross_vantage_disagreement) + '</td>' +
+      '<td>' + number(item.cross_vantage_indeterminate) + '</td><td>' + agreementRate + '</td></tr>';
+  }).join("");
   root.innerHTML = '<div class="table-scroll"><table class="anomaly-table"><thead><tr>' +
     '<th>' + safe(t("methodologyVersion")) + '</th><th>' + safe(t("measurementsColumn")) + '</th>' +
     '<th>' + safe(t("suspectedColumn")) + '</th><th>' + safe(t("networkErrorsColumn")) + '</th>' +
