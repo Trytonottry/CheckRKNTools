@@ -98,6 +98,7 @@ CI passing is not equivalent to production acceptance. Do not mark installation,
 | 13 | Research portal | P1/P2 | Operators can navigate from aggregate dashboards to reproducible individual findings |
 | 14 | Automated data processing and ML datasets | P2 | Idempotent workers produce versioned, quality-checked datasets with full provenance |
 | 15 | Container orchestration evaluation | P3, gated | A measured operational need justifies K3s/Kubernetes over the existing scheduler/agent model |\n| 16 | Shared work dispatch and agent fleet scaling | P0/P1 | Agents claim bounded compatible work from a shared queue with safe leases, fairness and backward-compatible migration |
+| 17 | Methodology v2 — measurement reliability and evidence quality | P1, high | Timeouts are not treated as confirmed blocks; control checks, repeats, cross-vantage comparison and versioned methodology support reproducible classifications |
 
 Stages may be split into small releases. Do not start a downstream stage while its data-contract or safety prerequisites are missing.
 
@@ -389,20 +390,21 @@ Updated 2026-12-24. This queue is deliberately dependency-ordered; it is not per
 
 1. **P0 — Production acceptance:** preview the existing public dashboard against a disposable/backup database copy; verify privacy, sparse/empty states and query performance.
 2. **P0 — Production acceptance:** complete distributed DNS end-to-end validation on the operator's lab hardware.
-3. **P0/P1 — Dispatch design:** complete [shared pull-dispatch design (#31)](https://github.com/Trytonottry/CheckRKNTools/issues/31), including source/schema audit, atomic claim contract, logical work versus attempts, fairness, compatibility and migration. No production dispatch switch before this design is reviewed.
-4. **P1 — Agent telemetry:** add [bounded agent progress reporting (#27)](https://github.com/Trytonottry/CheckRKNTools/issues/27); this supports throughput measurement and distinguishes slow work from stalled work.
-5. **P1 — Dispatch implementation:** implement the shared-queue MVP in small, feature-flagged increments after #31 is accepted. Default one in-flight job per agent; preserve manual pinning and existing lease/fencing/idempotency.
-6. **P1 — Reliability:** implement [Watchdog MVP (#26)](https://github.com/Trytonottry/CheckRKNTools/issues/26) with a separate SQLite event/incident store and bounded PostgreSQL reads.
-7. **P1 — Recovery acceptance:** validate lease expiry, retry, fencing, duplicate delivery, server restart and agent-loss recovery. Reuse existing issue #7 where applicable.
-8. **P1 — ARM:** [benchmark 10,000 versus 5,000 targets (#28)](https://github.com/Trytonottry/CheckRKNTools/issues/28) on Orange Pi Zero 3; do not change the global default before measuring throughput, p95, CPU, RSS, failures and scheduler/DB overhead.
-9. **P1 — Operations:** clean-VM installation of actual Server/Agent release archives, then independent-network validation and controlled alert tests.
-10. **P1/P2 — Portal:** [expand operator dashboards and drill-down (#29)](https://github.com/Trytonottry/CheckRKNTools/issues/29) while preserving the existing aggregate-only public dashboard privacy boundary.
-11. **P2 — Data contract:** complete dataset-to-measurement correlation and preserve exact snapshot/record provenance.
-12. **P2 — Diagnostics:** implement rate-limited traceroute diagnostic jobs linked to the originating result, agent and scan context.
-13. **P2 — Research pipeline:** automate idempotent result processing and versioned Parquet dataset generation; define ML target labels and leakage-safe evaluation before model training.
-14. **P1/P2 — Operations:** define retention, RPO/RTO, WAL/PITR and recurring restore drills based on actual operator infrastructure.
-15. **P3 — Orchestration:** evaluate K3s/Kubernetes only after application-level agent failover is proven and a managed container pool exists.
-16. **P3, gated:** Nmap/service inspection remains opt-in and limited to explicitly authorized targets.
+3. **P1 — Methodology v2:** audit current verdict classification, separate connection-stage observations and error classes, then add control-endpoint checks before retries, cross-agent verification, adaptive limits and dashboard changes. Follow `docs/roadmap/methodology-v2.md`; do not classify TCP timeout as a confirmed block.
+4. **P0/P1 — Dispatch design:** complete [shared pull-dispatch design (#31)](https://github.com/Trytonottry/CheckRKNTools/issues/31), including source/schema audit, atomic claim contract, logical work versus attempts, fairness, compatibility and migration. No production dispatch switch before this design is reviewed.
+5. **P1 — Agent telemetry:** add [bounded agent progress reporting (#27)](https://github.com/Trytonottry/CheckRKNTools/issues/27); this supports throughput measurement and distinguishes slow work from stalled work.
+6. **P1 — Dispatch implementation:** implement the shared-queue MVP in small, feature-flagged increments after #31 is accepted. Default one in-flight job per agent; preserve manual pinning and existing lease/fencing/idempotency.
+7. **P1 — Reliability:** implement [Watchdog MVP (#26)](https://github.com/Trytonottry/CheckRKNTools/issues/26) with a separate SQLite event/incident store and bounded PostgreSQL reads.
+8. **P1 — Recovery acceptance:** validate lease expiry, retry, fencing, duplicate delivery, server restart and agent-loss recovery. Reuse existing issue #7 where applicable.
+9. **P1 — ARM:** [benchmark 10,000 versus 5,000 targets (#28)](https://github.com/Trytonottry/CheckRKNTools/issues/28) on Orange Pi Zero 3; do not change the global default before measuring throughput, p95, CPU, RSS, failures and scheduler/DB overhead.
+10. **P1 — Operations:** clean-VM installation of actual Server/Agent release archives, then independent-network validation and controlled alert tests.
+11. **P1/P2 — Portal:** [expand operator dashboards and drill-down (#29)](https://github.com/Trytonottry/CheckRKNTools/issues/29) while preserving the existing aggregate-only public dashboard privacy boundary.
+12. **P2 — Data contract:** complete dataset-to-measurement correlation and preserve exact snapshot/record provenance.
+13. **P2 — Diagnostics:** implement rate-limited traceroute diagnostic jobs linked to the originating result, agent and scan context.
+14. **P2 — Research pipeline:** automate idempotent result processing and versioned Parquet dataset generation; define ML target labels and leakage-safe evaluation before model training.
+15. **P1/P2 — Operations:** define retention, RPO/RTO, WAL/PITR and recurring restore drills based on actual operator infrastructure.
+16. **P3 — Orchestration:** evaluate K3s/Kubernetes only after application-level agent failover is proven and a managed container pool exists.
+17. **P3, gated:** Nmap/service inspection remains opt-in and limited to explicitly authorized targets.
 
 Do not run heavy analytics in the server request path. Do not let a single anomaly create an unbounded diagnostic queue. Every automated action must be rate-limited, idempotent, observable and persisted.
 
@@ -470,3 +472,29 @@ The default is one in-flight job per agent, with a bounded configurable limit. P
 Client-generated UUIDs are identifiers, not credentials. Extend the existing single-use enrollment-token flow and per-agent permanent credentials established during enrollment (client-generated and stored server-side as hashes). Evaluate optional manual approval, enrollment rate limits, revocation and credential rotation. A container image does not grant trust; containerized agents use the same enrollment and identity lifecycle.
 
 Migration must be feature-flagged and staged. Existing pinned jobs remain drainable, and legacy and shared dispatch paths must never duplicate work. Do not introduce a broker or Kubernetes without measured justification.
+
+
+## 27. Methodology v2 — measurement reliability and evidence quality
+
+**Priority:** P1, high. Detailed plan: [methodology-v2.md](roadmap/methodology-v2.md).
+
+**Goal:** prevent network unavailability and measurement failures from being misclassified as intentional blocking, and improve reproducibility across agents and time.
+
+The current high share of `UNREACHABLE` results (observed up to 97%) and the prevalence of TCP `TIMEOUT` require a methodology review. A timeout is an observation about a failed connection attempt; by itself it does not identify the cause. The same applies to a single agent verdict or agreement between only two agents.
+
+Implementation order:
+
+1. Audit existing scanner outcomes and define evidence-aware categories for `UNREACHABLE`, `TIMEOUT`, `CONNECTION_REFUSED`, `HOST_UNREACH` and `NET_UNREACH`; preserve raw OS/network errors and introduce an explicit indeterminate category.
+2. Add agent connectivity controls that separately record DNS resolution, TCP connect and TLS handshake against configured public TCP/443 endpoints. Mark affected measurements as potentially unreliable when controls fail.
+3. Add bounded retries for indeterminate results, with explicit attempt limits, intervals, cancellation and global/per-agent rate limits.
+4. Compare overlapping target measurements across agents; report agreement and disagreement rates while accounting for vantage/network independence. Agreement is corroboration, not proof.
+5. Benchmark and tune timeout, workers and throttle by hardware profile and channel quality; prevent local CPU, socket or link saturation from contaminating results.
+6. Persist DNS, TCP connect, TLS handshake and TLS/SNI/DPI-related observations as separate stages, without collapsing them into one opaque verdict.
+7. Update dashboard analytics to distinguish confirmed evidence, network errors and indeterminate outcomes; show measurement quality and uncertainty rather than presenting `UNREACHABLE` as a blocking percentage.
+8. Version the methodology using `methodology_version` on each scan, and make comparisons across versions explicit.
+
+**Exit criteria:** TCP timeout is never independently treated as confirmed blocking; agent connectivity failures are detectable; repeated and cross-agent measurements quantify stability; dashboard separates blocking evidence, network unavailability and indeterminate outcomes; methodology versions are persisted and documented.
+
+**Dependencies:** agent diagnostics, source audit of current verdict classification, observation persistence and dashboard analytics.
+
+**Engineering constraint:** deliver the smallest reliable first increment—classification plus control measurements. Add retries, cross-vantage statistics and adaptive behavior incrementally, only when supported by observed need. Do not build a complex correlation engine prematurely.
