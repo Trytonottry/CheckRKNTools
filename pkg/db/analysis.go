@@ -13,7 +13,7 @@ type VantageDiff struct {
 	OKVantages             int64
 	Detail                 string
 	MethodologyVersion     string
-	MeasurementProfile    string
+	MeasurementProfile     string
 	SuspectedVantages      int64
 	PortClosedVantages     int64
 	IndeterminateVantages  int64
