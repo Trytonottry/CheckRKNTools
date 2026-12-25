@@ -7,23 +7,23 @@ import (
 
 // VantageDiff is a target that only some agents can reach normally.
 type VantageDiff struct {
-	IP                      string
-	Port                    int
-	Vantages                int64
-	OKVantages              int64
-	Detail                  string
-	MethodologyVersion      string
-	SuspectedVantages       int64
-	PortClosedVantages      int64
-	IndeterminateVantages   int64
-	QualityUnknownVantages  int64
-	ConclusiveVantages      int64
-	AgreementVantages       int64
-	DisagreementVantages    int64
-	AgreementRate           float64
-	ProviderDiversity       int64
-	ASNDiversity            int64
-	IndependenceHint        string
+	IP                     string
+	Port                   int
+	Vantages               int64
+	OKVantages             int64
+	Detail                 string
+	MethodologyVersion     string
+	SuspectedVantages      int64
+	PortClosedVantages     int64
+	IndeterminateVantages  int64
+	QualityUnknownVantages int64
+	ConclusiveVantages     int64
+	AgreementVantages      int64
+	DisagreementVantages   int64
+	AgreementRate          float64
+	ProviderDiversity      int64
+	ASNDiversity           int64
+	IndependenceHint       string
 }
 
 func (s *TSDBStore) CompareVantages(ctx context.Context, limit int) ([]VantageDiff, error) {
