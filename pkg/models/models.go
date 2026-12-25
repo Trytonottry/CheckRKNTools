@@ -370,10 +370,41 @@ func (p ProbeResult) Validate() error {
 	if p.Port < 0 || p.Port > 65535 {
 		return &ValidationError{Field: "port", Message: "must be 0-65535"}
 	}
+	attempts := make(map[int]bool, 3)
+	legacyTCP := false
+	maxAttempt := 0
 	for _, obs := range p.Observations {
 		if err := obs.Validate(); err != nil {
 			return err
 		}
+		if obs.TCP == nil {
+			continue
+		}
+		if obs.TCP.Attempt == 0 {
+			legacyTCP = true
+			continue
+		}
+		if legacyTCP || attempts[obs.TCP.Attempt] {
+			return &ValidationError{Field: "observations.tcp.attempt", Message: "attempts must be unique and consistently numbered"}
+		}
+		attempts[obs.TCP.Attempt] = obs.TCP.Success
+		if obs.TCP.Attempt > maxAttempt {
+			maxAttempt = obs.TCP.Attempt
+		}
+	}
+	if legacyTCP && maxAttempt > 0 {
+		return &ValidationError{Field: "observations.tcp.attempt", Message: "legacy and numbered attempts cannot be mixed"}
+	}
+	if maxAttempt > 3 {
+		return &ValidationError{Field: "observations.tcp.attempt", Message: "maximum of three attempts exceeded"}
+	}
+	for attempt := 1; attempt <= maxAttempt; attempt++ {
+		if _, ok := attempts[attempt]; !ok {
+			return &ValidationError{Field: "observations.tcp.attempt", Message: "attempt sequence must start at one and be contiguous"}
+		}
+	}
+	if maxAttempt > 0 && attempts[maxAttempt] != p.IsAlive {
+		return &ValidationError{Field: "is_alive", Message: "must match the final TCP attempt"}
 	}
 	return nil
 }
