@@ -121,9 +121,13 @@ func adaptThrottleParameters(effective *models.ScanJobSpec, decision *adaptiveDe
 	if factor == 1 {
 		return
 	}
-	effective.ThrottleSamples = (effective.ThrottleSamples + factor - 1) / factor
-	if effective.ThrottleSamples < 1 {
+	if decision.ControlStatus == "unavailable" {
 		effective.ThrottleSamples = 1
+	} else {
+		effective.ThrottleSamples = (effective.ThrottleSamples + factor - 1) / factor
+		if effective.ThrottleSamples < 1 {
+			effective.ThrottleSamples = 1
+		}
 	}
 	interval *= time.Duration(factor)
 	if interval < minimumInterval {
