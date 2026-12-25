@@ -56,7 +56,6 @@ func TestValidControlHostname(t *testing.T) {
 	}
 }
 
-
 func TestControlCheckReportValidation(t *testing.T) {
 	now := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
 	report := &models.ControlCheckReport{
