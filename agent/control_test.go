@@ -3,6 +3,9 @@ package main
 import (
 	"net"
 	"testing"
+	"time"
+
+	"ip_checker/pkg/models"
 )
 
 func TestSelectControlIPsKeepsOneAddressPerFamily(t *testing.T) {
@@ -49,5 +52,26 @@ func TestValidControlHostname(t *testing.T) {
 		if validControlHostname(hostname) {
 			t.Errorf("hostname %q accepted", hostname)
 		}
+	}
+}
+
+
+func TestControlCheckReportValidation(t *testing.T) {
+	now := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
+	report := &models.ControlCheckReport{
+		ObservedAt: now, Status: "healthy", ConfiguredEndpoints: 1, HealthyEndpoints: 1,
+		Observations: []models.ControlObservation{{
+			Endpoint: "www.example.com", Hostname: "www.example.com",
+			Address: "8.8.8.8", AddressFamily: "ipv4", Resolver: "system",
+			ObservedAt: now, DNSSuccess: true, TCPSuccess: true,
+			TLSSuccess: true, TLSVersion: "TLS 1.3", TLSCipherSuite: "TLS_AES_128_GCM_SHA256",
+		}},
+	}
+	if err := report.Validate(); err != nil {
+		t.Fatalf("valid control report rejected: %v", err)
+	}
+	report.HealthyEndpoints = 0
+	if err := report.Validate(); err == nil {
+		t.Fatal("healthy status with zero healthy endpoints must be rejected")
 	}
 }

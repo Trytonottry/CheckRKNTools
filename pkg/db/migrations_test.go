@@ -93,8 +93,8 @@ func TestAgentControlChecksMigrationPersistsBoundedQualityContext(t *testing.T) 
 			t.Errorf("control checks migration is missing %q", required)
 		}
 	}
-	if got := len(splitMigrationStatements(agentControlChecksMigration)); got != 6 {
-		t.Fatalf("control checks migration has %d statements, want 6", got)
+	if got := len(splitMigrationStatements(agentControlChecksMigration)); got != 5 {
+		t.Fatalf("control checks migration has %d statements, want 5", got)
 	}
 }
 

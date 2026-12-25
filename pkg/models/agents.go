@@ -110,7 +110,8 @@ func (c *ControlCheckReport) Validate() error {
 		}
 		if o.Address != "" {
 			ip := net.ParseIP(o.Address)
-			if ip == nil || (o.AddressFamily == "ipv4" && ip.To4() == nil) ||
+			if ip == nil || (o.AddressFamily != "ipv4" && o.AddressFamily != "ipv6") ||
+				(o.AddressFamily == "ipv4" && ip.To4() == nil) ||
 				(o.AddressFamily == "ipv6" && ip.To4() != nil) {
 				return fmt.Errorf("control observation %d has invalid address or family", i)
 			}

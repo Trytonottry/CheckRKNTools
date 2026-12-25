@@ -480,7 +480,7 @@ func postJSON(ctx context.Context, client *http.Client, endpoint, bearer string,
 
 func validControlHostname(hostname string) bool {
 	if hostname == "" || len(hostname) > 253 || net.ParseIP(hostname) != nil ||
-		strings.ContainsAny(hostname, "/:@[] \\t\\r\\n") {
+		strings.ContainsAny(hostname, "/:@[] \t\r\n") {
 		return false
 	}
 	for _, label := range strings.Split(hostname, ".") {
