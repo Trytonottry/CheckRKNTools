@@ -54,6 +54,40 @@ func TestClassifyErrorTypes(t *testing.T) {
 	}
 }
 
+func TestClassifyErrorDetailed(t *testing.T) {
+	tests := []struct {
+		name      string
+		err       error
+		wantType  string
+		wantCode  string
+	}{
+		{"nil", nil, "", ""},
+		{"refused", dialErr(syscall.ECONNREFUSED), "CONN_REFUSED", "ECONNREFUSED"},
+		{"wrapped timeout", fmt.Errorf("probe: %w", dialErr(syscall.ETIMEDOUT)), "TIMEOUT", "ETIMEDOUT"},
+		{"host unreachable", dialErr(syscall.EHOSTUNREACH), "HOST_UNREACH", "EHOSTUNREACH"},
+		{"network unreachable", dialErr(syscall.ENETUNREACH), "NET_UNREACH", "ENETUNREACH"},
+		{"deadline", context.DeadlineExceeded, "TIMEOUT", "DEADLINE_EXCEEDED"},
+		{"canceled", context.Canceled, errTypeCanceled, "CANCELED"},
+		{"dns timeout", &net.DNSError{Err: "i/o timeout", Name: "x.example", IsTimeout: true}, "DNS_TIMEOUT", "DNS_TIMEOUT"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := ClassifyErrorDetailed(tt.err)
+			if got.Type != tt.wantType || got.Code != tt.wantCode {
+				t.Fatalf("ClassifyErrorDetailed = {Type:%q Code:%q}, want {Type:%q Code:%q}", got.Type, got.Code, tt.wantType, tt.wantCode)
+			}
+			if tt.err == nil {
+				if got.Detail != "" {
+					t.Fatalf("nil error detail = %q, want empty", got.Detail)
+				}
+			} else if got.Detail != tt.err.Error() {
+				t.Fatalf("detail = %q, want original error %q", got.Detail, tt.err.Error())
+			}
+		})
+	}
+}
+
 func TestProbeIPWithCancelledContextReturnsNoMeasurement(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
