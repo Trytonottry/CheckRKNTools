@@ -363,3 +363,44 @@ func TestProbeResultValidateWithValidObservations(t *testing.T) {
 		t.Errorf("Expected no error for valid result, got: %v", err)
 	}
 }
+
+
+func TestTCPObservationStructuredErrorJSONRoundtrip(t *testing.T) {
+	want := TCPObservation{
+		Destination: "192.0.2.10:443",
+		Success:     false,
+		Error:       "TIMEOUT",
+		ErrorType:   "TIMEOUT",
+		ErrorCode:   "ETIMEDOUT",
+		ErrorStage:  "TCP_CONNECT",
+		ErrorDetail: "dial tcp 192.0.2.10:443: i/o timeout",
+	}
+	obs := Observation{
+		Protocol:  "tcp",
+		Direction: "outbound",
+		StartedAt: time.Date(2026, 12, 25, 8, 0, 0, 0, time.UTC),
+		TCP:       &want,
+	}
+
+	data, err := json.Marshal(obs)
+	if err != nil {
+		t.Fatalf("marshal structured TCP error: %v", err)
+	}
+
+	var got Observation
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatalf("unmarshal structured TCP error: %v", err)
+	}
+	if got.TCP == nil {
+		t.Fatal("TCP observation missing after JSON roundtrip")
+	}
+	if got.TCP.ErrorType != want.ErrorType ||
+		got.TCP.ErrorCode != want.ErrorCode ||
+		got.TCP.ErrorStage != want.ErrorStage ||
+		got.TCP.ErrorDetail != want.ErrorDetail {
+		t.Fatalf("structured TCP error changed after JSON roundtrip: got %+v, want %+v", got.TCP, want)
+	}
+	if got.TCP.Error != want.Error {
+		t.Fatalf("legacy error field changed after JSON roundtrip: got %q, want %q", got.TCP.Error, want.Error)
+	}
+}
