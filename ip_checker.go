@@ -68,7 +68,8 @@ type DPIAnalysis struct {
 	StdOutcome            string `json:"std_outcome,omitempty"`
 	NoSNIOutcome          string `json:"no_sni_outcome,omitempty"`
 	Verdict               string `json:"verdict,omitempty"`
-	TLSObservations       []models.TLObservation `json:"-"`
+
+	TLSObservations []models.TLObservation `json:"-"`
 }
 
 type ProbeResult struct {
