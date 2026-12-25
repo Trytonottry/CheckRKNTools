@@ -165,6 +165,12 @@ func runConfigForReportWithAdaptive(
 	config["requested_workers"] = strconv.Itoa(requested.Workers)
 	config["effective_timeout"] = effective.Timeout
 	config["effective_workers"] = strconv.Itoa(effective.Workers)
+	config["requested_do_throttle"] = strconv.FormatBool(requested.DoThrottle)
+	config["effective_do_throttle"] = strconv.FormatBool(effective.DoThrottle)
+	config["requested_throttle_samples"] = strconv.Itoa(requested.ThrottleSamples)
+	config["effective_throttle_samples"] = strconv.Itoa(effective.ThrottleSamples)
+	config["requested_throttle_interval"] = requested.ThrottleInterval
+	config["effective_throttle_interval"] = effective.ThrottleInterval
 	config["agent_cpu_count"] = strconv.Itoa(decision.CPUCount)
 	config["control_health"] = decision.ControlStatus
 	config["control_median_rtt_ms"] = strconv.FormatFloat(decision.ControlMedianRTTMs, 'f', 2, 64)
