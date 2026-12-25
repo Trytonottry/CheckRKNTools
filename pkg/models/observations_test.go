@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -402,5 +403,47 @@ func TestTCPObservationStructuredErrorJSONRoundtrip(t *testing.T) {
 	}
 	if got.TCP.Error != want.Error {
 		t.Fatalf("legacy error field changed after JSON roundtrip: got %q, want %q", got.TCP.Error, want.Error)
+	}
+}
+
+// Failed TLS handshakes are valid observations even though no negotiated
+// version or cipher suite exists.
+func TestTLSObservationFailedHandshakeValidationAndJSONRoundtrip(t *testing.T) {
+	want := TLObservation{
+		Profile:    "stdlib_sni",
+		Success:    false,
+		Outcome:    "timeout",
+		Attempts:   3,
+		ServerName: "example.test",
+
+		ErrorType:   "TIMEOUT",
+		ErrorCode:   "DEADLINE_EXCEEDED",
+		ErrorStage:  "TLS_HANDSHAKE",
+		ErrorDetail: "read tcp 192.0.2.1:1234->192.0.2.2:443: i/o timeout",
+	}
+	if err := want.Validate(); err != nil {
+		t.Fatalf("failed TLS observation must be valid without negotiated fields: %v", err)
+	}
+	data, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got TLObservation
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("TLS observation changed after JSON roundtrip: got %+v, want %+v", got, want)
+	}
+}
+
+func TestTLSObservationSuccessfulHandshakeRequiresNegotiatedFields(t *testing.T) {
+	obs := TLObservation{Success: true, Outcome: "ok", Attempts: 1}
+	if err := obs.Validate(); err == nil {
+		t.Fatal("successful TLS observation without negotiated version/cipher must be invalid")
+	}
+	obs.Version, obs.CipherSuite = "TLSv1.3", "TLS_AES_128_GCM_SHA256"
+	if err := obs.Validate(); err != nil {
+		t.Fatalf("complete successful TLS observation must be valid: %v", err)
 	}
 }
