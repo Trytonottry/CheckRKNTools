@@ -286,7 +286,7 @@ func TestPublicDashboardProviderAnomaliesReturnsAggregateMetrics(t *testing.T) {
 func TestPublicDashboardMethodologyQualitySeparatesVersions(t *testing.T) {
 	app, _ := newDashboardTestAPI()
 	response := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/api/v1/public/dashboard/analytics/methodology-quality?from=2026-12-01&to=2026-12-22&provider=Example+ISP", nil)
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/public/dashboard/analytics/methodology-quality?from=2026-12-01&to=2026-12-22&bucket=1+day&provider=Example+ISP", nil)
 	app.handlePublicAnalyticsMethodologyQuality(response, request)
 	if response.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
