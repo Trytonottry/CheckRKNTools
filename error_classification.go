@@ -50,21 +50,36 @@ func syscallCode(err error) string {
 	if !errors.As(err, &errno) {
 		return ""
 	}
-	codes := map[syscall.Errno]string{
-		syscall.ECONNREFUSED: "ECONNREFUSED",
-		syscall.ETIMEDOUT:    "ETIMEDOUT",
-		syscall.EHOSTUNREACH: "EHOSTUNREACH",
-		syscall.ENETUNREACH: "ENETUNREACH",
-		syscall.ECONNRESET:   "ECONNRESET",
-		syscall.EPIPE:        "EPIPE",
-		syscall.ECONNABORTED: "ECONNABORTED",
-		syscall.EACCES:       "EACCES",
-		syscall.EPERM:        "EPERM",
-		syscall.EMFILE:       "EMFILE",
-		syscall.ENFILE:       "ENFILE",
-		syscall.ENOBUFS:      "ENOBUFS",
-		syscall.ENOMEM:       "ENOMEM",
-		syscall.EINVAL:       "EINVAL",
+	switch errno {
+	case syscall.ECONNREFUSED:
+		return "ECONNREFUSED"
+	case syscall.ETIMEDOUT:
+		return "ETIMEDOUT"
+	case syscall.EHOSTUNREACH:
+		return "EHOSTUNREACH"
+	case syscall.ENETUNREACH:
+		return "ENETUNREACH"
+	case syscall.ECONNRESET:
+		return "ECONNRESET"
+	case syscall.EPIPE:
+		return "EPIPE"
+	case syscall.ECONNABORTED:
+		return "ECONNABORTED"
+	case syscall.EACCES:
+		return "EACCES"
+	case syscall.EPERM:
+		return "EPERM"
+	case syscall.EMFILE:
+		return "EMFILE"
+	case syscall.ENFILE:
+		return "ENFILE"
+	case syscall.ENOBUFS:
+		return "ENOBUFS"
+	case syscall.ENOMEM:
+		return "ENOMEM"
+	case syscall.EINVAL:
+		return "EINVAL"
+	default:
+		return ""
 	}
-	return codes[errno]
 }
