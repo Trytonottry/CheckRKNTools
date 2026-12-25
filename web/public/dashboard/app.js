@@ -14,7 +14,7 @@ const messages = {
     completedJobs: "Completed jobs", measurementVolume: "MEASUREMENTS",
     activityOverTime: "How many measurements were made", last24: "Last 24 hours", last7: "Last 7 days", last30: "Last 30 days", last90: "Last 90 days",
     measurementChart: "Number of measurements over time", loadingMeasurements: "Loading measurements…",
-    anomalies: "Suspected outcomes", timeseriesPrivacy: "Charts combine all methodology versions unless a version-separated table is shown below.", methodologyQualityTitle: "Measurement quality by methodology", methodologyQualityNote: "Versions are separate. Unreliable vantage points are included in indeterminate; suspected is not confirmed blocking.", methodologyVersion: "Methodology", suspectedColumn: "Suspected", networkErrorsColumn: "Network errors", indeterminateColumn: "Indeterminate", unreliableColumn: "Unreliable vantage", portClosedColumn: "Port closed",
+    anomalies: "Suspected outcomes", timeseriesPrivacy: "Charts combine all methodology versions unless a version-separated table is shown below.", methodologyQualityTitle: "Measurement quality by methodology", methodologyQualityNote: "Versions are separate. Unreliable vantage points are included in indeterminate; suspected is not confirmed blocking.", methodologyVersion: "Methodology", suspectedColumn: "Suspected", networkErrorsColumn: "Network errors", indeterminateColumn: "Indeterminate", unreliableColumn: "Unreliable vantage", portClosedColumn: "Port closed", indeterminateShare: "Indeterminate share",
     reliabilityTitle: "Control health, repeatability and cross-agent comparison", reliabilityNote: "Control and repeat metrics follow the selected date/provider filters. Cross-agent comparison uses the latest 24 hours across all providers.", controlHealthy: "Control healthy", controlDegraded: "Control degraded", controlUnavailable: "Control unavailable", controlUnknown: "Control unknown", repeatedMeasurements: "Repeated", repeatStable: "Stable", repeatUnstable: "Unstable", repeatIndeterminate: "Indeterminate", vantageGroups: "Comparable groups", vantageSamples: "Agent samples", agreement: "Agreement", disagreement: "Disagreement", vantageIndeterminate: "Indeterminate samples", agreementRate: "Agreement rate",
     anomalyAnalysis: "ANOMALY ANALYSIS", anomalyRateTrend: "How often suspected outcomes appeared",
     derivedMetric: "Share of checks with unusual results", anomalyRateChart: "Anomaly rate over time",
@@ -49,7 +49,7 @@ const messages = {
     completedJobs: "Завершённые задания", measurementVolume: "КОЛИЧЕСТВО ПРОВЕРОК",
     activityOverTime: "Сколько измерений выполнялось", last24: "Последние 24 часа", last7: "Последние 7 дней", last30: "Последние 30 дней", last90: "Последние 90 дней",
     measurementChart: "Количество измерений во времени", loadingMeasurements: "Загрузка измерений…",
-    anomalies: "Подозрительные результаты", timeseriesPrivacy: "Графики объединяют все версии методики; таблица ниже показывает версии отдельно.", methodologyQualityTitle: "Качество измерений по версиям методики", methodologyQualityNote: "Версии разделены. Ненадёжные точки входят в категорию недостаточных данных; подозрительные результаты не подтверждают блокировку.", methodologyVersion: "Методика", suspectedColumn: "Подозрительные", networkErrorsColumn: "Сетевые ошибки", indeterminateColumn: "Недостаточно данных", unreliableColumn: "Ненадёжная точка", portClosedColumn: "Порт закрыт",
+    anomalies: "Подозрительные результаты", timeseriesPrivacy: "Графики объединяют все версии методики; таблица ниже показывает версии отдельно.", methodologyQualityTitle: "Качество измерений по версиям методики", methodologyQualityNote: "Версии разделены. Ненадёжные точки входят в категорию недостаточных данных; подозрительные результаты не подтверждают блокировку.", methodologyVersion: "Методика", suspectedColumn: "Подозрительные", networkErrorsColumn: "Сетевые ошибки", indeterminateColumn: "Недостаточно данных", unreliableColumn: "Ненадёжная точка", portClosedColumn: "Порт закрыт", indeterminateShare: "Доля недостаточных данных",
     reliabilityTitle: "Контрольная связность, повторы и сравнение агентов", reliabilityNote: "Контрольные проверки и повторы учитывают выбранные период и провайдера. Сравнение агентов — последние 24 часа по всем провайдерам.", controlHealthy: "Контроль доступен", controlDegraded: "Контроль деградировал", controlUnavailable: "Контроль недоступен", controlUnknown: "Контроль неизвестен", repeatedMeasurements: "Повторные", repeatStable: "Стабильные", repeatUnstable: "Нестабильные", repeatIndeterminate: "Недостаточно данных", vantageGroups: "Сравнимые группы", vantageSamples: "Выборка агентов", agreement: "Совпадение", disagreement: "Расхождение", vantageIndeterminate: "Недостаточно данных", agreementRate: "Доля совпадения",
     anomalyAnalysis: "АНАЛИЗ АНОМАЛИЙ", anomalyRateTrend: "Как часто появлялись подозрительные результаты",
     derivedMetric: "Доля проверок с необычным результатом", anomalyRateChart: "График доли аномалий",
@@ -241,6 +241,7 @@ function renderMethodologyQuality(items) {
   const qualityRows = items.map(item => '<tr><th scope="row">' + safe(item.methodology_version) + '</th>' +
     '<td>' + number(item.measurements) + '</td><td>' + number(item.suspected) + '</td>' +
     '<td>' + number(item.network_errors) + '</td><td>' + number(item.indeterminate) + '</td>' +
+    '<td>' + (Number(item.measurements) ? (Number(item.indeterminate) / Number(item.measurements) * 100).toFixed(1) + '%' : '0.0%') + '</td>' +
     '<td>' + number(item.potentially_unreliable) + '</td><td>' + number(item.port_closed) + '</td></tr>').join("");
   const reliabilityRows = items.map(item => '<tr><th scope="row">' + safe(item.methodology_version) + '</th>' +
     '<td>' + number(item.control_healthy) + '</td><td>' + number(item.control_degraded) + '</td>' +
@@ -253,7 +254,7 @@ function renderMethodologyQuality(items) {
   root.innerHTML = '<div class="table-scroll"><table class="anomaly-table"><thead><tr>' +
     '<th>' + safe(t("methodologyVersion")) + '</th><th>' + safe(t("measurementsColumn")) + '</th>' +
     '<th>' + safe(t("suspectedColumn")) + '</th><th>' + safe(t("networkErrorsColumn")) + '</th>' +
-    '<th>' + safe(t("indeterminateColumn")) + '</th><th>' + safe(t("unreliableColumn")) + '</th>' +
+    '<th>' + safe(t("indeterminateColumn")) + '</th><th>' + safe(t("indeterminateShare")) + '</th><th>' + safe(t("unreliableColumn")) + '</th>' +
     '<th>' + safe(t("portClosedColumn")) + '</th></tr></thead><tbody>' + qualityRows + '</tbody></table></div>' +
     '<h3 class="quality-subheading">' + safe(t("reliabilityTitle")) + '</h3>' +
     '<div class="table-scroll"><table class="anomaly-table"><thead><tr>' +
