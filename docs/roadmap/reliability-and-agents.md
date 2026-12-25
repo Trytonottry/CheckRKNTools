@@ -7,6 +7,16 @@
 
 Detect failures early, preserve operational history and ensure that loss of an agent does not lose work. Reuse the current server/agent pull model, leases, fencing, retries, JSONL spool and PostgreSQL persistence.
 
+## Dispatch architecture
+
+The current scheduler can fan out work into per-agent queues. The target architecture is a shared pool of logical work items with agent-initiated atomic claims when capacity is available. See [dispatch-and-enrollment.md](dispatch-and-enrollment.md).
+
+- Default one in-flight job per agent; configurable bounded concurrency.
+- Keep agent capability matching, manual pinning, leases, fencing, retries and idempotent result delivery.
+- Separate logical work from execution attempts in the design, subject to source/schema review.
+- Preserve a staged migration path for already queued/pinned jobs and older agents.
+- Do not enable a new dispatcher until concurrent claim, lease expiry, stale attempt and mixed-version tests pass.
+
 ## Watchdog MVP
 
 - Run as a managed background component inside checkrkn-server; no separate service in the first increment.
