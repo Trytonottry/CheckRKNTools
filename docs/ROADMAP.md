@@ -80,26 +80,39 @@ CI passing is not equivalent to production acceptance. Do not mark installation,
 
 ## 4. Roadmap overview
 
-| Stage | Workstream | Priority | Exit condition |
-|---|---|---:|---|
-| 0 | Production acceptance of the existing platform | P0 | Clean install, previous-schema upgrade and authorized end-to-end scan are demonstrated |
-| 1 | Observation persistence and probe capability contract | P0/P1 | Typed observations survive scanner → agent → API → database → read path; mixed-version behavior is tested |
-| 2 | Dataset ingestion and provenance | P2 | Immutable, reproducible dataset snapshots can be imported and compared |
-| 3 | Target authorization foundation and probe expansion | P2 | Default-deny authorization and bounded typed probes are verified |
-| 4 | Protocol analysis | P2 | Repeatable protocol comparison scenarios produce evidence-linked findings |
-| 5 | Controlled stream measurements | P2 | Bounded tests against project-owned endpoints produce reproducible transfer observations |
-| 6 | DNS analysis | P2 | Resolver and transport differences are measured and analyzed without false certainty |
-| 7 | Dataset-to-measurement correlation | P2 | Dataset membership is correlated with measured availability and confidence, with provenance preserved |
-| 8 | Research analytics | P2 | Cross-vantage and temporal analysis links every finding to source observations |
-| 9 | Path diagnostics and intervention localization | P2 | Automated traceroute observations are linked to source results and preserve uncertainty |
-| 10 | Authorized hop/service inspection | P3, gated | Optional inspection runs only against explicitly authorized targets with auditable approval |
-| 11 | Operations maturity | P0/P1, continuous | Watchdog, recovery, backups, SLOs and operational acceptance are tested and documented |
-| 12 | Agent performance and ARM support | P1 | Hardware profiles and batch sizes are benchmarked; supported ARM builds run reliably |
-| 13 | Research portal | P1/P2 | Operators can navigate from aggregate dashboards to reproducible individual findings |
-| 14 | Automated data processing and ML datasets | P2 | Idempotent workers produce versioned, quality-checked datasets with full provenance |
-| 15 | Container orchestration evaluation | P3, gated | A measured operational need justifies K3s/Kubernetes over the existing scheduler/agent model |
-| 16 | Shared work dispatch and agent fleet scaling | P0/P1 | Agents claim bounded compatible work from a shared queue with safe leases, fairness and backward-compatible migration |
-| 17 | Methodology v2 — measurement reliability and evidence quality | P1, high | Timeouts are not treated as confirmed blocks; control checks, repeats, cross-vantage comparison and versioned methodology support reproducible classifications |
+| Execution order | Workstream | Priority | Start condition / exit condition |
+|---:|---|---:|---|
+| 0 | Production baseline and acceptance (Stage 0) | P0 | Existing release, database, dashboard privacy, DNS path and independent-agent operation are verified; unresolved risks recorded |
+| 1 | Methodology v2 — measurement reliability (Stage 17) | P0/P1 | Classification and control measurements prevent timeout/UNREACHABLE from being presented as confirmed blocking; methodology is versioned |
+| 2 | Shared dispatch design and migration (Stage 16) | P0/P1 | Reviewed design and feature-flagged shared queue with atomic claims, idempotency, leases, fencing and rollback |
+| 3 | Agent progress telemetry and Watchdog (Stage 11) | P1 | Progress is observable; Watchdog detects incidents with bounded reads and separate SQLite history |
+| 4 | Recovery, installation and operational acceptance (Stages 0/11) | P0/P1 | Clean install/upgrade, independent networks, recovery, alerts, backup/restore and RPO/RTO demonstrated |
+| 5 | Agent performance and ARM profiles (Stage 12) | P1 | Benchmarks establish safe batch, concurrency and timeout settings |
+| 6 | Operator portal and methodology-aware analytics (Stage 13) | P1/P2 | Operators inspect fleet health and measurement evidence; public/private boundaries and methodology versions enforced |
+| 7 | Observation contract completion (Stage 1) | P1 | Typed TLS metadata and remaining mixed-version/data-path gaps tested end-to-end |
+| 8 | Dataset ingestion/provenance audit (Stage 2) | P2, maintenance | Existing import pipeline verified reproducible; only concrete gaps addressed |
+| 9 | Remaining DNS analysis (Stage 6) | P2 | Multi-resolver and cross-vantage DNS differences reproducible and linked to raw observations |
+| 10 | Controlled probe expansion (Stage 3) | P2 | TCP/TLS/HTTP/IPv4-vs-IPv6 gaps implemented with typed observations, authorization and bounded resources; UDP/QUIC gated |
+| 11 | Protocol analysis (Stage 4) | P2 | Controlled protocol comparisons produce reproducible, evidence-linked findings |
+| 12 | Controlled stream measurements (Stage 5) | P2 | Bounded authorized transfers produce repeatable measurements with controls |
+| 13 | Dataset-to-measurement correlation (Stage 7) | P2 | Dataset provenance, measured availability and confidence remain separate and queryable |
+| 14 | Research analytics (Stage 8) | P2 | Cross-vantage and temporal analysis reports sample sizes, uncertainty and methodology version |
+| 15 | Traceroute/path diagnostics (Stage 9) | P2 | Rate-limited diagnostics link path observations to source results and preserve uncertainty |
+| 16 | Automated processing and ML datasets (Stage 14) | P2, gated | Reproducible Parquet datasets; ML only after labels and leakage-safe evaluation |
+| 17 | Authorized hop/service inspection (Stage 10) | P3, gated | Explicit authorization, operator approval, narrow scope and audit trail |
+| 18 | Container orchestration evaluation (Stage 15) | P3, deferred | K3s/Kubernetes considered only after application-level failover and a measured managed-pool need |
+
+The execution order above supersedes the historical Stage numbers for prioritization. Stage numbers remain stable identifiers for existing detailed sections and cross-references; they are not an execution sequence.
+
+### Delivery policy — one active workstream
+
+- Work strictly from execution order 0 downward. Only the first unfinished item is the active workstream.
+- Keep one primary feature/workstream in active implementation. Prerequisite fixes and production incidents may proceed only when they directly unblock or protect it.
+- A workstream is complete only when its exit criteria are demonstrated in code/tests and, where required, on the operator's real environment.
+- If a prerequisite fails, stop and resolve it before moving forward; do not silently skip it.
+- Reassess the order only when new production evidence changes risk or dependencies; record the reason here.
+- Verify completed foundations and close acceptance gaps instead of rebuilding them.
+- Do not start ML, orchestration, broad probe expansion or automatic diagnostics while measurement quality, dispatch and recovery remain unaccepted.
 
 Stages may be split into small releases. Do not start a downstream stage while its data-contract or safety prerequisites are missing.
 
@@ -387,25 +400,28 @@ A module is done only when the behavior is implemented, persisted where required
 
 ## 18. Immediate execution queue
 
-Updated 2026-12-24. This queue is deliberately dependency-ordered; it is not permission to start every workstream in parallel.
+Updated 2026-12-25. This is the single ordered execution list. Only the first unfinished item is active; later items are not parallel projects.
 
-1. **P0 — Production acceptance:** preview the existing public dashboard against a disposable/backup database copy; verify privacy, sparse/empty states and query performance.
-2. **P0 — Production acceptance:** complete distributed DNS end-to-end validation on the operator's lab hardware.
-3. **P1 — Methodology v2:** audit current verdict classification, separate connection-stage observations and error classes, then add control-endpoint checks before retries, cross-agent verification, adaptive limits and dashboard changes. Follow `docs/roadmap/methodology-v2.md`; do not classify TCP timeout as a confirmed block.
-4. **P0/P1 — Dispatch design:** complete [shared pull-dispatch design (#31)](https://github.com/Trytonottry/CheckRKNTools/issues/31), including source/schema audit, atomic claim contract, logical work versus attempts, fairness, compatibility and migration. No production dispatch switch before this design is reviewed.
-5. **P1 — Agent telemetry:** add [bounded agent progress reporting (#27)](https://github.com/Trytonottry/CheckRKNTools/issues/27); this supports throughput measurement and distinguishes slow work from stalled work.
-6. **P1 — Dispatch implementation:** implement the shared-queue MVP in small, feature-flagged increments after #31 is accepted. Default one in-flight job per agent; preserve manual pinning and existing lease/fencing/idempotency.
-7. **P1 — Reliability:** implement [Watchdog MVP (#26)](https://github.com/Trytonottry/CheckRKNTools/issues/26) with a separate SQLite event/incident store and bounded PostgreSQL reads.
-8. **P1 — Recovery acceptance:** validate lease expiry, retry, fencing, duplicate delivery, server restart and agent-loss recovery. Reuse existing issue #7 where applicable.
-9. **P1 — ARM:** [benchmark 10,000 versus 5,000 targets (#28)](https://github.com/Trytonottry/CheckRKNTools/issues/28) on Orange Pi Zero 3; do not change the global default before measuring throughput, p95, CPU, RSS, failures and scheduler/DB overhead.
-10. **P1 — Operations:** clean-VM installation of actual Server/Agent release archives, then independent-network validation and controlled alert tests.
-11. **P1/P2 — Portal:** [expand operator dashboards and drill-down (#29)](https://github.com/Trytonottry/CheckRKNTools/issues/29) while preserving the existing aggregate-only public dashboard privacy boundary.
-12. **P2 — Data contract:** complete dataset-to-measurement correlation and preserve exact snapshot/record provenance.
-13. **P2 — Diagnostics:** implement rate-limited traceroute diagnostic jobs linked to the originating result, agent and scan context.
-14. **P2 — Research pipeline:** automate idempotent result processing and versioned Parquet dataset generation; define ML target labels and leakage-safe evaluation before model training.
-15. **P1/P2 — Operations:** define retention, RPO/RTO, WAL/PITR and recurring restore drills based on actual operator infrastructure.
-16. **P3 — Orchestration:** evaluate K3s/Kubernetes only after application-level agent failover is proven and a managed container pool exists.
-17. **P3, gated:** Nmap/service inspection remains opt-in and limited to explicitly authorized targets.
+1. **Production baseline and acceptance (P0):** review implementation/status against the deployed release; preview the public dashboard against a disposable database copy; verify privacy, sparse/empty states and query performance; complete distributed DNS end-to-end validation. Record actual gaps rather than assuming old acceptance statements are current.
+2. **Methodology v2 (P0/P1):** audit verdict classification and persisted observations; separate DNS/TCP/TLS stages and network error classes; implement independent control endpoints and measurement-quality flags. Then add bounded repeats, cross-agent comparison, adaptive parameters and methodology versioning. TCP timeout is not proof of blocking.
+3. **Shared dispatch (P0/P1):** finish [design issue #31](https://github.com/Trytonottry/CheckRKNTools/issues/31), then implement the smallest feature-flagged shared-queue migration. Preserve pinned jobs, idempotency, capabilities, fairness, leases, fencing, retries and rollback. No switch before concurrency and mixed-version tests pass.
+4. **Progress telemetry and Watchdog (P1):** implement [progress telemetry #27](https://github.com/Trytonottry/CheckRKNTools/issues/27), then [Watchdog MVP #26](https://github.com/Trytonottry/CheckRKNTools/issues/26). Keep Watchdog detection/reporting-only with separate SQLite history and bounded PostgreSQL reads.
+5. **Recovery and production operations (P0/P1):** validate lease expiry, retry, fencing, duplicate delivery, server restart and agent-loss recovery (including [issue #7](https://github.com/Trytonottry/CheckRKNTools/issues/7)); verify clean-VM install/upgrade, independent-network operation, alerts, backup/restore and WAL/PITR/RPO/RTO.
+6. **ARM/performance (P1):** run [5,000 vs 10,000 target benchmark #28](https://github.com/Trytonottry/CheckRKNTools/issues/28) on Orange Pi Zero 3. Measure throughput, p50/p95, CPU, RSS, failures, retries, queue latency and DB/scheduler overhead. Do not change global defaults before evidence.
+7. **Operator portal (P1/P2):** implement [portal work #29](https://github.com/Trytonottry/CheckRKNTools/issues/29) after the methodology data contract is stable. Separate public aggregate data from privileged operator views; expose measurement quality, uncertainty and methodology version.
+8. **Observation contract completion (P1):** finish typed TLS handshake metadata and verify scanner→agent→API→database→read path, including compatibility.
+9. **Research foundations (P2):** audit the already implemented dataset ingestion/provenance path and close only demonstrated gaps. Do not rebuild completed ingestion work.
+10. **Remaining DNS analysis (P2):** bounded multi-resolver, transport and cross-vantage comparison with raw observations and time context.
+11. **Probe expansion (P2):** complete only justified TCP/TLS/HTTP and IPv4/IPv6 gaps. UDP and QUIC/HTTP3 remain separate gated increments after capability and persistence acceptance.
+12. **Protocol analysis (P2):** controlled TLS/SNI/ALPN/HTTP scenarios with repeated samples and explicit controls.
+13. **Controlled stream measurement (P2):** bounded transfers only against project-owned or explicitly authorized endpoints.
+14. **Dataset correlation and research analytics (P2):** preserve source provenance; report sample sizes, freshness, uncertainty and methodology version.
+15. **Traceroute diagnostics (P2):** rate-limited, deduplicated diagnostic jobs linked to originating observations. No automatic Nmap against discovered hops.
+16. **Processing/Parquet/ML (P2, gated):** build an idempotent worker and reproducible versioned datasets. Do not train models until labels, baselines and leakage-safe evaluation are defined.
+17. **Authorized service inspection (P3, gated):** opt-in only, explicit allowlist/authorization, operator confirmation and audit.
+18. **Orchestration evaluation (P3, deferred):** consider K3s/Kubernetes only after application-level failover is proven and a managed container pool creates a measurable need.
+
+Operational monitoring, security fixes, backup verification and production incident response remain continuous. They do not authorize parallel feature development.
 
 Do not run heavy analytics in the server request path. Do not let a single anomaly create an unbounded diagnostic queue. Every automated action must be rate-limited, idempotent, observable and persisted.
 
