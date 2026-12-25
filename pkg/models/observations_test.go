@@ -415,7 +415,8 @@ func TestTLSObservationFailedHandshakeValidationAndJSONRoundtrip(t *testing.T) {
 		Success: false,
 		Outcome: "timeout",
 		Attempts: 3,
-		ServerName: "example.test",
+			ServerName: "example.test",
+
 		ErrorType:   "TIMEOUT",
 		ErrorCode:   "DEADLINE_EXCEEDED",
 		ErrorStage:  "TLS_HANDSHAKE",
