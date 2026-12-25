@@ -537,13 +537,27 @@ func (s *TSDBStore) PublicDashboardComparisonFiltered(ctx context.Context, from,
 }
 
 type PublicDashboardMethodologyQuality struct {
-	MethodologyVersion    string `json:"methodology_version"`
-	Measurements          int64  `json:"measurements"`
-	Suspected             int64  `json:"suspected"`
-	NetworkErrors         int64  `json:"network_errors"`
-	Indeterminate         int64  `json:"indeterminate"`
-	PotentiallyUnreliable int64  `json:"potentially_unreliable"`
-	PortClosed            int64  `json:"port_closed"`
+	MethodologyVersion       string  `json:"methodology_version"`
+	Measurements             int64   `json:"measurements"`
+	Suspected                int64   `json:"suspected"`
+	NetworkErrors            int64   `json:"network_errors"`
+	Indeterminate            int64   `json:"indeterminate"`
+	PotentiallyUnreliable    int64   `json:"potentially_unreliable"`
+	PortClosed               int64   `json:"port_closed"`
+	ControlHealthy           int64   `json:"control_healthy"`
+	ControlDegraded          int64   `json:"control_degraded"`
+	ControlUnavailable       int64   `json:"control_unavailable"`
+	ControlUnknown           int64   `json:"control_unknown"`
+	RepeatedMeasurements     int64   `json:"repeated_measurements"`
+	RepeatStable             int64   `json:"repeat_stable"`
+	RepeatUnstable           int64   `json:"repeat_unstable"`
+	RepeatIndeterminate      int64   `json:"repeat_indeterminate"`
+	CrossVantageGroups       int64   `json:"cross_vantage_groups"`
+	CrossVantageSamples      int64   `json:"cross_vantage_samples"`
+	CrossVantageAgreement    int64   `json:"cross_vantage_agreement"`
+	CrossVantageDisagreement int64   `json:"cross_vantage_disagreement"`
+	CrossVantageIndeterminate int64  `json:"cross_vantage_indeterminate"`
+	CrossVantageAgreementRate float64 `json:"cross_vantage_agreement_rate"`
 }
 
 // PublicDashboardMethodologyQuality keeps aggregates separated by the
@@ -575,16 +589,117 @@ func (s *TSDBStore) PublicDashboardMethodologyQuality(ctx context.Context, from,
 	}
 	defer rows.Close()
 	out := make([]PublicDashboardMethodologyQuality, 0)
+	index := make(map[string]int)
 	for rows.Next() {
 		var item PublicDashboardMethodologyQuality
 		if err := rows.Scan(&item.MethodologyVersion, &item.Measurements, &item.Suspected,
 			&item.NetworkErrors, &item.Indeterminate, &item.PotentiallyUnreliable, &item.PortClosed); err != nil {
 			return nil, fmt.Errorf("scan public dashboard methodology quality: %w", err)
 		}
+		index[item.MethodologyVersion] = len(out)
 		out = append(out, item)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate public dashboard methodology quality: %w", err)
 	}
+	rows.Close()
+
+	reliabilityRows, err := s.pool.Query(ctx, `
+		SELECT
+			COALESCE(NULLIF(r.methodology_version, ''), 'legacy') AS methodology_version,
+			COUNT(DISTINCT s.id) FILTER (WHERE s.control_health = 'healthy') AS control_healthy,
+			COUNT(DISTINCT s.id) FILTER (WHERE s.control_health = 'degraded') AS control_degraded,
+			COUNT(DISTINCT s.id) FILTER (WHERE s.control_health = 'unavailable') AS control_unavailable,
+			COUNT(DISTINCT s.id) FILTER (WHERE COALESCE(s.control_health, 'unknown') NOT IN ('healthy', 'degraded', 'unavailable')) AS control_unknown,
+			COUNT(*) FILTER (WHERE repeated.has_repeats) AS repeated_measurements,
+			COUNT(*) FILTER (WHERE repeated.has_repeats AND r.verdict NOT IN ('UNSTABLE', 'INDETERMINATE') AND COALESCE(s.measurement_quality, '') <> 'potentially_unreliable') AS repeat_stable,
+			COUNT(*) FILTER (WHERE repeated.has_repeats AND r.verdict = 'UNSTABLE') AS repeat_unstable,
+			COUNT(*) FILTER (WHERE repeated.has_repeats AND r.verdict = 'INDETERMINATE') AS repeat_indeterminate
+		FROM results r
+		JOIN scans s ON s.id = r.scan_id
+		CROSS JOIN LATERAL (
+			SELECT EXISTS (
+				SELECT 1
+				FROM jsonb_array_elements(COALESCE(r.observations->'observations', '[]'::jsonb)) AS observation(value)
+				WHERE observation.value->>'protocol' = 'tcp'
+				  AND CASE
+					WHEN COALESCE(observation.value->'tcp'->>'attempt', '0') ~ '^[0-9]+$'
+					THEN COALESCE(observation.value->'tcp'->>'attempt', '0')::int > 1
+					ELSE FALSE
+				  END
+			) AS has_repeats
+		) repeated
+		WHERE r.time >= $1 AND r.time < $2
+		  AND s.agent_id IS NOT NULL
+		  AND ($3 = '' OR s.source_provider_label = $3)
+		GROUP BY 1
+	`, from, to, provider)
+	if err != nil {
+		return nil, fmt.Errorf("query public dashboard control and repeat quality: %w", err)
+	}
+	for reliabilityRows.Next() {
+		var version string
+		var item PublicDashboardMethodologyQuality
+		if err := reliabilityRows.Scan(&version, &item.ControlHealthy, &item.ControlDegraded,
+			&item.ControlUnavailable, &item.ControlUnknown, &item.RepeatedMeasurements,
+			&item.RepeatStable, &item.RepeatUnstable, &item.RepeatIndeterminate); err != nil {
+			reliabilityRows.Close()
+			return nil, fmt.Errorf("scan public dashboard control and repeat quality: %w", err)
+		}
+		if i, ok := index[version]; ok {
+			out[i].ControlHealthy = item.ControlHealthy
+			out[i].ControlDegraded = item.ControlDegraded
+			out[i].ControlUnavailable = item.ControlUnavailable
+			out[i].ControlUnknown = item.ControlUnknown
+			out[i].RepeatedMeasurements = item.RepeatedMeasurements
+			out[i].RepeatStable = item.RepeatStable
+			out[i].RepeatUnstable = item.RepeatUnstable
+			out[i].RepeatIndeterminate = item.RepeatIndeterminate
+		}
+	}
+	if err := reliabilityRows.Err(); err != nil {
+		reliabilityRows.Close()
+		return nil, fmt.Errorf("iterate public dashboard control and repeat quality: %w", err)
+	}
+	reliabilityRows.Close()
+
+	vantageRows, err := s.pool.Query(ctx, `
+		SELECT methodology_version, COUNT(*), COALESCE(SUM(vantages), 0),
+		       COALESCE(SUM(agreement_vantages), 0), COALESCE(SUM(disagreement_vantages), 0),
+		       COALESCE(SUM(indeterminate_vantages), 0)
+		FROM vantage_comparison
+		GROUP BY methodology_version
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("query public dashboard cross-vantage quality: %w", err)
+	}
+	for vantageRows.Next() {
+		var version string
+		var item PublicDashboardMethodologyQuality
+		var conclusive int64
+		if err := vantageRows.Scan(&version, &item.CrossVantageGroups, &item.CrossVantageSamples,
+			&item.CrossVantageAgreement, &item.CrossVantageDisagreement,
+			&item.CrossVantageIndeterminate); err != nil {
+			vantageRows.Close()
+			return nil, fmt.Errorf("scan public dashboard cross-vantage quality: %w", err)
+		}
+		_ = conclusive
+		if i, ok := index[version]; ok {
+			total := item.CrossVantageAgreement + item.CrossVantageDisagreement
+			if total > 0 {
+				out[i].CrossVantageGroups = item.CrossVantageGroups
+				out[i].CrossVantageSamples = item.CrossVantageSamples
+				out[i].CrossVantageAgreement = item.CrossVantageAgreement
+				out[i].CrossVantageDisagreement = item.CrossVantageDisagreement
+				out[i].CrossVantageIndeterminate = item.CrossVantageIndeterminate
+				out[i].CrossVantageAgreementRate = float64(item.CrossVantageAgreement) * 100 / float64(total)
+			}
+		}
+	}
+	if err := vantageRows.Err(); err != nil {
+		vantageRows.Close()
+		return nil, fmt.Errorf("iterate public dashboard cross-vantage quality: %w", err)
+	}
+	vantageRows.Close()
 	return out, nil
 }
