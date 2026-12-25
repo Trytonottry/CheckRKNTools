@@ -6,18 +6,26 @@ The changelog is curated from the Git commit history and release verification. R
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-25
+
 ### Added
+- Completed Methodology v2 measurement reliability work: structured TCP, DNS and TLS failure observations; independent DNS/TCP/TLS connectivity controls; bounded retries; cross-agent comparison; adaptive scan parameters; and methodology-quality analytics.
+- Added persisted methodology versioning and explicit uncertainty handling so network failures are not treated as proof of blocking.
+- Added Windows amd64 and OpenWrt cross-build jobs to CI, covering x86-64, aarch64, armv7, mipsel-24kc and mips-24kc targets.
 - Added versioned bulk exact-IP target lists with streaming PostgreSQL COPY import, strict validation, duplicate accounting, SHA-256 provenance, atomic activation and rollback.
-- Added scheduler support for streaming an active bulk list into the existing bounded scan jobs without loading the full list into Go memory.
-- Added bulk-list deactivation while retaining versions for later rollback.
-- Bumped the agent protocol version to 0.3.2 and made bulk scheduling fail closed when any eligible active agent is older or reports an unrecognized version.
-- Added per-target deny filtering for bulk scheduler batches so one manually denied IP does not discard the rest of a batch.
-- Exposed source, provenance and confirmer metadata in bulk-list version history.
+- Added scheduler support for streaming an active bulk list into bounded scan jobs without loading the full list into Go memory.
+- Added bulk-list deactivation while retaining versions for rollback, per-target deny filtering, and source/provenance/confirmer metadata in version history.
+- Bumped the agent protocol version to 0.3.2 and made bulk scheduling fail closed when an eligible agent has an older or unrecognized protocol version.
 
 ### Changed
-- Moved final job authorization to the server-side start transition; current agents no longer download the global allowlist. Manual deny rules continue to override bulk IP allows.
+- Moved final job authorization to the server-side start transition; agents no longer download the global allowlist. Manual deny rules continue to override bulk IP allows.
 - Changed authorization to query exact manual IP rules and bulk membership through indexed SQL; only CIDR and domain rules are loaded into Go.
 - Made `job_scheduler.target_list` and `target_file` mutually exclusive and rejected bulk target lists for DNS schedules.
+- Updated dashboard analytics to distinguish confirmed evidence, network errors and indeterminate outcomes, and to expose measurement quality and uncertainty.
+
+### Build and platform notes
+- CI cross-compiles the Windows amd64 agent and OpenWrt Linux binaries for x86-64, aarch64, armv7, mipsel-24kc and mips-24kc. These cross-builds do not by themselves establish runtime or Windows Service support.
+- The release workflow publishes validated Linux amd64 and arm64 Server and Agent archives with SHA-256 checksums. Windows/OpenWrt binaries are CI artifacts, not attached to this release.
 
 ## [0.3.1] - 2026-12-23
 
