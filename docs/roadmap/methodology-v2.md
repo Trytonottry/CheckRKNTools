@@ -50,10 +50,25 @@ These are investigation inputs, not proof that the scanner or network is respons
 
 ### 3. Bounded repeat measurements
 
-- Retry only indeterminate outcomes according to an explicit policy.
-- Set a small maximum attempt count and bounded intervals/backoff.
-- Support cancellation and per-agent/per-target/global rate limits.
-- Record each attempt independently and derive stability from the sequence.
+Implemented in the scanner and report validator:
+
+- Retry only transient transport failures that contribute to indeterminate
+  outcomes: timeout, host/network unreachable, connection reset and abort.
+  Connection refusal, local errors and unknown errors are terminal.
+- Default is two total attempts; the hard maximum is three.
+- Per-target backoff starts at 500 ms and doubles for the third attempt.
+- A shared ticker rate-limits retries across all workers in one agent scanner
+  process; default interval 20 ms (50 retries/second).
+- Cancellation interrupts both backoff and limiter waits.
+- Every attempt is persisted as a typed TCP observation with its sequence
+  number. The server validates ordering, uniqueness, maximum count and final
+  outcome consistency.
+- A mixed sequence produces `UNSTABLE`; repeated transient failures remain
+  `INDETERMINATE`. The effective policy is recorded in `run_config`.
+
+The limiter is process-wide per agent, not a cross-agent cluster-wide quota.
+The server scheduler's job concurrency remains the cluster-level workload
+control; do not describe the per-agent limiter as a global cluster limit.
 - Distinguish transient failure from persistent failure without claiming that persistence alone proves intentional blocking.
 
 ### 4. Cross-agent verification

@@ -47,6 +47,26 @@ controls, `potentially_unreliable` for degraded or unavailable controls, and
 `unknown` when no fresh sample exists. This is a quality caveat, not a
 blocking verdict, and historical scans are not retroactively changed.
 
+## Bounded TCP repeat measurements
+
+The scanner retries only transient TCP transport failures classified as
+`TIMEOUT`, `HOST_UNREACH`, `NET_UNREACH`, `CONN_RESET` or
+`CONN_ABORTED`. Connection refusal, local measurement errors and unknown
+errors are not retried. The default is two total attempts; the hard maximum is
+three. The per-target backoff starts at 500 ms and doubles for a third attempt.
+A shared ticker limits retries across all worker goroutines in one scanner
+process (one agent); the default interval is 20 ms (50 retries/second).
+Context cancellation interrupts both the backoff and rate-limit wait.
+
+Each attempt is persisted as a separate TCP observation with a sequential
+`attempt` number. The report validator rejects duplicate, out-of-order,
+mixed legacy/numbered or over-limit attempts and requires the final attempt to
+agree with the result's `is_alive` field. The effective retry policy is
+recorded in `scans.run_config`. If attempts disagree, the derived verdict is
+`UNSTABLE`; repeated transient failures remain `INDETERMINATE`. Neither is
+a confirmed blocking verdict. Historical observations without attempt numbers
+remain valid as legacy records.
+
 ## Typed observation model: current implementation
 
 `models.Observation` is nested in `models.ProbeResult.Observations`, validated by `ProbeResult.Validate`, emitted by the scanner for the measurements it already performs, and persisted by `rawObservations` inside the same `results.observations` JSONB envelope. The TCP/TLS/HTTP scanner emits typed tcp observations and conditional http observations. Typed TLS handshake details (version, cipher, ALPN) are extracted and persisted as independent handshake observations. The distributed DNS executor emits a typed dns observation containing query type/name, resolver IP, actual transport, response code, parsed answers and TTL, timing, raw question and answer data, and error information. DNS uses the existing ProbeResult.Observations payload and is persisted under the existing results.observations JSONB envelope; it introduces no separate table or migration. The job validator checks the single result against resolver:53 and the assigned query name/type, and bounds the answer count. UDP, stream and ICMP model structs do not mean those measurement executors are implemented.
@@ -62,6 +82,9 @@ for the legacy `/report` endpoint. Values are strings. Only settings that influe
 | `timeout`, `workers`, `throttle`, `dpi`, `targetDomain` | keys written by earlier versions; format unchanged |
 | `config_schema` | version of this key set |
 | `methodology_version` | scanner methodology version |
+| `repeat_max_attempts` | hard-bounded TCP attempt count (default 2, maximum 3) |
+| `repeat_interval` | base per-target retry backoff |
+| `repeat_rate_limit` | shared scanner-process rate-limit interval |
 | `probe` | measurement kind as executed by the scanner |
 | `job_kind` | measurement kind as requested by the job |
 | `agent_version` | agent version |

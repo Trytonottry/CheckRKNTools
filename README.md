@@ -182,13 +182,16 @@ The default Grafana address is [http://127.0.0.1:3000](http://127.0.0.1:3000). S
 | Verdict | Observed condition |
 |---|---|
 | `OK` | No detected anomaly. |
-| `UNREACHABLE` / `PORT_CLOSED` | TCP connection could not be established / the port actively refused the connection. |
+| `INDETERMINATE` | Insufficient transport evidence after bounded retries; not a blocking verdict. |
+| `MEASUREMENT_ERROR` | The measuring host could not perform a reliable probe (local resource or permission issue). |
+| `PORT_CLOSED` | The target actively refused the TCP connection. |
+| `UNREACHABLE` | Legacy verdict retained for historical records; new transport failures use `INDETERMINATE`. |
 | `SNI_BLOCK_SUSPECTED` | The connection fails with the target SNI but succeeds without it or with a control value. |
 | `TLS_FINGERPRINT_SUSPECTED` | Only one of the tested ClientHello profiles fails. |
 | `TLS_BLOCK_SUSPECTED` | TCP is reachable, but all tested TLS handshakes fail. |
 | `TLS_UNAVAILABLE` | The server responds, but TLS negotiation does not complete. |
 | `HTTP_BLOCKPAGE` | HTTP 451 or a recognized block page is returned. |
-| `UNSTABLE` | Packet loss or high TCP connection jitter is observed. |
+| | `UNSTABLE` | TCP attempts disagree, or packet loss/high connection jitter is observed. |
 
 Verdicts ending in `_SUSPECTED` are heuristic. Correlate results from multiple agents using the Telegram bot's `/compare` command, `checkrkn-server analyze vantage`, or Grafana.
 
@@ -196,7 +199,7 @@ SNI checks run on port 443. HTTP block-page checks run on ports 80 and 443.
 
 ## Observations and methodology
 
-Scan results retain the agent-side measurement timestamp (`observed_at`), methodology version (`methodology_version`), and a JSONB observation envelope. Typed TCP and HTTP observations are emitted by the scanner; the distributed DNS executor emits typed DNS observations. All are validated by the report model and persisted in the existing JSONB observation envelope. TLS handshake metadata (version, cipher suite, ALPN) is not yet emitted as a typed TLS observation.
+Scan results retain the agent-side measurement timestamp (`observed_at`), methodology version (`methodology_version`), and a JSONB observation envelope. Typed TCP observations preserve each bounded connection attempt; TLS handshake metadata (version, cipher suite, ALPN) and HTTP/DNS measurements are persisted as typed observations. Transient TCP errors may be retried (two attempts by default, hard maximum three) with bounded backoff and a per-agent process-wide rate limiter. New verdicts distinguish `INDETERMINATE`, `MEASUREMENT_ERROR`, `PORT_CLOSED`, and `UNSTABLE`; a timeout alone is not evidence of blocking.
 
 Agent capability negotiation is implemented: agents advertise supported probe kinds, the server stores normalized capabilities, and job claims are filtered accordingly. The currently implemented distributed probe kinds are `tcp_tls` and `dns`; model types for other protocols do not mean those probes are implemented.
 
