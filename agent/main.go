@@ -477,7 +477,6 @@ func postJSON(ctx context.Context, client *http.Client, endpoint, bearer string,
 	return nil
 }
 
-
 func validControlHostname(hostname string) bool {
 	if hostname == "" || len(hostname) > 253 || net.ParseIP(hostname) != nil ||
 		strings.ContainsAny(hostname, "/:@[] \t\r\n") {
