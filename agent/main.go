@@ -36,15 +36,15 @@ type agentConfig struct {
 		URL string `yaml:"url"`
 	} `yaml:"server"`
 	Agent struct {
-		Name                string `yaml:"name"`
-		EnrollmentTokenFile string `yaml:"enrollment_token_file"`
-		StateFile           string `yaml:"state_file"`
-		HeartbeatInterval   string `yaml:"heartbeat_interval"`
-		NetworkPollInterval string `yaml:"network_poll_interval"`
-		AllowInsecureHTTP   bool   `yaml:"allow_insecure_http"`
-		JobPollInterval     string `yaml:"job_poll_interval"`
-		CheckerBinary       string `yaml:"checker_binary"`
-		SpoolDir            string `yaml:"spool_dir"`
+		Name                string   `yaml:"name"`
+		EnrollmentTokenFile string   `yaml:"enrollment_token_file"`
+		StateFile           string   `yaml:"state_file"`
+		HeartbeatInterval   string   `yaml:"heartbeat_interval"`
+		NetworkPollInterval string   `yaml:"network_poll_interval"`
+		AllowInsecureHTTP   bool     `yaml:"allow_insecure_http"`
+		JobPollInterval     string   `yaml:"job_poll_interval"`
+		CheckerBinary       string   `yaml:"checker_binary"`
+		SpoolDir            string   `yaml:"spool_dir"`
 		ControlEndpoints    []string `yaml:"control_endpoints"`
 	} `yaml:"agent"`
 }

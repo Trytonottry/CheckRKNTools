@@ -143,9 +143,9 @@ func (c *ControlCheckReport) Validate() error {
 
 // AgentHeartbeat reports liveness and, periodically, network and control observations.
 type AgentHeartbeat struct {
-	Metadata     AgentMetadata        `json:"metadata"`
-	Network      *NetworkObservation  `json:"network,omitempty"`
-	ControlCheck *ControlCheckReport  `json:"control_check,omitempty"`
+	Metadata     AgentMetadata       `json:"metadata"`
+	Network      *NetworkObservation `json:"network,omitempty"`
+	ControlCheck *ControlCheckReport `json:"control_check,omitempty"`
 }
 
 // AgentEnrollmentRequest redeems a one-time enrollment token.

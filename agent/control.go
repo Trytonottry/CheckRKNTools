@@ -71,9 +71,9 @@ func measureControlEndpoint(parent context.Context, hostname string) []models.Co
 	if len(selected) == 0 {
 		return []models.ControlObservation{{
 			Endpoint: hostname, Hostname: hostname, AddressFamily: "unknown",
-			Resolver: controlResolverName, ObservedAt: observedAt, DNSSuccess: true,
+			Resolver: controlResolverName, ObservedAt: observedAt, DNSSuccess: false,
 			DNSDurationMs: dnsDuration,
-			DNSErrorType: "DNS_ERROR", DNSErrorCode: "NO_PUBLIC_ADDRESS",
+			DNSErrorType:  "DNS_ERROR", DNSErrorCode: "NO_PUBLIC_ADDRESS",
 			DNSErrorDetail: "resolver returned no usable unicast addresses",
 		}}
 	}
