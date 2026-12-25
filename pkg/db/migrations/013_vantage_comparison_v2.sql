@@ -6,11 +6,11 @@ WITH latest AS (
         r.ip, r.port, s.agent_id,
         COALESCE(NULLIF(r.methodology_version, ''), 'legacy'),
         COALESCE(s.run_config->>'probe', 'legacy')
-            || ';timeout=' || COALESCE(s.run_config->>'timeout', 'legacy')
-            || ';workers=' || COALESCE(s.run_config->>'workers', 'legacy')
-            || ';repeat_max_attempts=' || COALESCE(s.run_config->>'repeat_max_attempts', '1')
-            || ';repeat_interval=' || COALESCE(s.run_config->>'repeat_interval', 'legacy')
-            || ';repeat_rate_limit=' || COALESCE(s.run_config->>'repeat_rate_limit', 'legacy')
+            || '|timeout=' || COALESCE(s.run_config->>'timeout', 'legacy')
+            || '|workers=' || COALESCE(s.run_config->>'workers', 'legacy')
+            || '|repeat_max_attempts=' || COALESCE(s.run_config->>'repeat_max_attempts', '1')
+            || '|repeat_interval=' || COALESCE(s.run_config->>'repeat_interval', 'legacy')
+            || '|repeat_rate_limit=' || COALESCE(s.run_config->>'repeat_rate_limit', 'legacy')
     )
         r.ip,
         r.port,
@@ -18,11 +18,11 @@ WITH latest AS (
         a.name AS agent,
         COALESCE(NULLIF(r.methodology_version, ''), 'legacy') AS methodology_version,
         COALESCE(s.run_config->>'probe', 'legacy')
-            || ';timeout=' || COALESCE(s.run_config->>'timeout', 'legacy')
-            || ';workers=' || COALESCE(s.run_config->>'workers', 'legacy')
-            || ';repeat_max_attempts=' || COALESCE(s.run_config->>'repeat_max_attempts', '1')
-            || ';repeat_interval=' || COALESCE(s.run_config->>'repeat_interval', 'legacy')
-            || ';repeat_rate_limit=' || COALESCE(s.run_config->>'repeat_rate_limit', 'legacy') AS measurement_profile,
+            || '|timeout=' || COALESCE(s.run_config->>'timeout', 'legacy')
+            || '|workers=' || COALESCE(s.run_config->>'workers', 'legacy')
+            || '|repeat_max_attempts=' || COALESCE(s.run_config->>'repeat_max_attempts', '1')
+            || '|repeat_interval=' || COALESCE(s.run_config->>'repeat_interval', 'legacy')
+            || '|repeat_rate_limit=' || COALESCE(s.run_config->>'repeat_rate_limit', 'legacy') AS measurement_profile,
         r.verdict,
         COALESCE(NULLIF(s.source_provider_label, ''), 'unknown') AS provider_label,
         s.source_asn,
@@ -48,11 +48,11 @@ WITH latest AS (
         r.ip, r.port, s.agent_id,
         COALESCE(NULLIF(r.methodology_version, ''), 'legacy'),
         COALESCE(s.run_config->>'probe', 'legacy')
-            || ';timeout=' || COALESCE(s.run_config->>'timeout', 'legacy')
-            || ';workers=' || COALESCE(s.run_config->>'workers', 'legacy')
-            || ';repeat_max_attempts=' || COALESCE(s.run_config->>'repeat_max_attempts', '1')
-            || ';repeat_interval=' || COALESCE(s.run_config->>'repeat_interval', 'legacy')
-            || ';repeat_rate_limit=' || COALESCE(s.run_config->>'repeat_rate_limit', 'legacy'),
+            || '|timeout=' || COALESCE(s.run_config->>'timeout', 'legacy')
+            || '|workers=' || COALESCE(s.run_config->>'workers', 'legacy')
+            || '|repeat_max_attempts=' || COALESCE(s.run_config->>'repeat_max_attempts', '1')
+            || '|repeat_interval=' || COALESCE(s.run_config->>'repeat_interval', 'legacy')
+            || '|repeat_rate_limit=' || COALESCE(s.run_config->>'repeat_rate_limit', 'legacy'),
         r.time DESC,
         s.id DESC
 ),
