@@ -97,7 +97,7 @@ CI passing is not equivalent to production acceptance. Do not mark installation,
 | 12 | Agent performance and ARM support | P1 | Hardware profiles and batch sizes are benchmarked; supported ARM builds run reliably |
 | 13 | Research portal | P1/P2 | Operators can navigate from aggregate dashboards to reproducible individual findings |
 | 14 | Automated data processing and ML datasets | P2 | Idempotent workers produce versioned, quality-checked datasets with full provenance |
-| 15 | Container orchestration evaluation | P3, gated | A measured operational need justifies K3s/Kubernetes over the existing scheduler/agent model |
+| 15 | Container orchestration evaluation | P3, gated | A measured operational need justifies K3s/Kubernetes over the existing scheduler/agent model |\n| 16 | Shared work dispatch and agent fleet scaling | P0/P1 | Agents claim bounded compatible work from a shared queue with safe leases, fairness and backward-compatible migration |
 
 Stages may be split into small releases. Do not start a downstream stage while its data-contract or safety prerequisites are missing.
 
@@ -389,18 +389,20 @@ Updated 2026-12-24. This queue is deliberately dependency-ordered; it is not per
 
 1. **P0 — Production acceptance:** preview the existing public dashboard against a disposable/backup database copy; verify privacy, sparse/empty states and query performance.
 2. **P0 — Production acceptance:** complete distributed DNS end-to-end validation on the operator's lab hardware.
-3. **P0 — Reliability:** implement [Watchdog MVP (#26)](https://github.com/Trytonottry/CheckRKNTools/issues/26) with a separate SQLite event/incident store; read operational state from PostgreSQL without changing the portal's primary schema.
-4. **P0 — Reliability:** validate lease expiry, retry, fencing, duplicate delivery, server restart and agent-loss recovery. Reuse existing issue #7 where applicable rather than creating duplicate work.
-5. **P1 — Telemetry:** add [bounded agent progress reporting (#27)](https://github.com/Trytonottry/CheckRKNTools/issues/27) so the server can distinguish slow work from stalled work.
-6. **P1 — ARM:** [benchmark 10,000 versus 5,000 targets (#28)](https://github.com/Trytonottry/CheckRKNTools/issues/28) on Orange Pi Zero 3; do not change the global default before measuring throughput, p95, CPU, RSS, failures and scheduler/DB overhead.
-7. **P1 — Operations:** clean-VM installation of actual Server/Agent release archives, then independent-network validation and controlled alert tests.
-8. **P1 — Portal:** [expand operator dashboards and drill-down (#29)](https://github.com/Trytonottry/CheckRKNTools/issues/29) while preserving the existing aggregate-only public dashboard privacy boundary.
-9. **P2 — Data contract:** complete dataset-to-measurement correlation and preserve exact snapshot/record provenance.
-10. **P2 — Diagnostics:** implement rate-limited traceroute diagnostic jobs linked to the originating result, agent and scan context.
-11. **P2 — Research pipeline:** automate idempotent result processing and versioned Parquet dataset generation; define ML target labels and leakage-safe evaluation before model training.
-12. **P1/P2 — Operations:** define retention, RPO/RTO, WAL/PITR and recurring restore drills based on actual operator infrastructure.
-13. **P3 — Orchestration:** evaluate K3s/Kubernetes only after agent failover is proven at the application/scheduler layer and a managed container pool exists.
-14. **P3, gated:** Nmap/service inspection remains opt-in and limited to explicitly authorized targets.
+3. **P0/P1 — Dispatch design:** complete [shared pull-dispatch design (#31)](https://github.com/Trytonottry/CheckRKNTools/issues/31), including source/schema audit, atomic claim contract, logical work versus attempts, fairness, compatibility and migration. No production dispatch switch before this design is reviewed.
+4. **P1 — Agent telemetry:** add [bounded agent progress reporting (#27)](https://github.com/Trytonottry/CheckRKNTools/issues/27); this supports throughput measurement and distinguishes slow work from stalled work.
+5. **P1 — Dispatch implementation:** implement the shared-queue MVP in small, feature-flagged increments after #31 is accepted. Default one in-flight job per agent; preserve manual pinning and existing lease/fencing/idempotency.
+6. **P1 — Reliability:** implement [Watchdog MVP (#26)](https://github.com/Trytonottry/CheckRKNTools/issues/26) with a separate SQLite event/incident store and bounded PostgreSQL reads.
+7. **P1 — Recovery acceptance:** validate lease expiry, retry, fencing, duplicate delivery, server restart and agent-loss recovery. Reuse existing issue #7 where applicable.
+8. **P1 — ARM:** [benchmark 10,000 versus 5,000 targets (#28)](https://github.com/Trytonottry/CheckRKNTools/issues/28) on Orange Pi Zero 3; do not change the global default before measuring throughput, p95, CPU, RSS, failures and scheduler/DB overhead.
+9. **P1 — Operations:** clean-VM installation of actual Server/Agent release archives, then independent-network validation and controlled alert tests.
+10. **P1/P2 — Portal:** [expand operator dashboards and drill-down (#29)](https://github.com/Trytonottry/CheckRKNTools/issues/29) while preserving the existing aggregate-only public dashboard privacy boundary.
+11. **P2 — Data contract:** complete dataset-to-measurement correlation and preserve exact snapshot/record provenance.
+12. **P2 — Diagnostics:** implement rate-limited traceroute diagnostic jobs linked to the originating result, agent and scan context.
+13. **P2 — Research pipeline:** automate idempotent result processing and versioned Parquet dataset generation; define ML target labels and leakage-safe evaluation before model training.
+14. **P1/P2 — Operations:** define retention, RPO/RTO, WAL/PITR and recurring restore drills based on actual operator infrastructure.
+15. **P3 — Orchestration:** evaluate K3s/Kubernetes only after application-level agent failover is proven and a managed container pool exists.
+16. **P3, gated:** Nmap/service inspection remains opt-in and limited to explicitly authorized targets.
 
 Do not run heavy analytics in the server request path. Do not let a single anomaly create an unbounded diagnostic queue. Every automated action must be rate-limited, idempotent, observable and persisted.
 
@@ -455,3 +457,16 @@ K3s/Kubernetes is not a prerequisite for agent failover. First prove application
 ## 25. Automated work tracking and persistence
 
 The roadmap is maintained in this directory and linked GitHub Issues are the execution queue. Every work item must have an owner/priority, scope, dependencies, acceptance criteria and links to design/implementation evidence. Use issues for actionable tasks and milestones for coherent releases; do not duplicate already-open issues. Update this roadmap when scope or sequencing changes, and update implementation status only after source, tests and required operator acceptance have been checked. Architecture decisions with lasting consequences belong in `docs/adr/` (create only when a real decision is made).
+
+
+## 26. Shared dispatch and agent enrollment
+
+**Priority:** P0/P1. Detailed design: [dispatch-and-enrollment.md](roadmap/dispatch-and-enrollment.md). Tracking: [Issue #31](https://github.com/Trytonottry/CheckRKNTools/issues/31).
+
+The current scheduler's per-agent fan-out can materialize large queues before actual agent capacity is known. The target direction is a shared pool of logical work items, claimed by authenticated agents only when they have an available execution slot. This retains the existing outbound pull model; it changes queue ownership and dispatch semantics.
+
+The default is one in-flight job per agent, with a bounded configurable limit. Preserve manual pinning, capability matching, fair scheduling, backpressure, lease renewal/expiry, fencing, bounded retry, cancellation and idempotent result delivery. Separate logical work from execution attempts where the current data model permits it; verify source/schema before proposing migrations.
+
+Client-generated UUIDs are identifiers, not credentials. Extend the existing single-use enrollment-token flow and server-issued per-agent credentials. Evaluate optional manual approval, enrollment rate limits, revocation and credential rotation. A container image does not grant trust; containerized agents use the same enrollment and identity lifecycle.
+
+Migration must be feature-flagged and staged. Existing pinned jobs remain drainable, and legacy and shared dispatch paths must never duplicate work. Do not introduce a broker or Kubernetes without measured justification.
