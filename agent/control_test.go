@@ -76,7 +76,6 @@ func TestControlCheckReportValidation(t *testing.T) {
 	}
 }
 
-
 func TestControlErrorClassifiesTimeout(t *testing.T) {
 	code, detail := controlError(context.DeadlineExceeded)
 	if code != "TIMEOUT" || detail == "" {
