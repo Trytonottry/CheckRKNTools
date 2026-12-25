@@ -647,23 +647,91 @@ func (s *TSDBStore) PublicDashboardMethodologyQuality(ctx context.Context, from,
 	repeatRows, err := s.pool.Query(ctx, `
 		SELECT
 			COALESCE(NULLIF(r.methodology_version, ''), 'legacy') AS methodology_version,
-			COUNT(*) FILTER (WHERE repeated.has_repeats) AS repeated_measurements,
-			COUNT(*) FILTER (WHERE repeated.has_repeats AND r.verdict NOT IN ('UNSTABLE', 'INDETERMINATE') AND COALESCE(s.measurement_quality, '') <> 'potentially_unreliable') AS repeat_stable,
-			COUNT(*) FILTER (WHERE repeated.has_repeats AND r.verdict = 'UNSTABLE') AS repeat_unstable,
-			COUNT(*) FILTER (WHERE repeated.has_repeats AND r.verdict = 'INDETERMINATE') AS repeat_indeterminate
+			COUNT(*) FILTER (WHERE repeated.attempts > 1) AS repeated_measurements,
+			COUNT(*) FILTER (WHERE repeated.attempts > 1 AND (repeated.successes = 0 OR repeated.successes = repeated.attempts)) AS repeat_stable,
+			COUNT(*) FILTER (WHERE repeated.attempts > 1 AND repeated.successes > 0 AND repeated.successes < repeated.attempts) AS repeat_unstable,
+			COUNT(*) FILTER (WHERE repeated.attempts > 1 AND r.verdict = 'INDETERMINATE') AS repeat_indeterminate
 		FROM results r
 		JOIN scans s ON s.id = r.scan_id
 		CROSS JOIN LATERAL (
-			SELECT EXISTS (
-				SELECT 1
-				FROM jsonb_array_elements(COALESCE(r.observations->'observations', '[]'::jsonb)) AS observation(value)
-				WHERE observation.value->>'protocol' = 'tcp'
-				  AND CASE
-					WHEN COALESCE(observation.value->'tcp'->>'attempt', '0') ~ '^[0-9]+$'
-					THEN COALESCE(observation.value->'tcp'->>'attempt', '0')::int > 1
-					ELSE FALSE
-				  END
-			) AS has_repeats
+			SELECT
+				COUNT(*) AS attempts,
+				COUNT(*) FILTER (WHERE COALESCE((observation.value->'tcp'->>'success')::boolean, FALSE)) AS successes
+			FROM jsonb_array_elements(COALESCE(r.observations->'observations', '[]'::jsonb)) AS observation(value)
+			WHERE observation.value->>'protocol' = 'tcp'
+			  AND CASE
+				WHEN COALESCE(observation.value->'tcp'->>'attempt', '0') ~ '^[0-9]+
+		WHERE r.time >= NOW() - INTERVAL '24 hours'
+		  AND r.time < NOW()
+		  AND s.agent_id IS NOT NULL
+		GROUP BY 1
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("query public dashboard repeat stability: %w", err)
+	}
+	for repeatRows.Next() {
+		var version string
+		var item PublicDashboardMethodologyQuality
+		if err := repeatRows.Scan(&version, &item.RepeatedMeasurements, &item.RepeatStable,
+			&item.RepeatUnstable, &item.RepeatIndeterminate); err != nil {
+			repeatRows.Close()
+			return nil, fmt.Errorf("scan public dashboard repeat stability: %w", err)
+		}
+		if i, ok := index[version]; ok {
+			out[i].RepeatedMeasurements = item.RepeatedMeasurements
+			out[i].RepeatStable = item.RepeatStable
+			out[i].RepeatUnstable = item.RepeatUnstable
+			out[i].RepeatIndeterminate = item.RepeatIndeterminate
+		}
+	}
+	if err := repeatRows.Err(); err != nil {
+		repeatRows.Close()
+		return nil, fmt.Errorf("iterate public dashboard repeat stability: %w", err)
+	}
+	repeatRows.Close()
+
+	vantageRows, err := s.pool.Query(ctx, `
+		SELECT methodology_version, COUNT(*), COALESCE(SUM(vantages), 0),
+		       COALESCE(SUM(agreement_vantages), 0), COALESCE(SUM(disagreement_vantages), 0),
+		       COALESCE(SUM(indeterminate_vantages), 0)
+		FROM vantage_comparison
+		GROUP BY methodology_version
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("query public dashboard cross-vantage quality: %w", err)
+	}
+	for vantageRows.Next() {
+		var version string
+		var item PublicDashboardMethodologyQuality
+		if err := vantageRows.Scan(&version, &item.CrossVantageGroups, &item.CrossVantageSamples,
+			&item.CrossVantageAgreement, &item.CrossVantageDisagreement,
+			&item.CrossVantageIndeterminate); err != nil {
+			vantageRows.Close()
+			return nil, fmt.Errorf("scan public dashboard cross-vantage quality: %w", err)
+		}
+		if i, ok := index[version]; ok {
+			out[i].CrossVantageGroups = item.CrossVantageGroups
+			out[i].CrossVantageSamples = item.CrossVantageSamples
+			out[i].CrossVantageAgreement = item.CrossVantageAgreement
+			out[i].CrossVantageDisagreement = item.CrossVantageDisagreement
+			out[i].CrossVantageIndeterminate = item.CrossVantageIndeterminate
+			total := item.CrossVantageAgreement + item.CrossVantageDisagreement
+			if total > 0 {
+				out[i].CrossVantageAgreementRate = float64(item.CrossVantageAgreement) * 100 / float64(total)
+			}
+		}
+	}
+	if err := vantageRows.Err(); err != nil {
+		vantageRows.Close()
+		return nil, fmt.Errorf("iterate public dashboard cross-vantage quality: %w", err)
+	}
+	vantageRows.Close()
+	return out, nil
+}
+
+				THEN COALESCE(observation.value->'tcp'->>'attempt', '0')::int >= 1
+				ELSE FALSE
+			  END
 		) repeated
 		WHERE r.time >= NOW() - INTERVAL '24 hours'
 		  AND r.time < NOW()
