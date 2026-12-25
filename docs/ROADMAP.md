@@ -97,7 +97,8 @@ CI passing is not equivalent to production acceptance. Do not mark installation,
 | 12 | Agent performance and ARM support | P1 | Hardware profiles and batch sizes are benchmarked; supported ARM builds run reliably |
 | 13 | Research portal | P1/P2 | Operators can navigate from aggregate dashboards to reproducible individual findings |
 | 14 | Automated data processing and ML datasets | P2 | Idempotent workers produce versioned, quality-checked datasets with full provenance |
-| 15 | Container orchestration evaluation | P3, gated | A measured operational need justifies K3s/Kubernetes over the existing scheduler/agent model |\n| 16 | Shared work dispatch and agent fleet scaling | P0/P1 | Agents claim bounded compatible work from a shared queue with safe leases, fairness and backward-compatible migration |
+| 15 | Container orchestration evaluation | P3, gated | A measured operational need justifies K3s/Kubernetes over the existing scheduler/agent model |
+| 16 | Shared work dispatch and agent fleet scaling | P0/P1 | Agents claim bounded compatible work from a shared queue with safe leases, fairness and backward-compatible migration |
 | 17 | Methodology v2 — measurement reliability and evidence quality | P1, high | Timeouts are not treated as confirmed blocks; control checks, repeats, cross-vantage comparison and versioned methodology support reproducible classifications |
 
 Stages may be split into small releases. Do not start a downstream stage while its data-contract or safety prerequisites are missing.
