@@ -35,7 +35,7 @@ func (s *TSDBStore) CompareVantages(ctx context.Context, limit int) ([]VantageDi
 			agreement_vantages, disagreement_vantages, agreement_rate,
 			provider_diversity, asn_diversity, independence_hint
 		FROM vantage_comparison
-		ORDER BY disagreement_vantages DESC, vantages DESC, ip, port, methodology_version
+		ORDER BY disagreement_vantages DESC, vantages DESC, ip, port, methodology_version, measurement_profile
 		LIMIT $1`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("compare vantages: %w", err)
