@@ -537,27 +537,27 @@ func (s *TSDBStore) PublicDashboardComparisonFiltered(ctx context.Context, from,
 }
 
 type PublicDashboardMethodologyQuality struct {
-	MethodologyVersion          string  `json:"methodology_version"`
-	Measurements                int64   `json:"measurements"`
-	Suspected                   int64   `json:"suspected"`
-	NetworkErrors               int64   `json:"network_errors"`
-	Indeterminate               int64   `json:"indeterminate"`
-	PotentiallyUnreliable       int64   `json:"potentially_unreliable"`
-	PortClosed                  int64   `json:"port_closed"`
-	ControlHealthy              int64   `json:"control_healthy"`
-	ControlDegraded             int64   `json:"control_degraded"`
-	ControlUnavailable          int64   `json:"control_unavailable"`
-	ControlUnknown              int64   `json:"control_unknown"`
-	RepeatedMeasurements        int64   `json:"repeated_measurements"`
-	RepeatStable                int64   `json:"repeat_stable"`
-	RepeatUnstable              int64   `json:"repeat_unstable"`
-	RepeatIndeterminate         int64   `json:"repeat_indeterminate"`
-	CrossVantageGroups          int64   `json:"cross_vantage_groups"`
-	CrossVantageSamples         int64   `json:"cross_vantage_samples"`
-	CrossVantageAgreement       int64   `json:"cross_vantage_agreement"`
-	CrossVantageDisagreement    int64   `json:"cross_vantage_disagreement"`
-	CrossVantageIndeterminate   int64   `json:"cross_vantage_indeterminate"`
-	CrossVantageAgreementRate   float64 `json:"cross_vantage_agreement_rate"`
+	MethodologyVersion        string  `json:"methodology_version"`
+	Measurements              int64   `json:"measurements"`
+	Suspected                 int64   `json:"suspected"`
+	NetworkErrors             int64   `json:"network_errors"`
+	Indeterminate             int64   `json:"indeterminate"`
+	PotentiallyUnreliable     int64   `json:"potentially_unreliable"`
+	PortClosed                int64   `json:"port_closed"`
+	ControlHealthy            int64   `json:"control_healthy"`
+	ControlDegraded           int64   `json:"control_degraded"`
+	ControlUnavailable        int64   `json:"control_unavailable"`
+	ControlUnknown            int64   `json:"control_unknown"`
+	RepeatedMeasurements      int64   `json:"repeated_measurements"`
+	RepeatStable              int64   `json:"repeat_stable"`
+	RepeatUnstable            int64   `json:"repeat_unstable"`
+	RepeatIndeterminate       int64   `json:"repeat_indeterminate"`
+	CrossVantageGroups        int64   `json:"cross_vantage_groups"`
+	CrossVantageSamples       int64   `json:"cross_vantage_samples"`
+	CrossVantageAgreement     int64   `json:"cross_vantage_agreement"`
+	CrossVantageDisagreement  int64   `json:"cross_vantage_disagreement"`
+	CrossVantageIndeterminate int64   `json:"cross_vantage_indeterminate"`
+	CrossVantageAgreementRate float64 `json:"cross_vantage_agreement_rate"`
 }
 
 // PublicDashboardMethodologyQuality keeps aggregates separated by the
