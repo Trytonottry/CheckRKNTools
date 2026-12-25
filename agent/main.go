@@ -45,6 +45,7 @@ type agentConfig struct {
 		JobPollInterval     string `yaml:"job_poll_interval"`
 		CheckerBinary       string `yaml:"checker_binary"`
 		SpoolDir            string `yaml:"spool_dir"`
+		ControlEndpoints    []string `yaml:"control_endpoints"`
 	} `yaml:"agent"`
 }
 
@@ -142,6 +143,19 @@ func loadAgentConfig(path string) (agentConfig, error) {
 	}
 	if cfg.Agent.SpoolDir == "" {
 		cfg.Agent.SpoolDir = filepath.Join(filepath.Dir(cfg.Agent.StateFile), "spool")
+	}
+	if len(cfg.Agent.ControlEndpoints) == 0 {
+		cfg.Agent.ControlEndpoints = []string{"www.cloudflare.com", "www.google.com", "www.microsoft.com"}
+	}
+	if len(cfg.Agent.ControlEndpoints) > 5 {
+		return cfg, errors.New("agent.control_endpoints must contain at most 5 hostnames")
+	}
+	for i, endpoint := range cfg.Agent.ControlEndpoints {
+		endpoint = strings.ToLower(strings.TrimSpace(endpoint))
+		if !validControlHostname(endpoint) {
+			return cfg, fmt.Errorf("agent.control_endpoints[%d] must be a DNS hostname without scheme, path or port", i)
+		}
+		cfg.Agent.ControlEndpoints[i] = endpoint
 	}
 	heartbeatInterval, err := time.ParseDuration(cfg.Agent.HeartbeatInterval)
 	if err != nil || heartbeatInterval <= 0 {
@@ -364,11 +378,13 @@ func (a *agentRuntime) runHeartbeatLoop(ctx context.Context) {
 	networkDue := time.Time{}
 	for {
 		var network *models.NetworkObservation
+		var controlCheck *models.ControlCheckReport
 		if networkDue.IsZero() || !time.Now().Before(networkDue) {
 			network = a.discoverNetwork(ctx)
+			controlCheck = runControlChecks(ctx, a.cfg.Agent.ControlEndpoints)
 			networkDue = time.Now().Add(a.networkInterval())
 		}
-		if err := a.sendHeartbeat(ctx, network); err != nil {
+		if err := a.sendHeartbeatWithControl(ctx, network, controlCheck); err != nil {
 			if !errors.Is(err, context.Canceled) {
 				log.Printf("heartbeat failed: %v", err)
 			}
@@ -421,7 +437,11 @@ func (a *agentRuntime) currentNetworkSnapshot() *models.NetworkObservation {
 }
 
 func (a *agentRuntime) sendHeartbeat(ctx context.Context, network *models.NetworkObservation) error {
-	request := models.AgentHeartbeat{Metadata: a.metadata, Network: network}
+	return a.sendHeartbeatWithControl(ctx, network, nil)
+}
+
+func (a *agentRuntime) sendHeartbeatWithControl(ctx context.Context, network *models.NetworkObservation, control *models.ControlCheckReport) error {
+	request := models.AgentHeartbeat{Metadata: a.metadata, Network: network, ControlCheck: control}
 	var response models.AgentHeartbeatResponse
 	return postJSON(ctx, a.client.client, a.client.base+"/api/v1/agents/heartbeat", a.state.AgentToken, request, &response)
 }
@@ -455,4 +475,23 @@ func postJSON(ctx context.Context, client *http.Client, endpoint, bearer string,
 		return fmt.Errorf("decode server response: %w", err)
 	}
 	return nil
+}
+
+
+func validControlHostname(hostname string) bool {
+	if hostname == "" || len(hostname) > 253 || net.ParseIP(hostname) != nil ||
+		strings.ContainsAny(hostname, "/:@[] \\t\\r\\n") {
+		return false
+	}
+	for _, label := range strings.Split(hostname, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, r := range label {
+			if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-') {
+				return false
+			}
+		}
+	}
+	return true
 }
