@@ -448,7 +448,6 @@ func TestTLSObservationSuccessfulHandshakeRequiresNegotiatedFields(t *testing.T)
 	}
 }
 
-
 func TestProbeResultValidatesBoundedTCPAttemptSequence(t *testing.T) {
 	base := ProbeResult{
 		IP: "192.0.2.1", Port: 443, IsAlive: true,
