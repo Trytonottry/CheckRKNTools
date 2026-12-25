@@ -76,15 +76,15 @@ Preferred enrollment flow:
 1. An administrator creates a short-lived, single-use enrollment token.
 2. The agent presents the token over TLS.
 3. The server validates expiry, use count and any configured enrollment policy.
-4. The server creates/associates the agent identity and issues an individual credential.
-5. The agent stores the credential with restrictive local permissions and uses it for authenticated polling/heartbeat/result delivery.
-6. Administrators can revoke and, where supported, rotate credentials.
+4. The agent generates a unique per-agent permanent credential and enrollment request ID, persists the provisional state locally, and submits the enrollment request.
+5. The server validates the one-time token, associates the agent identity, and stores only a hash of the permanent credential. Enrollment retries reuse the same request ID and credential so a lost response does not create a duplicate identity.
+6. The agent uses its permanent credential for authenticated polling/heartbeat/result delivery. Administrators can revoke the agent and rotate credentials through a documented flow where supported.
 
 Additional controls to evaluate:
 
 - Optional pending/manual-approval state for new enrollments.
 - Enrollment rate limits and audit events.
-- Token hashing at rest; never log tokens or credentials.
+- Hash enrollment and permanent agent credentials at rest; never log tokens or credentials.
 - No shared seed or fleet-wide secret.
 - Revocation must prevent further claims and result submissions according to a documented policy.
 - Credential renewal must not silently create a second agent identity.
