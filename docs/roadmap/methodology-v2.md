@@ -118,6 +118,12 @@ A failure at one stage must not be rewritten as a result from a later stage. Pre
 - Make the evidence and limitations behind a classification inspectable.
 - Filter or explicitly label aggregates by methodology version; do not silently mix versions.
 
+Implemented dashboard behavior:
+- The public dashboard's anomaly series and provider anomaly rates count only suspected outcomes (`SNI_BLOCK_SUSPECTED`, `TLS_FINGERPRINT_SUSPECTED`, `TLS_BLOCK_SUSPECTED`, `HTTP_BLOCKPAGE`). They do not treat every non-`OK` result as a suspected block.
+- A methodology-quality table groups measurements by the persisted `methodology_version` and separates suspected outcomes, network errors, indeterminate outcomes, potentially unreliable vantage points and closed ports.
+- Existing general-purpose volume and provider charts remain explicitly labeled as aggregates across all methodology versions. The methodology-quality table and cross-vantage comparison keep versions separate.
+- Public dashboard responses remain aggregate-only; no agent IDs, hostnames, target IPs or raw observations are exposed.
+
 ### 8. Methodology versioning
 
 - Add a `methodology_version` identifier to each scan/run context.
