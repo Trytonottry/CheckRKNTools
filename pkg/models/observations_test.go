@@ -364,7 +364,6 @@ func TestProbeResultValidateWithValidObservations(t *testing.T) {
 	}
 }
 
-
 func TestTCPObservationStructuredErrorJSONRoundtrip(t *testing.T) {
 	want := TCPObservation{
 		Destination: "192.0.2.10:443",
