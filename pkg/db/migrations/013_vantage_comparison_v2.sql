@@ -4,13 +4,23 @@ CREATE OR REPLACE VIEW vantage_comparison AS
 WITH latest AS (
     SELECT DISTINCT ON (
         r.ip, r.port, s.agent_id,
-        COALESCE(NULLIF(r.methodology_version, ''), 'legacy')
+        COALESCE(NULLIF(r.methodology_version, ''), 'legacy'),
+        COALESCE(s.run_config->>'probe', 'legacy')
+            || ';timeout=' || COALESCE(s.run_config->>'timeout', 'legacy')
+            || ';workers=' || COALESCE(s.run_config->>'workers', 'legacy')
+            || ';repeat_max_attempts=' || COALESCE(s.run_config->>'repeat_max_attempts', '1')
+            || ';repeat_interval=' || COALESCE(s.run_config->>'repeat_interval', 'legacy')
     )
         r.ip,
         r.port,
         s.agent_id,
         a.name AS agent,
         COALESCE(NULLIF(r.methodology_version, ''), 'legacy') AS methodology_version,
+        COALESCE(s.run_config->>'probe', 'legacy')
+            || ';timeout=' || COALESCE(s.run_config->>'timeout', 'legacy')
+            || ';workers=' || COALESCE(s.run_config->>'workers', 'legacy')
+            || ';repeat_max_attempts=' || COALESCE(s.run_config->>'repeat_max_attempts', '1')
+            || ';repeat_interval=' || COALESCE(s.run_config->>'repeat_interval', 'legacy') AS measurement_profile,
         r.verdict,
         COALESCE(NULLIF(s.source_provider_label, ''), 'unknown') AS provider_label,
         s.source_asn,
@@ -35,13 +45,20 @@ WITH latest AS (
     ORDER BY
         r.ip, r.port, s.agent_id,
         COALESCE(NULLIF(r.methodology_version, ''), 'legacy'),
-        r.time DESC
+        COALESCE(s.run_config->>'probe', 'legacy')
+            || ';timeout=' || COALESCE(s.run_config->>'timeout', 'legacy')
+            || ';workers=' || COALESCE(s.run_config->>'workers', 'legacy')
+            || ';repeat_max_attempts=' || COALESCE(s.run_config->>'repeat_max_attempts', '1')
+            || ';repeat_interval=' || COALESCE(s.run_config->>'repeat_interval', 'legacy'),
+        r.time DESC,
+        s.id DESC
 ),
 counts AS (
     SELECT
         ip,
         port,
         methodology_version,
+        measurement_profile,
         COUNT(*) AS vantages,
         COUNT(*) FILTER (WHERE outcome_class = 'NORMAL') AS ok_vantages,
         COUNT(*) FILTER (WHERE outcome_class = 'SUSPECTED') AS suspected_vantages,
@@ -56,7 +73,7 @@ counts AS (
             ', ' ORDER BY agent
         ) AS detail
     FROM latest
-    GROUP BY ip, port, methodology_version
+    GROUP BY ip, port, methodology_version, measurement_profile
 ),
 agreement AS (
     SELECT *,
@@ -70,6 +87,7 @@ SELECT
     ok_vantages,
     detail,
     methodology_version,
+    measurement_profile,
     suspected_vantages,
     port_closed_vantages,
     indeterminate_vantages,
@@ -87,4 +105,4 @@ SELECT
     END AS independence_hint
 FROM agreement
 WHERE vantages >= 2
-ORDER BY disagreement_vantages DESC, vantages DESC, ip, port, methodology_version;
+ORDER BY disagreement_vantages DESC, vantages DESC, ip, port, methodology_version, measurement_profile;

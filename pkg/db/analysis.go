@@ -13,6 +13,7 @@ type VantageDiff struct {
 	OKVantages             int64
 	Detail                 string
 	MethodologyVersion     string
+	MeasurementProfile    string
 	SuspectedVantages      int64
 	PortClosedVantages     int64
 	IndeterminateVantages  int64
@@ -29,7 +30,7 @@ type VantageDiff struct {
 func (s *TSDBStore) CompareVantages(ctx context.Context, limit int) ([]VantageDiff, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT ip, port, vantages, ok_vantages, detail,
-			methodology_version, suspected_vantages, port_closed_vantages,
+			methodology_version, measurement_profile, suspected_vantages, port_closed_vantages,
 			indeterminate_vantages, quality_unknown_vantages, conclusive_vantages,
 			agreement_vantages, disagreement_vantages, agreement_rate,
 			provider_diversity, asn_diversity, independence_hint
@@ -45,7 +46,7 @@ func (s *TSDBStore) CompareVantages(ctx context.Context, limit int) ([]VantageDi
 		var d VantageDiff
 		if err := rows.Scan(
 			&d.IP, &d.Port, &d.Vantages, &d.OKVantages, &d.Detail,
-			&d.MethodologyVersion, &d.SuspectedVantages, &d.PortClosedVantages,
+			&d.MethodologyVersion, &d.MeasurementProfile, &d.SuspectedVantages, &d.PortClosedVantages,
 			&d.IndeterminateVantages, &d.QualityUnknownVantages, &d.ConclusiveVantages,
 			&d.AgreementVantages, &d.DisagreementVantages, &d.AgreementRate,
 			&d.ProviderDiversity, &d.ASNDiversity, &d.IndependenceHint,

@@ -65,7 +65,8 @@ func TestVantageComparisonAndStoredObservations(t *testing.T) {
 				d.IndeterminateVantages != 1 || d.QualityUnknownVantages != 3 || d.ConclusiveVantages != 2 ||
 				d.AgreementVantages != 1 || d.DisagreementVantages != 1 ||
 				d.AgreementRate != 50 || d.ProviderDiversity != 3 || d.ASNDiversity != 3 ||
-				d.IndependenceHint != "multiple_providers_and_asns" || d.MethodologyVersion != "test-v2" {
+				d.IndependenceHint != "multiple_providers_and_asns" || d.MethodologyVersion != "test-v2" ||
+				d.MeasurementProfile != "legacy;timeout=legacy;workers=legacy;repeat_max_attempts=1;repeat_interval=legacy" {
 				t.Fatalf("unexpected cross-agent comparison: %+v", d)
 			}
 			found = true

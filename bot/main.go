@@ -404,10 +404,10 @@ func (b *Bot) cmdCompare(ctx context.Context, m *Message) {
 			agreement = fmt.Sprintf("%.0f%%", r.AgreementRate)
 		}
 		sb.WriteString(fmt.Sprintf(
-			"• <code>%s:%d</code> v=%d n=%d agree=%d/%s mismatch=%d uncertain=%d quality_unknown=%d providers/ASN=%d/%d (%s) [%s]\n",
+			"• <code>%s:%d</code> v=%d n=%d agree=%d/%s mismatch=%d uncertain=%d quality_unknown=%d providers/ASN=%d/%d (%s) [%s] profile=%s\n",
 			esc(r.IP), r.Port, r.Vantages, r.ConclusiveVantages, r.AgreementVantages, agreement,
 			r.DisagreementVantages, r.IndeterminateVantages, r.QualityUnknownVantages,
-			r.ProviderDiversity, r.ASNDiversity, esc(r.IndependenceHint), esc(r.MethodologyVersion),
+			r.ProviderDiversity, r.ASNDiversity, esc(r.IndependenceHint), esc(r.MethodologyVersion), esc(r.MeasurementProfile),
 		))
 	}
 	b.reply(ctx, m, sb.String())
