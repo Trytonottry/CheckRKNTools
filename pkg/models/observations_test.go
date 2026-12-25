@@ -406,7 +406,6 @@ func TestTCPObservationStructuredErrorJSONRoundtrip(t *testing.T) {
 	}
 }
 
-
 // Failed TLS handshakes are valid observations even though no negotiated
 // version or cipher suite exists.
 func TestTLSObservationFailedHandshakeValidationAndJSONRoundtrip(t *testing.T) {
