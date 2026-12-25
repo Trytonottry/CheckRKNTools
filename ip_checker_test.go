@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -311,5 +312,97 @@ func TestToTLSObservationSuccessfulHandshake(t *testing.T) {
 	}
 	if !got.Success || got.Version != "TLS 1.3" || got.CipherSuite != "TLS_AES_128_GCM_SHA256" || got.Protocol != "h2" {
 		t.Fatalf("negotiated TLS metadata missing: %+v", got)
+	}
+}
+
+
+type testTimeoutError struct{}
+
+func (testTimeoutError) Error() string   { return "i/o timeout" }
+func (testTimeoutError) Timeout() bool    { return true }
+func (testTimeoutError) Temporary() bool { return true }
+
+func TestProbeTCPWithRetriesPersistsAttemptsAndStopsOnSuccess(t *testing.T) {
+	calls := 0
+	dial := func(context.Context, string, int, time.Duration) (net.Conn, error) {
+		calls++
+		if calls == 1 {
+			return nil, testTimeoutError{}
+		}
+		client, server := net.Pipe()
+		go server.Close()
+		return client, nil
+	}
+	cfg := probeConfig{timeout: time.Second, repeatMaxAttempts: 2, repeatInterval: time.Millisecond}
+	alive, _, classification, observations, canceled := probeTCPWithRetries(
+		context.Background(), "192.0.2.1", 443, cfg, dial,
+	)
+	if canceled || !alive || classification.Type != "" {
+		t.Fatalf("unexpected retry result: alive=%v classification=%+v canceled=%v", alive, classification, canceled)
+	}
+	if calls != 2 || len(observations) != 2 {
+		t.Fatalf("calls=%d observations=%d, want two attempts", calls, len(observations))
+	}
+	first, second := observations[0].TCP, observations[1].TCP
+	if first == nil || first.Attempt != 1 || first.Success || first.ErrorType != "TIMEOUT" {
+		t.Fatalf("first attempt was not preserved as a timeout: %+v", first)
+	}
+	if second == nil || second.Attempt != 2 || !second.Success {
+		t.Fatalf("successful retry was not preserved: %+v", second)
+	}
+}
+
+func TestProbeTCPWithRetriesDoesNotRetryTerminalOrLocalErrors(t *testing.T) {
+	for _, errType := range []string{"CONN_REFUSED", "LOCAL_DENIED", "LOCAL_RESOURCE", "UNKNOWN"} {
+		if shouldRepeatTCPError(errType) {
+			t.Errorf("%s must not be retried", errType)
+		}
+	}
+	for _, errType := range []string{"TIMEOUT", "HOST_UNREACH", "NET_UNREACH", "CONN_RESET", "CONN_ABORTED"} {
+		if !shouldRepeatTCPError(errType) {
+			t.Errorf("%s must be retried", errType)
+		}
+	}
+	calls := 0
+	dial := func(context.Context, string, int, time.Duration) (net.Conn, error) {
+		calls++
+		return nil, dialErr(syscall.ECONNREFUSED)
+	}
+	_, _, _, observations, canceled := probeTCPWithRetries(
+		context.Background(), "192.0.2.1", 443,
+		probeConfig{timeout: time.Second, repeatMaxAttempts: 3, repeatInterval: time.Millisecond},
+		dial,
+	)
+	if canceled || calls != 1 || len(observations) != 1 {
+		t.Fatalf("terminal refusal was retried: calls=%d observations=%d canceled=%v", calls, len(observations), canceled)
+	}
+}
+
+func TestWaitForRepeatHonorsCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if waitForRepeat(ctx, time.Second, nil) {
+		t.Fatal("repeat wait must stop when the run context is cancelled")
+	}
+}
+
+func TestOverallVerdictSeparatesIndeterminateAndUnstableTCP(t *testing.T) {
+	indeterminate := ProbeResult{IsAlive: false, ErrorType: "TIMEOUT"}
+	if got := overallVerdict(indeterminate); got != VerdictIndeterminate {
+		t.Fatalf("timeout verdict = %q, want %q", got, VerdictIndeterminate)
+	}
+	local := ProbeResult{IsAlive: false, ErrorType: "LOCAL_RESOURCE"}
+	if got := overallVerdict(local); got != VerdictMeasurementError {
+		t.Fatalf("local error verdict = %q, want %q", got, VerdictMeasurementError)
+	}
+	unstable := ProbeResult{
+		IsAlive: true,
+		Observations: []models.Observation{
+			{Protocol: "tcp", Direction: "outbound", TCP: &models.TCPObservation{Destination: "192.0.2.1:443", Attempt: 1, Success: false, ErrorType: "TIMEOUT"}},
+			{Protocol: "tcp", Direction: "outbound", TCP: &models.TCPObservation{Destination: "192.0.2.1:443", Attempt: 2, Success: true}},
+		},
+	}
+	if got := overallVerdict(unstable); got != VerdictUnstable {
+		t.Fatalf("mixed TCP attempts verdict = %q, want %q", got, VerdictUnstable)
 	}
 }

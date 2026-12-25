@@ -467,3 +467,17 @@ func TestProbeResultValidatesBoundedTCPAttemptSequence(t *testing.T) {
 		t.Fatal("attempt count above the hard maximum must be rejected")
 	}
 }
+
+
+func TestProbeResultRejectsDuplicateTCPAttemptNumbers(t *testing.T) {
+	result := ProbeResult{
+		IP: "192.0.2.1", Port: 443, IsAlive: false,
+		Observations: []Observation{
+			{Protocol: "tcp", Direction: "outbound", TCP: &TCPObservation{Destination: "192.0.2.1:443", Attempt: 1, Success: false, ErrorType: "TIMEOUT"}},
+			{Protocol: "tcp", Direction: "outbound", TCP: &TCPObservation{Destination: "192.0.2.1:443", Attempt: 1, Success: false, ErrorType: "TIMEOUT"}},
+		},
+	}
+	if err := result.Validate(); err == nil {
+		t.Fatal("duplicate TCP attempt numbers must be rejected")
+	}
+}
