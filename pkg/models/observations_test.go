@@ -481,7 +481,6 @@ func TestProbeResultRejectsDuplicateTCPAttemptNumbers(t *testing.T) {
 	}
 }
 
-
 func TestProbeResultRejectsMixedLegacyAndNumberedTCPAttempts(t *testing.T) {
 	result := ProbeResult{
 		IP: "192.0.2.1", Port: 443, IsAlive: true,
