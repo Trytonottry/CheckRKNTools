@@ -168,9 +168,16 @@ jobs:
 
             export GOOS=linux
             export GOARCH
-            unset GOARM GOMIPS
-            [[ -n "$GOARM" ]] && export GOARM
-            [[ -n "$GOMIPS" ]] && export GOMIPS
+            if [[ -n "${GOARM:-}" ]]; then
+              export GOARM
+            else
+              unset GOARM
+            fi
+            if [[ -n "${GOMIPS:-}" ]]; then
+              export GOMIPS
+            else
+              unset GOMIPS
+            fi
             export CGO_ENABLED=0
 
             go build -mod=readonly -trimpath -ldflags="-s -w" \
