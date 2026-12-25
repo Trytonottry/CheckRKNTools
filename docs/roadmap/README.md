@@ -4,7 +4,7 @@ The strategic roadmap is maintained in [../ROADMAP.md](../ROADMAP.md). This dire
 
 | Document | Scope | Priority |
 |---|---|---:|
-| [Reliability and agents](reliability-and-agents.md) | Watchdog, progress telemetry, scheduler recovery | P0/P1 |
+| [Reliability and agents](reliability-and-agents.md) | Watchdog, progress telemetry, lease recovery | P0/P1 |\n| [Shared dispatch and enrollment](dispatch-and-enrollment.md) | Shared pull queue, bounded concurrency, enrollment security and migration | P0/P1 |
 | [ARM performance](arm-performance.md) | Batch-size experiment, hardware profiles, cross-builds | P1 |
 | [Portal and analytics](portal-and-analytics.md) | Operator dashboards, privacy boundary, drill-down | P1/P2 |
 | [Diagnostics and ML](diagnostics-and-ml.md) | Traceroute correlation, automated processing, datasets | P2 |
