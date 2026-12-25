@@ -8,23 +8,12 @@ import (
 	"ip_checker/pkg/models"
 )
 
-const (\n\tadaptiveControlMaxAge       = 30 * time.Minute\n\tadaptiveHighRTTMs           = 750.0\n\tadaptiveRTTMultiplier       = 4.0\n\tadaptiveMaxTimeout          = 10 * time.Second\n\tadaptiveMaxThrottleInterval = time.Second\n)
-
-type adaptiveDecision struct {
-	CPUCount           int
-	ControlStatus      string
-	ControlObservedAt  time.Time
-	ControlMedianRTTMs float64
-	Reasons            []string
-}
-
-// adaptScanParameters caps concurrency and reduces optional measurement load
-// when fresh control measurements show a degraded path. It never increases load.
-func adaptScanParameters(
-	requested models.ScanJobSpec,
-	control *models.ControlCheckReport,
-	cpuCount int,
-	now time.Time,
+const (
+	adaptiveControlMaxAge       = 30 * time.Minute
+	adaptiveHighRTTMs           = 750.0
+	adaptiveRTTMultiplier       = 4.0
+	adaptiveMaxTimeout          = 10 * time.Second
+	adaptiveMaxThrottleInterval = time.Second
 ) (models.ScanJobSpec, adaptiveDecision) {
 	if cpuCount < 1 {
 		cpuCount = 1
