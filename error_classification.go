@@ -17,7 +17,7 @@ type ErrorClassification struct {
 }
 
 // ClassifyErrorDetailed extends the legacy classification with a stable errno
-// code and the original diagnostic text. The caller supplies the measurement
+// code and the original diagnostic text. The measurement caller attaches the
 // stage because the same error can occur during different protocol stages.
 func ClassifyErrorDetailed(err error) ErrorClassification {
 	if err == nil {
