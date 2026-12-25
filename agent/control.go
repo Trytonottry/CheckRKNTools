@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -25,8 +26,20 @@ func runControlChecks(ctx context.Context, endpoints []string) *models.ControlCh
 		ObservedAt: time.Now().UTC(), ConfiguredEndpoints: len(endpoints),
 		Observations: make([]models.ControlObservation, 0, len(endpoints)*2),
 	}
-	for _, endpoint := range endpoints {
-		observations := measureControlEndpoint(ctx, endpoint)
+	// The configuration validator caps this fan-out at five endpoints. Running
+	// them concurrently keeps the total control-check duration bounded by one
+	// endpoint's DNS/TCP/TLS timeout budget instead of multiplying it by N.
+	results := make([][]models.ControlObservation, len(endpoints))
+	var wg sync.WaitGroup
+	for i, endpoint := range endpoints {
+		wg.Add(1)
+		go func(index int, hostname string) {
+			defer wg.Done()
+			results[index] = measureControlEndpoint(ctx, hostname)
+		}(i, endpoint)
+	}
+	wg.Wait()
+	for _, observations := range results {
 		report.Observations = append(report.Observations, observations...)
 		healthy := false
 		for _, observation := range observations {
