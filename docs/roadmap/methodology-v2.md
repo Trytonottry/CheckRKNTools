@@ -35,6 +35,19 @@ These are investigation inputs, not proof that the scanner or network is respons
 - If controls fail or degrade, mark measurements from the affected interval/agent as potentially unreliable; do not silently discard them.
 - Avoid depending on a single control endpoint or treating a public endpoint as infallible. Use bounded checks and document endpoint ownership/selection.
 
+### 2a. Control measurement implementation notes
+
+- The agent sends control results through its authenticated heartbeat, not once
+  per target batch. This keeps storage bounded for large target lists.
+- The default set is three independently operated public services; operators
+  can configure up to five DNS hostnames. Each endpoint is resolved through
+  the system resolver and at most one address per family is measured.
+- TLS certificate verification remains enabled. Certificate or interception
+  failures are retained as TLS-stage failures.
+- Control checks are stored separately and the latest fresh (30-minute) status
+  is attached to scans. A degraded/unavailable control set marks the scan as
+  potentially unreliable; it never becomes a block verdict.
+
 ### 3. Bounded repeat measurements
 
 - Retry only indeterminate outcomes according to an explicit policy.
@@ -101,7 +114,10 @@ The first useful release should stop false certainty: separate timeout/network e
 
 - TCP timeout is not independently classified as confirmed blocking.
 - DNS, TCP connect and TLS handshake outcomes are independently observable.
-- Control-check failures flag potentially unreliable agent/time windows.
+- Control-check failures flag potentially unreliable agent/time windows. The
+  initial implementation attaches the latest fresh 30-minute status to each
+  scan as `measurement_quality`; dashboard exposure and historical interval
+  analysis remain in the dashboard/analytics work below.
 - Repeats are bounded, cancellable and rate-limited.
 - Cross-agent comparison reports overlap, agreement, disagreement and sample size.
 - Dashboard separates supported blocking evidence, network unavailability and indeterminate outcomes.

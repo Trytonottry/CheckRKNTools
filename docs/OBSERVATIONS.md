@@ -24,9 +24,32 @@ They do not replace each other. The legacy keys (`schema`, `probe`, `dpi`, `thro
 
 Readers must ignore unknown keys: adding a key does not change `schema`.
 
+## Agent control measurements
+
+Control measurements are independent of per-target `results` rows. The agent
+runs a bounded check set on the configured network-poll interval and sends it
+with its authenticated heartbeat. The server stores each check in
+`agent_control_checks` as one JSONB observation bundle, avoiding duplication
+across large target batches.
+
+Each configured hostname is resolved through the system resolver. At most one
+public IPv4 and one public IPv6 address are tested per endpoint. DNS resolution,
+TCP/443 connection and TLS handshake have separate outcomes, durations and
+error metadata. The endpoint hostname is used as TLS SNI and normal certificate
+verification remains enabled. The defaults are operated by Cloudflare, Google
+and Microsoft; they are corroborating signals, not infallible ground truth.
+
+The check status is `healthy` when every endpoint succeeds, `degraded` when
+some succeed, and `unavailable` when none succeeds. At scan persistence time,
+the latest control status from the previous 30 minutes is copied to
+`scans.control_health`. `measurement_quality` is `normal` for healthy
+controls, `potentially_unreliable` for degraded or unavailable controls, and
+`unknown` when no fresh sample exists. This is a quality caveat, not a
+blocking verdict, and historical scans are not retroactively changed.
+
 ## Typed observation model: current implementation
 
-`models.Observation` is nested in `models.ProbeResult.Observations`, validated by `ProbeResult.Validate`, emitted by the scanner for the measurements it already performs, and persisted by `rawObservations` inside the same `results.observations` JSONB envelope. The TCP/TLS/HTTP scanner emits typed tcp observations and conditional http observations. Typed TLS handshake details (version, cipher, ALPN) are not yet fully extracted. The distributed DNS executor emits a typed dns observation containing query type/name, resolver IP, actual transport, response code, parsed answers and TTL, timing, raw question and answer data, and error information. DNS uses the existing ProbeResult.Observations payload and is persisted under the existing results.observations JSONB envelope; it introduces no separate table or migration. The job validator checks the single result against resolver:53 and the assigned query name/type, and bounds the answer count. UDP, stream and ICMP model structs do not mean those measurement executors are implemented.
+`models.Observation` is nested in `models.ProbeResult.Observations`, validated by `ProbeResult.Validate`, emitted by the scanner for the measurements it already performs, and persisted by `rawObservations` inside the same `results.observations` JSONB envelope. The TCP/TLS/HTTP scanner emits typed tcp observations and conditional http observations. Typed TLS handshake details (version, cipher, ALPN) are extracted and persisted as independent handshake observations. The distributed DNS executor emits a typed dns observation containing query type/name, resolver IP, actual transport, response code, parsed answers and TTL, timing, raw question and answer data, and error information. DNS uses the existing ProbeResult.Observations payload and is persisted under the existing results.observations JSONB envelope; it introduces no separate table or migration. The job validator checks the single result against resolver:53 and the assigned query name/type, and bounds the answer count. UDP, stream and ICMP model structs do not mean those measurement executors are implemented.
 
 ## `scans.run_config` (JSONB, may be NULL)
 
