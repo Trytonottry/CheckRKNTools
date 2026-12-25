@@ -26,6 +26,9 @@ Make the portal useful for both operations and research. A user should be able t
 - Show sample count, freshness, time zone and metric units.
 - Explain error classes and distinguish missing data from a negative result.
 - Show confidence/limitations; do not present heuristic classifications as ground truth.
+- Separate confirmed blocking evidence, network/transport errors and indeterminate results; never present raw `UNREACHABLE` share as a blocking percentage.
+- Display control-measurement health, repeat stability, cross-vantage agreement/disagreement, sample counts and `methodology_version`.
+- Do not aggregate results from different methodology versions without an explicit version filter or comparison label.
 
 ## Public/private boundary
 
