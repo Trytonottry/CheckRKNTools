@@ -80,6 +80,24 @@ func TestAgentCapabilitiesMigrationIsAdditive(t *testing.T) {
 	}
 }
 
+func TestAgentControlChecksMigrationPersistsBoundedQualityContext(t *testing.T) {
+	for _, required := range []string{
+		"CREATE TABLE IF NOT EXISTS agent_control_checks",
+		"agent_id UUID NOT NULL REFERENCES agents(id)",
+		"observations JSONB NOT NULL",
+		"idx_agent_control_checks_agent_time",
+		"ADD COLUMN IF NOT EXISTS control_health",
+		"ADD COLUMN IF NOT EXISTS measurement_quality",
+	} {
+		if !strings.Contains(agentControlChecksMigration, required) {
+			t.Errorf("control checks migration is missing %q", required)
+		}
+	}
+	if got := len(splitMigrationStatements(agentControlChecksMigration)); got != 6 {
+		t.Fatalf("control checks migration has %d statements, want 6", got)
+	}
+}
+
 func TestBulkScanTargetListsMigrationIsVersionedAndIndexed(t *testing.T) {
 	for _, required := range []string{
 		"CREATE TABLE IF NOT EXISTS scan_target_ip_lists",

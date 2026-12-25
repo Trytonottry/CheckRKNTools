@@ -675,6 +675,10 @@ func (a *api) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "invalid_network_observation", err.Error())
 			return
 		}
+		if errors.Is(err, db.ErrInvalidControlObservation) {
+			writeError(w, http.StatusBadRequest, "invalid_control_observation", err.Error())
+			return
+		}
 		log.Printf("heartbeat persistence failed for agent %s: %v", agent.ID, err)
 		writeError(w, http.StatusInternalServerError, "heartbeat_failed", "unable to persist heartbeat")
 		return
