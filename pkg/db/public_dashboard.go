@@ -604,13 +604,49 @@ func (s *TSDBStore) PublicDashboardMethodologyQuality(ctx context.Context, from,
 	}
 	rows.Close()
 
-	reliabilityRows, err := s.pool.Query(ctx, `
+	controlRows, err := s.pool.Query(ctx, `
 		SELECT
 			COALESCE(NULLIF(r.methodology_version, ''), 'legacy') AS methodology_version,
 			COUNT(DISTINCT s.id) FILTER (WHERE s.control_health = 'healthy') AS control_healthy,
 			COUNT(DISTINCT s.id) FILTER (WHERE s.control_health = 'degraded') AS control_degraded,
 			COUNT(DISTINCT s.id) FILTER (WHERE s.control_health = 'unavailable') AS control_unavailable,
-			COUNT(DISTINCT s.id) FILTER (WHERE COALESCE(s.control_health, 'unknown') NOT IN ('healthy', 'degraded', 'unavailable')) AS control_unknown,
+			COUNT(DISTINCT s.id) FILTER (WHERE COALESCE(s.control_health, 'unknown') NOT IN ('healthy', 'degraded', 'unavailable')) AS control_unknown
+		FROM results r
+		JOIN scans s ON s.id = r.scan_id
+		WHERE r.time >= $1 AND r.time < $2
+		  AND s.agent_id IS NOT NULL
+		  AND ($3 = '' OR s.source_provider_label = $3)
+		GROUP BY 1
+	`, from, to, provider)
+	if err != nil {
+		return nil, fmt.Errorf("query public dashboard control health: %w", err)
+	}
+	for controlRows.Next() {
+		var version string
+		var item PublicDashboardMethodologyQuality
+		if err := controlRows.Scan(&version, &item.ControlHealthy, &item.ControlDegraded,
+			&item.ControlUnavailable, &item.ControlUnknown); err != nil {
+			controlRows.Close()
+			return nil, fmt.Errorf("scan public dashboard control health: %w", err)
+		}
+		if i, ok := index[version]; ok {
+			out[i].ControlHealthy = item.ControlHealthy
+			out[i].ControlDegraded = item.ControlDegraded
+			out[i].ControlUnavailable = item.ControlUnavailable
+			out[i].ControlUnknown = item.ControlUnknown
+		}
+	}
+	if err := controlRows.Err(); err != nil {
+		controlRows.Close()
+		return nil, fmt.Errorf("iterate public dashboard control health: %w", err)
+	}
+	controlRows.Close()
+
+	// Repeat stability is sampled over the latest 24 hours to keep JSONB
+	// inspection bounded even when the dashboard date filter spans a year.
+	repeatRows, err := s.pool.Query(ctx, `
+		SELECT
+			COALESCE(NULLIF(r.methodology_version, ''), 'legacy') AS methodology_version,
 			COUNT(*) FILTER (WHERE repeated.has_repeats) AS repeated_measurements,
 			COUNT(*) FILTER (WHERE repeated.has_repeats AND r.verdict NOT IN ('UNSTABLE', 'INDETERMINATE') AND COALESCE(s.measurement_quality, '') <> 'potentially_unreliable') AS repeat_stable,
 			COUNT(*) FILTER (WHERE repeated.has_repeats AND r.verdict = 'UNSTABLE') AS repeat_unstable,
@@ -629,39 +665,34 @@ func (s *TSDBStore) PublicDashboardMethodologyQuality(ctx context.Context, from,
 				  END
 			) AS has_repeats
 		) repeated
-		WHERE r.time >= $1 AND r.time < $2
+		WHERE r.time >= NOW() - INTERVAL '24 hours'
+		  AND r.time < NOW()
 		  AND s.agent_id IS NOT NULL
-		  AND ($3 = '' OR s.source_provider_label = $3)
 		GROUP BY 1
-	`, from, to, provider)
+	`)
 	if err != nil {
-		return nil, fmt.Errorf("query public dashboard control and repeat quality: %w", err)
+		return nil, fmt.Errorf("query public dashboard repeat stability: %w", err)
 	}
-	for reliabilityRows.Next() {
+	for repeatRows.Next() {
 		var version string
 		var item PublicDashboardMethodologyQuality
-		if err := reliabilityRows.Scan(&version, &item.ControlHealthy, &item.ControlDegraded,
-			&item.ControlUnavailable, &item.ControlUnknown, &item.RepeatedMeasurements,
-			&item.RepeatStable, &item.RepeatUnstable, &item.RepeatIndeterminate); err != nil {
-			reliabilityRows.Close()
-			return nil, fmt.Errorf("scan public dashboard control and repeat quality: %w", err)
+		if err := repeatRows.Scan(&version, &item.RepeatedMeasurements, &item.RepeatStable,
+			&item.RepeatUnstable, &item.RepeatIndeterminate); err != nil {
+			repeatRows.Close()
+			return nil, fmt.Errorf("scan public dashboard repeat stability: %w", err)
 		}
 		if i, ok := index[version]; ok {
-			out[i].ControlHealthy = item.ControlHealthy
-			out[i].ControlDegraded = item.ControlDegraded
-			out[i].ControlUnavailable = item.ControlUnavailable
-			out[i].ControlUnknown = item.ControlUnknown
 			out[i].RepeatedMeasurements = item.RepeatedMeasurements
 			out[i].RepeatStable = item.RepeatStable
 			out[i].RepeatUnstable = item.RepeatUnstable
 			out[i].RepeatIndeterminate = item.RepeatIndeterminate
 		}
 	}
-	if err := reliabilityRows.Err(); err != nil {
-		reliabilityRows.Close()
-		return nil, fmt.Errorf("iterate public dashboard control and repeat quality: %w", err)
+	if err := repeatRows.Err(); err != nil {
+		repeatRows.Close()
+		return nil, fmt.Errorf("iterate public dashboard repeat stability: %w", err)
 	}
-	reliabilityRows.Close()
+	repeatRows.Close()
 
 	vantageRows, err := s.pool.Query(ctx, `
 		SELECT methodology_version, COUNT(*), COALESCE(SUM(vantages), 0),
