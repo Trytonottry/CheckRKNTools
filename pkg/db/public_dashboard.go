@@ -52,7 +52,7 @@ func (s *TSDBStore) PublicOverview(ctx context.Context) (PublicDashboardOverview
 			(SELECT COUNT(*)
 			 FROM results r JOIN scans s ON s.id = r.scan_id
 			 WHERE r.time > NOW() - INTERVAL '24 hours'
-			   AND r.verdict IN ('SNI_BLOCK_SUSPECTED', 'TLS_FINGERPRINT_SUSPECTED', 'TLS_BLOCK_SUSPECTED', 'HTTP_BLOCKPAGE') AND s.agent_id IS NOT NULL),
+			   AND r.verdict IN ('SNI_BLOCK_SUSPECTED', 'TLS_FINGERPRINT_SUSPECTED', 'TLS_BLOCK_SUSPECTED', 'HTTP_BLOCKPAGE') AND COALESCE(s.measurement_quality, '') <> 'potentially_unreliable' AND s.agent_id IS NOT NULL),
 			COALESCE((SELECT MAX(time) FROM scans WHERE agent_id IS NOT NULL), NOW())
 	`).Scan(&out.ScansTotal, &out.ResultsTotal, &out.ActiveAgents,
 		&out.CompletedJobs24h, &out.Anomalies24h, &out.UpdatedAt)
@@ -68,7 +68,7 @@ func (s *TSDBStore) PublicTimeseries(ctx context.Context, since time.Time, bucke
 	rows, err := s.pool.Query(ctx, `
 		SELECT time_bucket($1::interval, r.time) AS bucket,
 		       COUNT(*) AS results,
-		       COUNT(*) FILTER (WHERE r.verdict IN ('SNI_BLOCK_SUSPECTED', 'TLS_FINGERPRINT_SUSPECTED', 'TLS_BLOCK_SUSPECTED', 'HTTP_BLOCKPAGE')) AS anomalies
+		       COUNT(*) FILTER (WHERE r.verdict IN ('SNI_BLOCK_SUSPECTED', 'TLS_FINGERPRINT_SUSPECTED', 'TLS_BLOCK_SUSPECTED', 'HTTP_BLOCKPAGE') AND COALESCE(s.measurement_quality, '') <> 'potentially_unreliable') AS anomalies
 		FROM results r
 		JOIN scans s ON s.id = r.scan_id
 		WHERE r.time >= $2
@@ -252,7 +252,7 @@ func (s *TSDBStore) PublicDashboardHeatmap(ctx context.Context, from, to time.Ti
 			SELECT EXTRACT(DOW FROM r.time AT TIME ZONE 'UTC')::int AS weekday,
 			       EXTRACT(HOUR FROM r.time AT TIME ZONE 'UTC')::int AS hour,
 			       COUNT(*) AS results,
-			       COUNT(*) FILTER (WHERE r.verdict IN ('SNI_BLOCK_SUSPECTED', 'TLS_FINGERPRINT_SUSPECTED', 'TLS_BLOCK_SUSPECTED', 'HTTP_BLOCKPAGE')) AS anomalies
+			       COUNT(*) FILTER (WHERE r.verdict IN ('SNI_BLOCK_SUSPECTED', 'TLS_FINGERPRINT_SUSPECTED', 'TLS_BLOCK_SUSPECTED', 'HTTP_BLOCKPAGE') AND COALESCE(s.measurement_quality, '') <> 'potentially_unreliable') AS anomalies
 			FROM results r
 			JOIN scans s ON s.id = r.scan_id
 			WHERE r.time >= $1 AND r.time < $2
@@ -290,7 +290,7 @@ func (s *TSDBStore) PublicDashboardProviderAnomalies(ctx context.Context, from, 
 		WITH provider_totals AS (
 			SELECT s.source_provider_label AS provider,
 			       COUNT(*) AS measurements,
-			       COUNT(*) FILTER (WHERE r.verdict IN ('SNI_BLOCK_SUSPECTED', 'TLS_FINGERPRINT_SUSPECTED', 'TLS_BLOCK_SUSPECTED', 'HTTP_BLOCKPAGE')) AS anomalies
+			       COUNT(*) FILTER (WHERE r.verdict IN ('SNI_BLOCK_SUSPECTED', 'TLS_FINGERPRINT_SUSPECTED', 'TLS_BLOCK_SUSPECTED', 'HTTP_BLOCKPAGE') AND COALESCE(s.measurement_quality, '') <> 'potentially_unreliable') AS anomalies
 			FROM results r
 			JOIN scans s ON s.id = r.scan_id
 			WHERE r.time >= $1 AND r.time < $2
@@ -306,7 +306,7 @@ func (s *TSDBStore) PublicDashboardProviderAnomalies(ctx context.Context, from, 
 			WHERE r.time >= $1 AND r.time < $2
 			  AND s.agent_id IS NOT NULL
 			  AND s.source_provider_label <> ''
-			  AND r.verdict IN ('SNI_BLOCK_SUSPECTED', 'TLS_FINGERPRINT_SUSPECTED', 'TLS_BLOCK_SUSPECTED', 'HTTP_BLOCKPAGE')
+			  AND r.verdict IN ('SNI_BLOCK_SUSPECTED', 'TLS_FINGERPRINT_SUSPECTED', 'TLS_BLOCK_SUSPECTED', 'HTTP_BLOCKPAGE') AND COALESCE(s.measurement_quality, '') <> 'potentially_unreliable'
 			  AND ($3 = '' OR s.source_provider_label = $3)
 			GROUP BY s.source_provider_label, r.verdict
 		),
@@ -391,7 +391,7 @@ func (s *TSDBStore) PublicDashboardAnalytics(ctx context.Context, from, to time.
 		measurements AS (
 			SELECT time_bucket($1::interval, r.time) AS bucket,
 			       COUNT(*) AS results,
-			       COUNT(*) FILTER (WHERE r.verdict IN ('SNI_BLOCK_SUSPECTED', 'TLS_FINGERPRINT_SUSPECTED', 'TLS_BLOCK_SUSPECTED', 'HTTP_BLOCKPAGE')) AS anomalies
+			       COUNT(*) FILTER (WHERE r.verdict IN ('SNI_BLOCK_SUSPECTED', 'TLS_FINGERPRINT_SUSPECTED', 'TLS_BLOCK_SUSPECTED', 'HTTP_BLOCKPAGE') AND COALESCE(s.measurement_quality, '') <> 'potentially_unreliable') AS anomalies
 			FROM results r
 			JOIN scans s ON s.id = r.scan_id
 			WHERE r.time >= $2 AND r.time < $3
@@ -567,7 +567,7 @@ func (s *TSDBStore) PublicDashboardMethodologyQuality(ctx context.Context, from,
 		SELECT
 			COALESCE(NULLIF(r.methodology_version, ''), 'legacy') AS methodology_version,
 			COUNT(*) AS measurements,
-			COUNT(*) FILTER (WHERE r.verdict IN ('SNI_BLOCK_SUSPECTED', 'TLS_FINGERPRINT_SUSPECTED', 'TLS_BLOCK_SUSPECTED', 'HTTP_BLOCKPAGE')) AS suspected,
+			COUNT(*) FILTER (WHERE r.verdict IN ('SNI_BLOCK_SUSPECTED', 'TLS_FINGERPRINT_SUSPECTED', 'TLS_BLOCK_SUSPECTED', 'HTTP_BLOCKPAGE') AND COALESCE(s.measurement_quality, '') <> 'potentially_unreliable') AS suspected,
 			COUNT(*) FILTER (
 				WHERE COALESCE(s.measurement_quality, '') <> 'potentially_unreliable'
 				  AND COALESCE(r.verdict, '') NOT IN ('SNI_BLOCK_SUSPECTED', 'TLS_FINGERPRINT_SUSPECTED', 'TLS_BLOCK_SUSPECTED', 'HTTP_BLOCKPAGE', 'INDETERMINATE', 'UNSTABLE', 'PORT_CLOSED', 'OK')
