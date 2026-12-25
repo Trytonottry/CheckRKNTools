@@ -114,6 +114,44 @@ The execution order above supersedes the historical Stage numbers for prioritiza
 - Verify completed foundations and close acceptance gaps instead of rebuilding them.
 - Do not start ML, orchestration, broad probe expansion or automatic diagnostics while measurement quality, dispatch and recovery remain unaccepted.
 
+### Release and versioning policy
+
+Every completed top-level item in the **Immediate execution queue** produces exactly one Git tag and one GitHub Release. A release represents an accepted deliverable, not merely merged code or a collection of commits.
+
+- Use Semantic Versioning: `MAJOR.MINOR.PATCH`. Increment **MINOR** for a completed roadmap workstream that adds or materially changes product capability; **PATCH** for backward-compatible fixes and maintenance releases between workstream milestones; **MAJOR** only for an intentional incompatible public/API/data-contract change.
+- Use a plain immutable tag such as `v0.4.0`. The GitHub Release title names the roadmap item (for example, `Methodology v2`); the release body records its execution-order number and roadmap link. Do not encode roadmap labels into the SemVer tag.
+- Assign the actual version only when the item is accepted, based on the latest published release. Do not pre-allocate versions or create placeholder tags.
+- Create the tag on the exact commit that passed acceptance and is intended for release. Never move or reuse a published tag. If a release must be corrected, publish a new patch version.
+- Each release must include: scope and user-visible changes; linked roadmap item and Issues; migration/configuration/compatibility notes; security and authorization implications; tests and production acceptance evidence; known limitations; upgrade and rollback notes; supported artifact/platform matrix where applicable.
+- Update `CHANGELOG.md` (or the repository's established changelog location) as part of the same delivery. Keep release notes and changelog consistent.
+- A roadmap item may contain multiple Issues and implementation PRs, but they do not each create a separate milestone release. Split a roadmap item into separately releasable deliverables only by explicitly updating the roadmap and defining independent acceptance criteria first.
+- Documentation-only roadmap maintenance (including this PR) does not count as completion of a product workstream and does not create a product release.
+- An acceptance/operations-only roadmap item still gets a GitHub Release if it is a top-level queue item; clearly label it as an acceptance milestone and do not imply that new binaries were produced when they were not.
+- Do not mark an item complete or start the next item until its acceptance evidence is recorded, the changelog is updated, and its tag and GitHub Release are published.
+
+The mapping below is intentionally version-neutral until each item is accepted. Release versions are assigned sequentially at release time.
+
+| Execution order | Roadmap item | Release title | Tag / status |
+|---:|---|---|---|
+| 0 | Production baseline and acceptance | Production baseline acceptance | Pending |
+| 1 | Methodology v2 | Methodology v2 | Pending |
+| 2 | Shared dispatch | Shared dispatch | Pending |
+| 3 | Progress telemetry and Watchdog | Agent telemetry and Watchdog | Pending |
+| 4 | Recovery and production operations | Recovery and operations | Pending |
+| 5 | ARM/performance | ARM performance | Pending |
+| 6 | Operator portal | Operator portal and analytics | Pending |
+| 7 | Observation contract completion | Observation contract completion | Pending |
+| 8 | Research foundations | Dataset ingestion and provenance audit | Pending |
+| 9 | Remaining DNS analysis | DNS analysis | Pending |
+| 10 | Probe expansion | Controlled probe expansion | Pending |
+| 11 | Protocol analysis | Protocol analysis | Pending |
+| 12 | Controlled stream measurement | Controlled stream measurement | Pending |
+| 13 | Dataset correlation and research analytics | Research analytics | Pending |
+| 14 | Traceroute diagnostics | Traceroute diagnostics | Pending |
+| 15 | Processing/Parquet/ML | Data processing and ML foundations | Pending |
+| 16 | Authorized service inspection | Authorized service inspection | Pending |
+| 17 | Orchestration evaluation | Orchestration evaluation | Pending |
+
 Stages may be split into small releases. Do not start a downstream stage while its data-contract or safety prerequisites are missing.
 
 ## 5. Stage 0 — Production acceptance of the existing platform
