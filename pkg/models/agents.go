@@ -102,12 +102,23 @@ func (c *ControlCheckReport) Validate() error {
 	default:
 		return fmt.Errorf("unknown control check status %q", c.Status)
 	}
+	endpointHealth := make(map[string]bool, c.ConfiguredEndpoints)
+	endpointFamilies := make(map[string]map[string]bool, c.ConfiguredEndpoints)
 	for i, o := range c.Observations {
 		if strings.TrimSpace(o.Endpoint) == "" || len(o.Endpoint) > 253 ||
 			strings.TrimSpace(o.Hostname) == "" || len(o.Hostname) > 253 ||
+			!strings.EqualFold(o.Endpoint, o.Hostname) ||
 			o.Resolver == "" || len(o.Resolver) > 80 || o.ObservedAt.IsZero() {
 			return fmt.Errorf("control observation %d has incomplete identity metadata", i)
 		}
+		if endpointFamilies[o.Endpoint] == nil {
+			endpointFamilies[o.Endpoint] = make(map[string]bool, 2)
+		}
+		if endpointFamilies[o.Endpoint][o.AddressFamily] {
+			return fmt.Errorf("control observation %d duplicates endpoint address family", i)
+		}
+		endpointFamilies[o.Endpoint][o.AddressFamily] = true
+		endpointHealth[o.Endpoint] = endpointHealth[o.Endpoint] || o.TLSSuccess
 		if o.Address != "" {
 			ip := net.ParseIP(o.Address)
 			if ip == nil || (o.AddressFamily != "ipv4" && o.AddressFamily != "ipv6") ||
@@ -138,6 +149,18 @@ func (c *ControlCheckReport) Validate() error {
 		if !o.TLSSuccess && o.TCPSuccess && (o.TLSErrorType == "" || o.TLSErrorCode == "" || o.TLSErrorStage == "" || o.TLSErrorDetail == "") {
 			return fmt.Errorf("control observation %d has incomplete TLS failure metadata", i)
 		}
+	}
+	if len(endpointHealth) != c.ConfiguredEndpoints {
+		return fmt.Errorf("control check contains %d unique endpoints, want %d", len(endpointHealth), c.ConfiguredEndpoints)
+	}
+	actualHealthy := 0
+	for _, healthy := range endpointHealth {
+		if healthy {
+			actualHealthy++
+		}
+	}
+	if actualHealthy != c.HealthyEndpoints {
+		return fmt.Errorf("control check healthy endpoint count is %d, observations show %d", c.HealthyEndpoints, actualHealthy)
 	}
 	return nil
 }
