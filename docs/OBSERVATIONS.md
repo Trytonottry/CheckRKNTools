@@ -152,3 +152,9 @@ On SIGINT/SIGTERM the scanner stops issuing probes, writes no partial report, an
 The `-jsonl` journal holds every finished probe, and re-running with the same journal resumes. A probe that is
 already running finishes on its own timeout. Under the agent, cancellation is handled by the process-group kill
 in `agent/process_linux.go`.
+
+## Public dashboard interpretation
+
+The public dashboard's suspected-outcome rate is not a confirmed blocking rate. Its numerator is restricted to the explicit suspected verdict set; generic non-`OK` outcomes are not counted as suspected blocks. Network errors, indeterminate outcomes, potentially unreliable measurement vantage points and closed ports are exposed as separate aggregate categories.
+
+The methodology-quality table groups these categories by the persisted `results.methodology_version` (empty legacy values are labeled `legacy`). General volume/provider charts are explicitly labeled as all-version aggregates; cross-vantage comparisons are grouped by methodology version and compatible measurement profile. The public API returns aggregate data only.
