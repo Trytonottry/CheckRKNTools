@@ -1,4 +1,3 @@
-
 name: Release
 
 on:
@@ -55,7 +54,7 @@ jobs:
     name: Build and validate release archives
     needs: ci
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     steps:
       - name: Checkout tagged source
@@ -75,7 +74,7 @@ jobs:
           go mod download
           go mod verify
 
-      - name: Build Server and Agent archives
+      - name: Build Linux Server and Agent archives
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -90,44 +89,28 @@ jobs:
 
             SERVER_DIR="checkrntools_${VERSION}_server_linux_${ARCH}"
             AGENT_DIR="checkrntools_${VERSION}_agent_linux_${ARCH}"
-
             SERVER_OUT="dist/$SERVER_DIR"
             AGENT_OUT="dist/$AGENT_DIR"
 
             mkdir -p "$SERVER_OUT" "$AGENT_OUT"
-
             LDFLAGS="-s -w"
 
-            # Server binary
-            go build -mod=readonly -trimpath \
-              -ldflags="$LDFLAGS" \
-              -o "$SERVER_OUT/checkrkn-server" \
-              ./server
+            go build -mod=readonly -trimpath -ldflags="$LDFLAGS" \
+              -o "$SERVER_OUT/checkrkn-server" ./server
+            go build -mod=readonly -trimpath -ldflags="$LDFLAGS" \
+              -o "$AGENT_OUT/checkrkn-agent" ./agent
+            go build -mod=readonly -trimpath -ldflags="$LDFLAGS" \
+              -o "$AGENT_OUT/ip_checker" .
 
-            # Agent and scanner binaries
-            go build -mod=readonly -trimpath \
-              -ldflags="$LDFLAGS" \
-              -o "$AGENT_OUT/checkrkn-agent" \
-              ./agent
-
-            go build -mod=readonly -trimpath \
-              -ldflags="$LDFLAGS" \
-              -o "$AGENT_OUT/ip_checker" \
-              .
-
-            # Common documentation
             for OUT in "$SERVER_OUT" "$AGENT_OUT"; do
               install -m 0644 README.md LICENSE "$OUT/"
             done
 
-            # Role-specific configuration and systemd units
             install -m 0644 config.example.yaml "$SERVER_OUT/"
             install -m 0644 deploy/checkrkn-server.service "$SERVER_OUT/"
-
             install -m 0644 deploy/agent-config.example.yaml "$AGENT_OUT/agent-config.example.yaml"
             install -m 0644 deploy/checkrkn-agent.service "$AGENT_OUT/"
 
-            # Validate binaries before packaging
             for BIN in "$SERVER_OUT/checkrkn-server" \
                        "$AGENT_OUT/checkrkn-agent" \
                        "$AGENT_OUT/ip_checker"; do
@@ -136,50 +119,125 @@ jobs:
               file "$BIN"
             done
 
-            # Create archives in dist/
             tar -C dist -czf "dist/${SERVER_DIR}.tar.gz" "$SERVER_DIR"
             tar -C dist -czf "dist/${AGENT_DIR}.tar.gz" "$AGENT_DIR"
           done
 
-          # Generate checksums for all four archives
-          cd dist
-          archives=(./*.tar.gz)
-          test "${#archives[@]}" -eq 4
-          sha256sum "${archives[@]}" > SHA256SUMS
+      - name: Build Windows amd64 Agent archive
+        shell: bash
+        run: |
+          set -Eeuo pipefail
 
-      - name: Validate release archives
+          VERSION="${GITHUB_REF_NAME#v}"
+          OUT="dist/checkrntools_${VERSION}_agent_windows_amd64"
+          mkdir -p "$OUT"
+
+          export GOOS=windows
+          export GOARCH=amd64
+          export CGO_ENABLED=0
+
+          go build -mod=readonly -trimpath -ldflags="-s -w" \
+            -o "$OUT/checkrkn-agent.exe" ./agent
+          go build -mod=readonly -trimpath -ldflags="-s -w" \
+            -o "$OUT/ip_checker.exe" .
+
+          install -m 0644 README.md LICENSE "$OUT/"
+          install -m 0644 deploy/agent-config.example.yaml "$OUT/agent-config.example.yaml"
+
+          for BIN in "$OUT/checkrkn-agent.exe" "$OUT/ip_checker.exe"; do
+            test -s "$BIN"
+            magic="$(od -An -tx1 -N2 "$BIN" | tr -d ' \n')"
+            test "$magic" = "4d5a"
+            file "$BIN" | grep -q 'PE32+'
+          done
+
+          (cd dist && zip -qr "${OUT##*/}.zip" "${OUT##*/}")
+
+      - name: Build OpenWrt Agent archives
         shell: bash
         run: |
           set -Eeuo pipefail
 
           VERSION="${GITHUB_REF_NAME#v}"
 
+          while IFS=' ' read -r TARGET GOARCH GOARM GOMIPS; do
+            [[ -n "$TARGET" ]] || continue
+
+            OUT="dist/checkrntools_${VERSION}_agent_openwrt_${TARGET}"
+            mkdir -p "$OUT"
+
+            export GOOS=linux
+            export GOARCH
+            export GOARM
+            export GOMIPS
+            export CGO_ENABLED=0
+
+            go build -mod=readonly -trimpath -ldflags="-s -w" \
+              -o "$OUT/checkrkn-agent" ./agent
+            go build -mod=readonly -trimpath -ldflags="-s -w" \
+              -o "$OUT/ip_checker" .
+
+            install -m 0644 README.md LICENSE "$OUT/"
+            install -m 0644 deploy/agent-config.example.yaml "$OUT/agent-config.example.yaml"
+
+            chmod 0755 "$OUT/checkrkn-agent" "$OUT/ip_checker"
+            file "$OUT/checkrkn-agent" "$OUT/ip_checker"
+
+            tar -C dist -czf "${OUT}.tar.gz" "${OUT##*/}"
+          done <<'TARGETS'
+          x86-64 amd64 "" ""
+          aarch64 arm64 "" ""
+          armv7 arm 7 ""
+          mipsel-24kc mipsle "" softfloat
+          mips-24kc mips "" softfloat
+          TARGETS
+
+      - name: Validate release archives and checksums
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          VERSION="${GITHUB_REF_NAME#v}"
           expected=(
             "dist/checkrntools_${VERSION}_server_linux_amd64.tar.gz"
             "dist/checkrntools_${VERSION}_server_linux_arm64.tar.gz"
             "dist/checkrntools_${VERSION}_agent_linux_amd64.tar.gz"
             "dist/checkrntools_${VERSION}_agent_linux_arm64.tar.gz"
+            "dist/checkrntools_${VERSION}_agent_windows_amd64.zip"
+            "dist/checkrntools_${VERSION}_agent_openwrt_x86-64.tar.gz"
+            "dist/checkrntools_${VERSION}_agent_openwrt_aarch64.tar.gz"
+            "dist/checkrntools_${VERSION}_agent_openwrt_armv7.tar.gz"
+            "dist/checkrntools_${VERSION}_agent_openwrt_mipsel-24kc.tar.gz"
+            "dist/checkrntools_${VERSION}_agent_openwrt_mips-24kc.tar.gz"
           )
 
           for archive in "${expected[@]}"; do
             test -s "$archive"
-            tar -tzf "$archive" >/dev/null
-
             tmp="$(mktemp -d)"
-            trap 'rm -rf "$tmp"' EXIT
-
-            tar -xzf "$archive" -C "$tmp"
+            case "$archive" in
+              *.zip)
+                unzip -t "$archive"
+                unzip -q "$archive" -d "$tmp"
+                ;;
+              *.tar.gz)
+                tar -tzf "$archive" >/dev/null
+                tar -xzf "$archive" -C "$tmp"
+                ;;
+              *)
+                echo "Unsupported archive: $archive"
+                exit 1
+                ;;
+            esac
 
             case "$archive" in
               *_server_*)
                 binaries=(checkrkn-server)
                 ;;
-              *_agent_*)
-                binaries=(checkrkn-agent ip_checker)
+              *_windows_*)
+                binaries=(checkrkn-agent.exe ip_checker.exe)
                 ;;
               *)
-                echo "Unknown archive: $archive"
-                exit 1
+                binaries=(checkrkn-agent ip_checker)
                 ;;
             esac
 
@@ -188,15 +246,36 @@ jobs:
               test "${#matches[@]}" -eq 1
               test -s "${matches[0]}"
 
-              magic="$(od -An -tx1 -N4 "${matches[0]}" | tr -d ' \n')"
-              test "$magic" = "7f454c46"
+              case "$archive" in
+                *_windows_*)
+                  magic="$(od -An -tx1 -N2 "${matches[0]}" | tr -d ' \n')"
+                  test "$magic" = "4d5a"
+                  file "${matches[0]}" | grep -q 'PE32+'
+                  ;;
+                *)
+                  magic="$(od -An -tx1 -N4 "${matches[0]}" | tr -d ' \n')"
+                  test "$magic" = "7f454c46"
+                  file "${matches[0]}" | grep -q 'ELF'
+                  ;;
+              esac
 
               case "$archive" in
-                *_amd64.tar.gz)
+                *_linux_amd64.tar.gz|*_openwrt_x86-64.tar.gz)
                   file "${matches[0]}" | grep -q 'x86-64'
                   ;;
-                *_arm64.tar.gz)
+                *_linux_arm64.tar.gz|*_openwrt_aarch64.tar.gz)
                   file "${matches[0]}" | grep -q 'ARM aarch64'
+                  ;;
+                *_openwrt_armv7.tar.gz)
+                  file "${matches[0]}" | grep -q 'ARM'
+                  ;;
+                *_openwrt_mipsel-24kc.tar.gz)
+                  readelf -h "${matches[0]}" | grep -q '2.s complement, little endian'
+                  readelf -h "${matches[0]}" | grep -q 'MIPS'
+                  ;;
+                *_openwrt_mips-24kc.tar.gz)
+                  readelf -h "${matches[0]}" | grep -q '2.s complement, big endian'
+                  readelf -h "${matches[0]}" | grep -q 'MIPS'
                   ;;
               esac
             done
@@ -208,16 +287,17 @@ jobs:
                 ;;
               *_agent_*)
                 test -s "$tmp"/*/agent-config.example.yaml
-                test -s "$tmp"/*/checkrkn-agent.service
                 ;;
             esac
 
             rm -rf "$tmp"
-            trap - EXIT
           done
 
-          # Verify checksums
-          (cd dist && sha256sum --check SHA256SUMS)
+          cd dist
+          archives=(./*.tar.gz ./*.zip)
+          test "${#archives[@]}" -eq 10
+          sha256sum "${archives[@]}" > SHA256SUMS
+          sha256sum --check SHA256SUMS
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
@@ -225,6 +305,7 @@ jobs:
           name: checkrntools-${{ github.ref_name }}
           path: |
             dist/*.tar.gz
+            dist/*.zip
             dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 14
@@ -259,4 +340,5 @@ jobs:
           fail_on_unmatched_files: true
           files: |
             dist/*.tar.gz
+            dist/*.zip
             dist/SHA256SUMS
