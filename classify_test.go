@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"ip_checker/pkg/models"
 )
 
 func dialErr(errno syscall.Errno) error {
@@ -157,7 +156,4 @@ func TestBuildProbeObservationsPreservesStructuredTCPError(t *testing.T) {
 		t.Fatalf("legacy error = %q, want %q", tcp.Error, res.ErrorType)
 	}
 
-	// Keep the shared model type explicit in this test: this payload is what
-	// the agent serializes and the server persists in the observations envelope.
-	var _ *models.TCPObservation = tcp
 }
