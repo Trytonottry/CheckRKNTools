@@ -60,9 +60,9 @@ type DPIAnalysis struct {
 	UTLSSuccess           bool   `json:"utls_success"`
 	StdTLSSuccess         bool   `json:"std_tls_success"`
 	StdTLSNoSNISuccess    bool   `json:"std_tls_no_sni_success"`
-	TLSClientBehaviorDiff bool   `json:"tls_client_behavior_diff"`
-	SNIBehaviorDiff       bool   `json:"sni_behavior_diff"`
-	AllHandshakesFailed   bool   `json:"all_handshakes_failed"`
+	TLSClientBehaviorDiff bool                   `json:"tls_client_behavior_diff"`
+	SNIBehaviorDiff       bool                   `json:"sni_behavior_diff"`
+	AllHandshakesFailed   bool                   `json:"all_handshakes_failed"`
 	ControlSNIOutcome     string `json:"control_sni_outcome,omitempty"`
 	ChromeOutcome         string `json:"chrome_outcome,omitempty"`
 	StdOutcome            string `json:"std_outcome,omitempty"`
