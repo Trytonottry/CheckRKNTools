@@ -19,3 +19,8 @@ The strategic roadmap is maintained in [../ROADMAP.md](../ROADMAP.md). This dire
 - Mark work complete only after implementation, tests, documentation and any required operator acceptance.
 - Record architecture decisions in docs/adr/ only when a concrete decision has been made.
 - Do not turn proposed values (for example, 5,000 targets per ARM job) into defaults before benchmarking.
+- Every completed top-level item in the strategic execution queue receives one immutable SemVer Git tag and one GitHub Release; assign the version only after acceptance.
+- A workstream can contain multiple Issues and PRs; do not create a release for each subtask or intermediate merge.
+- Before release, update the changelog and record tests, production acceptance evidence, compatibility/migration notes, limitations and rollback guidance.
+- Do not begin the next top-level workstream until the current item's acceptance, changelog, tag and GitHub Release are complete.
+- Roadmap/documentation maintenance PRs do not count as product milestones and do not trigger product releases.
