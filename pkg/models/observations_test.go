@@ -364,6 +364,7 @@ func TestProbeResultValidateWithValidObservations(t *testing.T) {
 	}
 }
 
+// Structured error metadata must survive the JSON envelope used by agent reports.
 func TestTCPObservationStructuredErrorJSONRoundtrip(t *testing.T) {
 	want := TCPObservation{
 		Destination: "192.0.2.10:443",
