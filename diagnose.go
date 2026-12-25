@@ -71,11 +71,11 @@ func responded(o string) bool {
 }
 
 type handshakeResult struct {
-	Outcome      string
-	Attempts     int
-	Version      string
-	CipherSuite  string
-	ALPN         string
+	Outcome     string
+	Attempts    int
+	Version     string
+	CipherSuite string
+	ALPN        string
 	DurationMs  float64
 
 	ErrorType   string
