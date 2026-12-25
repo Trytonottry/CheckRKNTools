@@ -10,11 +10,21 @@ Move from scheduler fan-out that materializes a large queue for every eligible a
 
 This is an evolution of the existing outbound pull model, not a replacement for it.
 
-## 2. Current behavior and observed limitation
+## 2. Current behavior and initial source audit
 
-The current scheduler creates batches for eligible agents. This is straightforward and preserves agent pinning, but it can materialize thousands of queued jobs per agent before actual throughput is known. Queue ownership is coupled to the agent selected at scheduling time.
+The current scheduler creates batches for eligible agents and calls `CreateScanJobsForAgents`, inserting one copy of each batch per active eligible agent. This can materialize thousands of queued jobs per agent before actual throughput is known.
 
-Before changing implementation, verify the current schema, claim path, lease/fencing semantics and manual assignment behavior against source and tests. Do not assume that a new queue table is required.
+The existing code already contains most of the primitives needed for a shared queue:
+
+- `scan_jobs.target_agent_id` is nullable; NULL means the job is not pinned to one agent.
+- `ClaimNextScanJob` already considers jobs where `target_agent_id IS NULL OR target_agent_id = agentID`.
+- Claim uses a transaction and `FOR UPDATE SKIP LOCKED`, filters by advertised probe capabilities, and assigns the lease to `assigned_agent_id`.
+- A per-agent advisory transaction lock and active-lease check currently enforce one active job per agent.
+- `attempt_count`, `lease_expires_at` and the current attempt number already provide retry/lease/fencing primitives.
+- `CreateScanJob` already accepts an empty target-agent ID, while the scheduler's `CreateScanJobsForAgents` is the current fan-out point.
+- The current unique schedule index only covers rows with non-NULL `target_agent_id`. Shared scheduled jobs will need an explicit idempotency strategy for NULL-pinned rows; otherwise repeated scheduler passes can insert duplicates.
+
+This means the first implementation should investigate reusing the existing `scan_jobs` table and claim path. Do not create a second queue table or a separate logical-work entity unless source/test review identifies a concrete correctness or scaling gap. Verify all of the above against the exact target commit and integration tests before changing code.
 
 ## 3. Target dispatch model
 
@@ -32,7 +42,7 @@ Before changing implementation, verify the current schema, claim path, lease/fen
 
 ### Logical work and execution attempts
 
-The design should distinguish the logical unit of work from an individual execution attempt/lease. A retry is another fenced attempt of the same logical work, not an unrelated duplicate. Define stable identifiers and uniqueness/idempotency rules before changing persistence.
+The existing `scan_jobs` row may already serve as the logical work item, with `attempt_count` and the lease fields representing successive execution attempts. Prefer that existing model if it satisfies the required invariants. A retry must remain another fenced attempt of the same job, not an unrelated duplicate. Define stable schedule keys and uniqueness/idempotency rules before changing persistence.
 
 ### Required state transitions
 
@@ -114,10 +124,10 @@ Container packaging is a deployment convenience, not an authorization mechanism.
 
 ## 9. Delivery sequence
 
-1. **Design first (#31):** inspect current source/schema and document state machine, claim contract, fairness, compatibility and migration.
-2. **Shared-queue MVP:** implement atomic claim and logical-work/attempt semantics behind a feature flag; retain pinned jobs.
-3. **Agent pull behavior:** claim only when a local execution slot is free; default one in-flight job.
-4. **Scheduler migration:** enqueue bounded logical work once, rather than cloning every batch for every agent.
+1. **Design first (#31):** finish the source/schema/test audit and document the smallest safe migration. Confirm whether the existing nullable `target_agent_id`, claim query and lease model are sufficient.
+2. **Shared-queue MVP:** likely change the scheduler to insert one NULL-pinned job per batch, add idempotency for unpinned schedule keys, and reuse the existing atomic claim path. Retain pinned jobs.
+3. **Agent pull behavior:** preserve the current one-in-flight-job behavior as the default; add configurable bounded concurrency only as a separate measured increment.
+4. **Scheduler migration:** stop cloning every batch for every agent; enqueue each logical batch once.
 5. **Operational acceptance:** test simultaneous claims, agent loss, server restart, stale completion, retries, cancellation and mixed-version rollout.
 6. **Capacity tuning:** benchmark per-agent concurrency and hardware profiles before enabling adaptive behavior.
 
