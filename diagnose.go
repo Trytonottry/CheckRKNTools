@@ -97,15 +97,19 @@ func handshakeOnce(ip string, port int, sni string, chrome bool, timeout time.Du
 	}
 	defer conn.Close()
 
-	var state tls.ConnectionState
+	var version uint16
+	var cipherSuite uint16
+	var negotiatedProtocol string
 	if chrome {
 		client := utls.UClient(conn, &utls.Config{ServerName: sni, InsecureSkipVerify: true}, utls.HelloChrome_120)
 		err = client.Handshake()
-		state = client.ConnectionState()
+		state := client.ConnectionState()
+		version, cipherSuite, negotiatedProtocol = state.Version, state.CipherSuite, state.NegotiatedProtocol
 	} else {
 		client := tls.Client(conn, &tls.Config{ServerName: sni, InsecureSkipVerify: true})
 		err = client.Handshake()
-		state = client.ConnectionState()
+		state := client.ConnectionState()
+		version, cipherSuite, negotiatedProtocol = state.Version, state.CipherSuite, state.NegotiatedProtocol
 	}
 	result := handshakeResult{
 		Outcome: classifyHandshake(err), Attempts: 1,
@@ -117,9 +121,9 @@ func handshakeOnce(ip string, port int, sni string, chrome bool, timeout time.Du
 		result.ErrorStage, result.ErrorDetail = "TLS_HANDSHAKE", classification.Detail
 		return result
 	}
-	result.Version = tls.VersionName(state.Version)
-	result.CipherSuite = tls.CipherSuiteName(state.CipherSuite)
-	result.ALPN = state.NegotiatedProtocol
+	result.Version = tls.VersionName(version)
+	result.CipherSuite = tls.CipherSuiteName(cipherSuite)
+	result.ALPN = negotiatedProtocol
 	return result
 }
 
