@@ -381,6 +381,13 @@ func (b *Bot) cmdStatus(ctx context.Context, m *Message) {
 	b.reply(ctx, m, text)
 }
 
+func shortProfile(profile string) string {
+	if len(profile) > 64 {
+		return profile[:61] + "..."
+	}
+	return profile
+}
+
 func (b *Bot) cmdCompare(ctx context.Context, m *Message) {
 	if b.db == nil {
 		b.reply(ctx, m, "Для сравнения нужна база данных (database.url)")
@@ -407,7 +414,7 @@ func (b *Bot) cmdCompare(ctx context.Context, m *Message) {
 			"• <code>%s:%d</code> v=%d n=%d agree=%d/%s mismatch=%d uncertain=%d quality_unknown=%d providers/ASN=%d/%d (%s) [%s] profile=%s\n",
 			esc(r.IP), r.Port, r.Vantages, r.ConclusiveVantages, r.AgreementVantages, agreement,
 			r.DisagreementVantages, r.IndeterminateVantages, r.QualityUnknownVantages,
-			r.ProviderDiversity, r.ASNDiversity, esc(r.IndependenceHint), esc(r.MethodologyVersion), esc(r.MeasurementProfile),
+			r.ProviderDiversity, r.ASNDiversity, esc(r.IndependenceHint), esc(r.MethodologyVersion), esc(shortProfile(r.MeasurementProfile)),
 		))
 	}
 	b.reply(ctx, m, sb.String())
