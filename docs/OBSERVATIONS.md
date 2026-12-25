@@ -110,7 +110,10 @@ for the legacy `/report` endpoint. Values are strings. Only settings that influe
 | `agent_version` | agent version |
 | `rdns`, `whois`, `ports` | enrichment and port settings |
 | `control_domain` | only with DPI |
-| `throttle_samples`, `throttle_interval` | only with throttling analysis |
+| `throttle_samples`, `throttle_interval` | effective values, only with throttling analysis |
+| `requested_timeout`, `effective_timeout`, `requested_workers`, `effective_workers`, `agent_cpu_count` | requested and CPU/control-adjusted execution limits |
+| `requested_do_throttle`, `effective_do_throttle`, `requested_throttle_samples`, `effective_throttle_samples`, `requested_throttle_interval`, `effective_throttle_interval` | requested and adaptive throttle settings |
+| `control_health`, `control_median_rtt_ms`, `control_observed_at`, `adaptive_policy_version`, `adaptive_reasons` | control snapshot and reasons for effective settings |
 | `speed_url`, `speed_control_url`, `speed_bytes`, `speed_timeout` | only with a speed test |
 
 Limits: at most 64 entries; keys up to 64 bytes (letters, digits, `_ - .`); values up to 512 bytes with no control
