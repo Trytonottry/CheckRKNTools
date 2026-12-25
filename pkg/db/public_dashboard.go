@@ -658,7 +658,10 @@ func (s *TSDBStore) PublicDashboardMethodologyQuality(ctx context.Context, from,
 			SELECT
 				COUNT(*) AS attempts,
 				COUNT(*) FILTER (WHERE COALESCE((observation.value->'tcp'->>'success')::boolean, FALSE)) AS successes
-			FROM jsonb_array_elements(COALESCE(r.observations->'observations', '[]'::jsonb)) AS observation(value)
+			FROM jsonb_array_elements(CASE
+				WHEN jsonb_typeof(r.observations->'observations') = 'array' THEN r.observations->'observations'
+				ELSE '[]'::jsonb
+			END) AS observation(value)
 			WHERE observation.value->>'protocol' = 'tcp'
 			  AND COALESCE((observation.value->'tcp'->>'attempt')::int, 0) >= 1
 		) repeated
