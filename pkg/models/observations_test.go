@@ -468,7 +468,6 @@ func TestProbeResultValidatesBoundedTCPAttemptSequence(t *testing.T) {
 	}
 }
 
-
 func TestProbeResultRejectsDuplicateTCPAttemptNumbers(t *testing.T) {
 	result := ProbeResult{
 		IP: "192.0.2.1", Port: 443, IsAlive: false,
@@ -479,5 +478,19 @@ func TestProbeResultRejectsDuplicateTCPAttemptNumbers(t *testing.T) {
 	}
 	if err := result.Validate(); err == nil {
 		t.Fatal("duplicate TCP attempt numbers must be rejected")
+	}
+}
+
+
+func TestProbeResultRejectsMixedLegacyAndNumberedTCPAttempts(t *testing.T) {
+	result := ProbeResult{
+		IP: "192.0.2.1", Port: 443, IsAlive: true,
+		Observations: []Observation{
+			{Protocol: "tcp", Direction: "outbound", TCP: &TCPObservation{Destination: "192.0.2.1:443", Success: false}},
+			{Protocol: "tcp", Direction: "outbound", TCP: &TCPObservation{Destination: "192.0.2.1:443", Attempt: 1, Success: true}},
+		},
+	}
+	if err := result.Validate(); err == nil {
+		t.Fatal("mixed legacy and numbered attempts must be rejected")
 	}
 }

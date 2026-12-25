@@ -315,11 +315,10 @@ func TestToTLSObservationSuccessfulHandshake(t *testing.T) {
 	}
 }
 
-
 type testTimeoutError struct{}
 
 func (testTimeoutError) Error() string   { return "i/o timeout" }
-func (testTimeoutError) Timeout() bool    { return true }
+func (testTimeoutError) Timeout() bool   { return true }
 func (testTimeoutError) Temporary() bool { return true }
 
 func TestProbeTCPWithRetriesPersistsAttemptsAndStopsOnSuccess(t *testing.T) {

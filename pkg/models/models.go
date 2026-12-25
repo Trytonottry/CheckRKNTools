@@ -390,6 +390,9 @@ func (p ProbeResult) Validate() error {
 		maxAttempt = obs.TCP.Attempt
 		lastAttemptSuccess = obs.TCP.Success
 	}
+	if legacyTCP && maxAttempt > 0 {
+		return &ValidationError{Field: "observations.tcp.attempt", Message: "legacy and numbered attempts cannot be mixed"}
+	}
 	if maxAttempt > 3 {
 		return &ValidationError{Field: "observations.tcp.attempt", Message: "maximum of three attempts exceeded"}
 	}
