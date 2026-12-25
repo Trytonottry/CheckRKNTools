@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"ip_checker/pkg/models"
 )
 
 func TestClassifyDPIResultsReportsDifferencesNotBlocks(t *testing.T) {
