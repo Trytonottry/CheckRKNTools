@@ -80,6 +80,27 @@ func TestAgentCapabilitiesMigrationIsAdditive(t *testing.T) {
 	}
 }
 
+func TestVantageComparisonV2MigrationIncludesEvidenceAndIndependenceMetrics(t *testing.T) {
+	for _, required := range []string{
+		"CREATE OR REPLACE VIEW vantage_comparison",
+		"methodology_version",
+		"indeterminate_vantages",
+		"agreement_vantages",
+		"disagreement_vantages",
+		"provider_diversity",
+		"asn_diversity",
+		"independence_hint",
+		"measurement_quality",
+	} {
+		if !strings.Contains(vantageComparisonV2Migration, required) {
+			t.Errorf("vantage comparison v2 migration is missing %q", required)
+		}
+	}
+	if got := len(splitMigrationStatements(vantageComparisonV2Migration)); got != 1 {
+		t.Fatalf("vantage comparison v2 migration has %d statements, want 1", got)
+	}
+}
+
 func TestAgentControlChecksMigrationPersistsBoundedQualityContext(t *testing.T) {
 	for _, required := range []string{
 		"CREATE TABLE IF NOT EXISTS agent_control_checks",
