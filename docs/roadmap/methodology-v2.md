@@ -113,7 +113,7 @@ A failure at one stage must not be rewritten as a result from a later stage. Pre
 
 - Separate supported blocking evidence from network/transport errors and indeterminate results.
 - Do not display `UNREACHABLE` as a blocking percentage.
-- Show indeterminate share, control-check health, repeat stability and cross-agent agreement/disagreement.
+- Show indeterminate share, control-check health, repeat stability and cross-agent agreement/disagreement. The public dashboard reports these as aggregate counts/rates, with the cross-agent window clearly labeled.
 - Display sample count, freshness and measurement-quality indicators.
 - Make the evidence and limitations behind a classification inspectable.
 - Filter or explicitly label aggregates by methodology version; do not silently mix versions.
