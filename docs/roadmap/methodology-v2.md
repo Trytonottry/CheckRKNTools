@@ -128,6 +128,7 @@ Implemented dashboard behavior:
 
 - Add a `methodology_version` identifier to each scan/run context.
 - Persist the effective methodology version and relevant parameters with the scan.
+- New scanner observations use the explicit identifier `methodology-v2`; historical `2026-12-1` and empty legacy versions remain unchanged.
 - Keep historical results immutable; do not retroactively relabel old scans as v2.
 - Support explicit comparison between versions with clear labels and compatible denominators.
 - Document classification rules and changes for each version.
