@@ -76,7 +76,8 @@ type handshakeResult struct {
 	Version      string
 	CipherSuite  string
 	ALPN         string
-	DurationMs   float64
+	DurationMs  float64
+
 	ErrorType   string
 	ErrorCode   string
 	ErrorStage  string
