@@ -536,15 +536,14 @@ func (s *TSDBStore) PublicDashboardComparisonFiltered(ctx context.Context, from,
 	return out, nil
 }
 
-
 type PublicDashboardMethodologyQuality struct {
-	MethodologyVersion string  `json:"methodology_version"`
-	Measurements       int64   `json:"measurements"`
-	Suspected          int64   `json:"suspected"`
-	NetworkErrors      int64   `json:"network_errors"`
-	Indeterminate      int64   `json:"indeterminate"`
-	PotentiallyUnreliable int64 `json:"potentially_unreliable"`
-	PortClosed         int64   `json:"port_closed"`
+	MethodologyVersion    string `json:"methodology_version"`
+	Measurements          int64  `json:"measurements"`
+	Suspected             int64  `json:"suspected"`
+	NetworkErrors         int64  `json:"network_errors"`
+	Indeterminate         int64  `json:"indeterminate"`
+	PotentiallyUnreliable int64  `json:"potentially_unreliable"`
+	PortClosed            int64  `json:"port_closed"`
 }
 
 // PublicDashboardMethodologyQuality keeps aggregates separated by the
