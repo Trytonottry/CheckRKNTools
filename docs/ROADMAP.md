@@ -467,6 +467,6 @@ The current scheduler's per-agent fan-out can materialize large queues before ac
 
 The default is one in-flight job per agent, with a bounded configurable limit. Preserve manual pinning, capability matching, fair scheduling, backpressure, lease renewal/expiry, fencing, bounded retry, cancellation and idempotent result delivery. Separate logical work from execution attempts where the current data model permits it; verify source/schema before proposing migrations.
 
-Client-generated UUIDs are identifiers, not credentials. Extend the existing single-use enrollment-token flow and server-issued per-agent credentials. Evaluate optional manual approval, enrollment rate limits, revocation and credential rotation. A container image does not grant trust; containerized agents use the same enrollment and identity lifecycle.
+Client-generated UUIDs are identifiers, not credentials. Extend the existing single-use enrollment-token flow and per-agent permanent credentials established during enrollment (client-generated and stored server-side as hashes). Evaluate optional manual approval, enrollment rate limits, revocation and credential rotation. A container image does not grant trust; containerized agents use the same enrollment and identity lifecycle.
 
 Migration must be feature-flagged and staged. Existing pinned jobs remain drainable, and legacy and shared dispatch paths must never duplicate work. Do not introduce a broker or Kubernetes without measured justification.
