@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -431,7 +432,7 @@ func TestTLSObservationFailedHandshakeValidationAndJSONRoundtrip(t *testing.T) {
 	if err := json.Unmarshal(data, &got); err != nil {
 		t.Fatal(err)
 	}
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("TLS observation changed after JSON roundtrip: got %+v, want %+v", got, want)
 	}
 }
