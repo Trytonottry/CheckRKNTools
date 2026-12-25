@@ -10,7 +10,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
 )
 
 func dialErr(errno syscall.Errno) error {
@@ -131,7 +130,6 @@ func TestProbeIPWithoutContextStillMeasures(t *testing.T) {
 	}
 }
 
-
 func TestBuildProbeObservationsPreservesStructuredTCPError(t *testing.T) {
 	res := ProbeResult{
 		IsAlive:     false,
@@ -155,5 +153,4 @@ func TestBuildProbeObservationsPreservesStructuredTCPError(t *testing.T) {
 	if tcp.Error != res.ErrorType {
 		t.Fatalf("legacy error = %q, want %q", tcp.Error, res.ErrorType)
 	}
-
 }
