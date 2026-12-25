@@ -12,7 +12,7 @@ import (
 
 // methodologyVersion identifies how observations and verdicts were produced.
 // Change it whenever probe logic or verdict rules change.
-const methodologyVersion = "2026-12-1"
+const methodologyVersion = "methodology-v2"
 
 // journal is an append-only JSONL file of finished probes, so an interrupted
 // run can continue without measuring the same targets again.
