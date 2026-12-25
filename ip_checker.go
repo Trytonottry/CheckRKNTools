@@ -436,10 +436,16 @@ func waitForRepeat(ctx context.Context, delay time.Duration, limiter <-chan time
 
 func probeTCPWithRetries(ctx context.Context, ip string, port int, cfg probeConfig, dial tcpDialFunc) (bool, float64, ErrorClassification, []models.Observation, bool) {
 	maxAttempts := cfg.repeatMaxAttempts
-	if maxAttempts < 1 { maxAttempts = 1 }
-	if maxAttempts > 3 { maxAttempts = 3 }
+	if maxAttempts < 1 {
+		maxAttempts = 1
+	}
+	if maxAttempts > 3 {
+		maxAttempts = 3
+	}
 	interval := cfg.repeatInterval
-	if interval <= 0 { interval = 500 * time.Millisecond }
+	if interval <= 0 {
+		interval = 500 * time.Millisecond
+	}
 
 	var observations []models.Observation
 	var lastError ErrorClassification
@@ -447,7 +453,9 @@ func probeTCPWithRetries(ctx context.Context, ip string, port int, cfg probeConf
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		if attempt > 1 {
 			delay := interval
-			for backoff := 2; backoff < attempt; backoff++ { delay *= 2 }
+			for backoff := 2; backoff < attempt; backoff++ {
+				delay *= 2
+			}
 			if !waitForRepeat(ctx, delay, cfg.repeatLimiter) {
 				return false, lastDuration, lastError, observations, true
 			}
@@ -458,12 +466,14 @@ func probeTCPWithRetries(ctx context.Context, ip string, port int, cfg probeConf
 		duration := float64(time.Since(started).Microseconds()) / 1000
 		lastDuration = duration
 		if ctx.Err() != nil {
-			if conn != nil { _ = conn.Close() }
+			if conn != nil {
+				_ = conn.Close()
+			}
 			return false, lastDuration, lastError, observations, true
 		}
 		tcp := &models.TCPObservation{
 			Destination: net.JoinHostPort(ip, strconv.Itoa(port)),
-			Attempt: attempt, Success: err == nil, ConnectMs: duration,
+			Attempt:     attempt, Success: err == nil, ConnectMs: duration,
 		}
 		if err != nil {
 			lastError = ClassifyErrorDetailed(err)
@@ -477,8 +487,12 @@ func probeTCPWithRetries(ctx context.Context, ip string, port int, cfg probeConf
 			Protocol: "tcp", Direction: "outbound", StartedAt: startedAt,
 			DurationMs: time.Since(startedAt).Milliseconds(), TCP: tcp,
 		})
-		if err == nil { return true, duration, ErrorClassification{}, observations, false }
-		if attempt == maxAttempts || !shouldRepeatTCPError(lastError.Type) { break }
+		if err == nil {
+			return true, duration, ErrorClassification{}, observations, false
+		}
+		if attempt == maxAttempts || !shouldRepeatTCPError(lastError.Type) {
+			break
+		}
 	}
 	return false, lastDuration, lastError, observations, false
 }
@@ -496,7 +510,9 @@ func probeIP(ip string, port int, cfg probeConfig) ProbeResult {
 
 	// 1. Base TCP measurement with bounded retries for transient failures.
 	alive, connectMs, classification, tcpObservations, wasCanceled := probeTCPWithRetries(ctx, ip, port, cfg, dialTCPContext)
-	if wasCanceled { return canceled() }
+	if wasCanceled {
+		return canceled()
+	}
 	res.IsAlive = alive
 	res.TCPHandshakeMs = connectMs
 	res.Observations = tcpObservations
@@ -566,7 +582,10 @@ func buildProbeObservations(res ProbeResult, ip string, port int) []models.Obser
 	observations := append([]models.Observation(nil), res.Observations...)
 	hasTCP := false
 	for _, observation := range observations {
-		if observation.TCP != nil { hasTCP = true; break }
+		if observation.TCP != nil {
+			hasTCP = true
+			break
+		}
 	}
 	if !hasTCP {
 		tcp := &models.TCPObservation{
@@ -575,7 +594,9 @@ func buildProbeObservations(res ProbeResult, ip string, port int) []models.Obser
 			ErrorType: res.ErrorType, ErrorCode: res.ErrorCode,
 			ErrorStage: res.ErrorStage, ErrorDetail: res.ErrorDetail,
 		}
-		if !res.IsAlive && res.ErrorDetail != "" { tcp.Error = res.ErrorType }
+		if !res.IsAlive && res.ErrorDetail != "" {
+			tcp.Error = res.ErrorType
+		}
 		observations = append(observations, models.Observation{
 			Protocol: "tcp", Direction: "outbound", StartedAt: started, TCP: tcp,
 		})
@@ -883,14 +904,14 @@ func main() {
 		repeatRateLimit:   *repeatRateLimit,
 		repeatLimiter:     repeatLimiter,
 		timeout:           *timeout,
-		doRDNS:           *doRDNS,
-		doWhois:          *doWhois,
-		testThrottle:     *testThrottle,
-		testDPI:          *testDPI,
-		targetDomain:     *targetDomain,
-		controlDomain:    *controlDomain,
-		throttleSamples:  *throttleSamples,
-		throttleInterval: *throttleInterval,
+		doRDNS:            *doRDNS,
+		doWhois:           *doWhois,
+		testThrottle:      *testThrottle,
+		testDPI:           *testDPI,
+		targetDomain:      *targetDomain,
+		controlDomain:     *controlDomain,
+		throttleSamples:   *throttleSamples,
+		throttleInterval:  *throttleInterval,
 	}
 
 	jobs := make(chan probeJob, *workers)

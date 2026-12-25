@@ -24,13 +24,13 @@ const (
 	VerdictUnreachable      = "UNREACHABLE" // Legacy only; new transport failures use INDETERMINATE.
 	VerdictIndeterminate    = "INDETERMINATE"
 	VerdictMeasurementError = "MEASUREMENT_ERROR"
-	VerdictPortClosed     = "PORT_CLOSED"
-	VerdictSNIBlock       = "SNI_BLOCK_SUSPECTED"
-	VerdictFingerprint    = "TLS_FINGERPRINT_SUSPECTED"
-	VerdictTLSBlock       = "TLS_BLOCK_SUSPECTED"
-	VerdictTLSUnavailable = "TLS_UNAVAILABLE"
-	VerdictBlockPage      = "HTTP_BLOCKPAGE"
-	VerdictUnstable       = "UNSTABLE"
+	VerdictPortClosed       = "PORT_CLOSED"
+	VerdictSNIBlock         = "SNI_BLOCK_SUSPECTED"
+	VerdictFingerprint      = "TLS_FINGERPRINT_SUSPECTED"
+	VerdictTLSBlock         = "TLS_BLOCK_SUSPECTED"
+	VerdictTLSUnavailable   = "TLS_UNAVAILABLE"
+	VerdictBlockPage        = "HTTP_BLOCKPAGE"
+	VerdictUnstable         = "UNSTABLE"
 )
 
 const (
