@@ -70,32 +70,74 @@ func responded(o string) bool {
 	return o == outcomeOK || o == outcomeAlert || o == outcomeError
 }
 
-func handshakeOnce(ip string, port int, sni string, chrome bool, timeout time.Duration) string {
-	conn, err := dialTLSConn(ip, port, timeout)
-	if err != nil {
-		return outcomeConnectFailed
-	}
-	defer conn.Close()
-	if chrome {
-		return classifyHandshake(utls.UClient(conn, &utls.Config{ServerName: sni, InsecureSkipVerify: true}, utls.HelloChrome_120).Handshake())
-	}
-	return classifyHandshake(tls.Client(conn, &tls.Config{ServerName: sni, InsecureSkipVerify: true}).Handshake())
+type handshakeResult struct {
+	Outcome      string
+	Attempts     int
+	Version      string
+	CipherSuite  string
+	ALPN         string
+	DurationMs   float64
+	ErrorType    string
+	ErrorCode    string
+	ErrorStage   string
+	ErrorDetail  string
 }
 
-// handshake retries failures and returns the most frequent outcome, so a
-// single lost packet does not look like filtering.
-func handshake(ip string, port int, sni string, chrome bool, timeout time.Duration) string {
+func handshakeOnce(ip string, port int, sni string, chrome bool, timeout time.Duration) handshakeResult {
+	started := time.Now()
+	conn, err := dialTLSConn(ip, port, timeout)
+	if err != nil {
+		classification := ClassifyErrorDetailed(err)
+		return handshakeResult{
+			Outcome: outcomeConnectFailed, Attempts: 1, DurationMs: float64(time.Since(started).Microseconds()) / 1000,
+			ErrorType: classification.Type, ErrorCode: classification.Code,
+			ErrorStage: "TLS_CONNECT", ErrorDetail: classification.Detail,
+		}
+	}
+	defer conn.Close()
+
+	var state tls.ConnectionState
+	if chrome {
+		client := utls.UClient(conn, &utls.Config{ServerName: sni, InsecureSkipVerify: true}, utls.HelloChrome_120)
+		err = client.Handshake()
+		state = client.ConnectionState()
+	} else {
+		client := tls.Client(conn, &tls.Config{ServerName: sni, InsecureSkipVerify: true})
+		err = client.Handshake()
+		state = client.ConnectionState()
+	}
+	result := handshakeResult{
+		Outcome: classifyHandshake(err), Attempts: 1,
+		DurationMs: float64(time.Since(started).Microseconds()) / 1000,
+	}
+	if err != nil {
+		classification := ClassifyErrorDetailed(err)
+		result.ErrorType, result.ErrorCode = classification.Type, classification.Code
+		result.ErrorStage, result.ErrorDetail = "TLS_HANDSHAKE", classification.Detail
+		return result
+	}
+	result.Version = tls.VersionName(state.Version)
+	result.CipherSuite = tls.CipherSuiteName(state.CipherSuite)
+	result.ALPN = state.NegotiatedProtocol
+	return result
+}
+
+// handshake retries failures and returns the most frequent outcome. The
+// selected failure retains its structured diagnostic; success stops retries.
+func handshake(ip string, port int, sni string, chrome bool, timeout time.Duration) handshakeResult {
 	counts := map[string]int{}
-	best := ""
+	best := handshakeResult{}
 	for i := 0; i < handshakeAttempts; i++ {
-		o := handshakeOnce(ip, port, sni, chrome, timeout)
-		if o == outcomeOK {
-			return o
+		current := handshakeOnce(ip, port, sni, chrome, timeout)
+		if current.Outcome == outcomeOK {
+			current.Attempts = i + 1
+			return current
 		}
-		counts[o]++
-		if best == "" || counts[o] > counts[best] {
-			best = o
+		counts[current.Outcome]++
+		if best.Outcome == "" || counts[current.Outcome] > counts[best.Outcome] {
+			best = current
 		}
+		best.Attempts = i + 1
 	}
 	return best
 }
@@ -290,9 +332,9 @@ func runSpeedTest(client *http.Client, target, control string, limit int64, time
 // checkUTLS and checkStdTLS report a single handshake with a Chrome or a Go
 // ClientHello. The timeout covers both connect and handshake.
 func checkUTLS(ip string, port int, sni string, timeout time.Duration) bool {
-	return handshakeOnce(ip, port, sni, true, timeout) == outcomeOK
+	return handshakeOnce(ip, port, sni, true, timeout).Outcome == outcomeOK
 }
 
 func checkStdTLS(ip string, port int, sni string, timeout time.Duration) bool {
-	return handshakeOnce(ip, port, sni, false, timeout) == outcomeOK
+	return handshakeOnce(ip, port, sni, false, timeout).Outcome == outcomeOK
 }
