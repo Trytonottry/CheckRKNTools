@@ -556,7 +556,7 @@ func (s *TSDBStore) PublicDashboardMethodologyQuality(ctx context.Context, from,
 			COUNT(*) FILTER (WHERE r.verdict IN ('SNI_BLOCK_SUSPECTED', 'TLS_FINGERPRINT_SUSPECTED', 'TLS_BLOCK_SUSPECTED', 'HTTP_BLOCKPAGE')) AS suspected,
 			COUNT(*) FILTER (
 				WHERE COALESCE(s.measurement_quality, '') <> 'potentially_unreliable'
-				  AND r.verdict NOT IN ('SNI_BLOCK_SUSPECTED', 'TLS_FINGERPRINT_SUSPECTED', 'TLS_BLOCK_SUSPECTED', 'HTTP_BLOCKPAGE', 'INDETERMINATE', 'UNSTABLE', 'PORT_CLOSED', 'OK')
+				  AND COALESCE(r.verdict, '') NOT IN ('SNI_BLOCK_SUSPECTED', 'TLS_FINGERPRINT_SUSPECTED', 'TLS_BLOCK_SUSPECTED', 'HTTP_BLOCKPAGE', 'INDETERMINATE', 'UNSTABLE', 'PORT_CLOSED', 'OK')
 				  AND (COALESCE(r.error_type, '') <> '' OR r.verdict IN ('UNREACHABLE', 'TLS_UNAVAILABLE', 'DOWN', 'TIMEOUT', 'DNS_ERROR'))
 			) AS network_errors,
 			COUNT(*) FILTER (WHERE r.verdict IN ('INDETERMINATE', 'UNSTABLE') OR s.measurement_quality = 'potentially_unreliable') AS indeterminate,
