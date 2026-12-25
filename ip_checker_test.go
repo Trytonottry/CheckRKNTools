@@ -263,3 +263,51 @@ func TestDialTLSConnRejectsNonPositiveTimeout(t *testing.T) {
 		}
 	}
 }
+
+
+func TestBuildProbeObservationsPreservesTCPAndFailedTLS(t *testing.T) {
+	result := ProbeResult{
+		IP: "192.0.2.10", Port: 443, IsAlive: true, TCPHandshakeMs: 12.5,
+		DPI: DPIAnalysis{TLSObservations: []models.TLObservation{
+			{
+				Profile: "stdlib_sni", Success: false, Outcome: outcomeTimeout,
+				Attempts: 3, ServerName: "example.test", ErrorType: "TIMEOUT",
+				ErrorCode: "DEADLINE_EXCEEDED", ErrorStage: "TLS_HANDSHAKE",
+				ErrorDetail: "read tcp: i/o timeout",
+			},
+		}},
+	}
+	observations := buildProbeObservations(result, result.IP, result.Port)
+	if len(observations) != 2 {
+		t.Fatalf("got %d observations, want TCP + TLS", len(observations))
+	}
+	if observations[0].TCP == nil || !observations[0].TCP.Success {
+		t.Fatal("successful TCP observation was not preserved")
+	}
+	tlsObservation := observations[1]
+	if tlsObservation.TLS == nil {
+		t.Fatal("TLS observation missing")
+	}
+	if err := tlsObservation.Validate(); err != nil {
+		t.Fatalf("failed TLS observation should validate without negotiated parameters: %v", err)
+	}
+	if tlsObservation.TLS.Version != "" || tlsObservation.TLS.CipherSuite != "" {
+		t.Fatalf("failed handshake must not invent negotiated parameters: %+v", tlsObservation.TLS)
+	}
+	if tlsObservation.TLS.ErrorStage != "TLS_HANDSHAKE" || tlsObservation.TLS.ErrorCode != "DEADLINE_EXCEEDED" {
+		t.Fatalf("structured TLS error metadata lost: %+v", tlsObservation.TLS)
+	}
+}
+
+func TestToTLSObservationSuccessfulHandshake(t *testing.T) {
+	got := toTLSObservation("stdlib_sni", "example.test", handshakeResult{
+		Outcome: outcomeOK, Attempts: 1, Version: "TLS 1.3",
+		CipherSuite: "TLS_AES_128_GCM_SHA256", ALPN: "h2", DurationMs: 8.5,
+	})
+	if err := got.Validate(); err != nil {
+		t.Fatalf("successful TLS observation should validate: %v", err)
+	}
+	if !got.Success || got.Version != "TLS 1.3" || got.CipherSuite != "TLS_AES_128_GCM_SHA256" || got.Protocol != "h2" {
+		t.Fatalf("negotiated TLS metadata missing: %+v", got)
+	}
+}
