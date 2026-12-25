@@ -123,6 +123,7 @@ func (e *ValidationError) Error() string {
 // TCPObservation — наблюдение за TCP-соединением
 type TCPObservation struct {
 	Destination string  `json:"destination"` // IP:port
+	Attempt     int     `json:"attempt,omitempty"`
 	Success     bool    `json:"success"`
 	ConnectMs   float64 `json:"connect_ms"`
 	SYNACKMs    float64 `json:"synack_ms"`
@@ -137,6 +138,9 @@ type TCPObservation struct {
 func (t *TCPObservation) Validate() error {
 	if t.Destination == "" {
 		return &ValidationError{Field: "destination", Message: "required"}
+	}
+	if t.Attempt < 0 || t.Attempt > 3 {
+		return &ValidationError{Field: "attempt", Message: "must be 1..3 when present"}
 	}
 	return nil
 }

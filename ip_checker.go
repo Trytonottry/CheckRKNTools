@@ -390,6 +390,97 @@ type probeConfig struct {
 	// A nil ctx means "never cancelled". A stage that is already running
 	// finishes on its own timeout.
 	ctx context.Context
+
+	repeatMaxAttempts int
+	repeatInterval    time.Duration
+	repeatRateLimit   time.Duration
+	repeatLimiter     <-chan time.Time
+}
+
+type tcpDialFunc func(context.Context, string, int, time.Duration) (net.Conn, error)
+
+func dialTCPContext(ctx context.Context, ip string, port int, timeout time.Duration) (net.Conn, error) {
+	dialer := &net.Dialer{Timeout: timeout}
+	return dialer.DialContext(ctx, "tcp", net.JoinHostPort(ip, strconv.Itoa(port)))
+}
+
+func shouldRepeatTCPError(errType string) bool {
+	switch errType {
+	case "TIMEOUT", "HOST_UNREACH", "NET_UNREACH", "CONN_RESET", "CONN_ABORTED":
+		return true
+	default:
+		return false
+	}
+}
+
+func waitForRepeat(ctx context.Context, delay time.Duration, limiter <-chan time.Time) bool {
+	if delay > 0 {
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return false
+		case <-timer.C:
+		}
+	}
+	if limiter == nil {
+		return ctx.Err() == nil
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-limiter:
+		return true
+	}
+}
+
+func probeTCPWithRetries(ctx context.Context, ip string, port int, cfg probeConfig, dial tcpDialFunc) (bool, float64, ErrorClassification, []models.Observation, bool) {
+	maxAttempts := cfg.repeatMaxAttempts
+	if maxAttempts < 1 { maxAttempts = 1 }
+	if maxAttempts > 3 { maxAttempts = 3 }
+	interval := cfg.repeatInterval
+	if interval <= 0 { interval = 500 * time.Millisecond }
+
+	var observations []models.Observation
+	var lastError ErrorClassification
+	var lastDuration float64
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		if attempt > 1 {
+			delay := interval
+			for backoff := 2; backoff < attempt; backoff++ { delay *= 2 }
+			if !waitForRepeat(ctx, delay, cfg.repeatLimiter) {
+				return false, lastDuration, lastError, observations, true
+			}
+		}
+		startedAt := time.Now().UTC()
+		started := time.Now()
+		conn, err := dial(ctx, ip, port, cfg.timeout)
+		duration := float64(time.Since(started).Microseconds()) / 1000
+		lastDuration = duration
+		if ctx.Err() != nil {
+			if conn != nil { _ = conn.Close() }
+			return false, lastDuration, lastError, observations, true
+		}
+		tcp := &models.TCPObservation{
+			Destination: net.JoinHostPort(ip, strconv.Itoa(port)),
+			Attempt: attempt, Success: err == nil, ConnectMs: duration,
+		}
+		if err != nil {
+			lastError = ClassifyErrorDetailed(err)
+			tcp.ErrorType, tcp.ErrorCode = lastError.Type, lastError.Code
+			tcp.ErrorStage, tcp.ErrorDetail, tcp.Error = "TCP_CONNECT", lastError.Detail, lastError.Type
+		} else {
+			lastError = ErrorClassification{}
+			_ = conn.Close()
+		}
+		observations = append(observations, models.Observation{
+			Protocol: "tcp", Direction: "outbound", StartedAt: startedAt,
+			DurationMs: time.Since(startedAt).Milliseconds(), TCP: tcp,
+		})
+		if err == nil { return true, duration, ErrorClassification{}, observations, false }
+		if attempt == maxAttempts || !shouldRepeatTCPError(lastError.Type) { break }
+	}
+	return false, lastDuration, lastError, observations, false
 }
 
 func probeIP(ip string, port int, cfg probeConfig) ProbeResult {
@@ -403,25 +494,15 @@ func probeIP(ip string, port int, cfg probeConfig) ProbeResult {
 	res := ProbeResult{IP: ip, Port: port}
 	totalStart := time.Now()
 
-	// 1. Базовая TCP проверка
-	start := time.Now()
-	dialer := &net.Dialer{Timeout: cfg.timeout}
-	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(ip, fmt.Sprintf("%d", port)))
-	res.TCPHandshakeMs = float64(time.Since(start).Microseconds()) / 1000.0
-	if ctx.Err() != nil {
-		if conn != nil {
-			conn.Close()
-		}
-		return canceled()
-	}
-
-	if err != nil {
-		res.IsAlive = false
-		classification := ClassifyErrorDetailed(err)
-		res.ErrorType, res.ErrorCode, res.ErrorStage, res.ErrorDetail = classification.Type, classification.Code, "TCP_CONNECT", classification.Detail
-	} else {
-		res.IsAlive = true
-		conn.Close()
+	// 1. Base TCP measurement with bounded retries for transient failures.
+	alive, connectMs, classification, tcpObservations, wasCanceled := probeTCPWithRetries(ctx, ip, port, cfg, dialTCPContext)
+	if wasCanceled { return canceled() }
+	res.IsAlive = alive
+	res.TCPHandshakeMs = connectMs
+	res.Observations = tcpObservations
+	if !alive {
+		res.ErrorType, res.ErrorCode = classification.Type, classification.Code
+		res.ErrorStage, res.ErrorDetail = "TCP_CONNECT", classification.Detail
 	}
 
 	// 2. Продвинутый анализ
@@ -482,25 +563,23 @@ func probeIP(ip string, port int, cfg probeConfig) ProbeResult {
 // exercised produce an observation; a TCP connect attempt always yields one.
 func buildProbeObservations(res ProbeResult, ip string, port int) []models.Observation {
 	started := time.Now().UTC()
-	var observations []models.Observation
-
-	// TCP connect was always attempted.
-	tcp := &models.TCPObservation{
-		Destination: net.JoinHostPort(ip, strconv.Itoa(port)),
-		Success:     res.IsAlive,
-		ConnectMs:   res.TCPHandshakeMs,
-		ErrorType:   res.ErrorType,
-		ErrorCode:   res.ErrorCode,
-		ErrorStage:  res.ErrorStage,
-		ErrorDetail: res.ErrorDetail,
+	observations := append([]models.Observation(nil), res.Observations...)
+	hasTCP := false
+	for _, observation := range observations {
+		if observation.TCP != nil { hasTCP = true; break }
 	}
-	if !res.IsAlive && res.ErrorDetail != "" {
-		tcp.Error = res.ErrorType
+	if !hasTCP {
+		tcp := &models.TCPObservation{
+			Destination: net.JoinHostPort(ip, strconv.Itoa(port)), Attempt: 1,
+			Success: res.IsAlive, ConnectMs: res.TCPHandshakeMs,
+			ErrorType: res.ErrorType, ErrorCode: res.ErrorCode,
+			ErrorStage: res.ErrorStage, ErrorDetail: res.ErrorDetail,
+		}
+		if !res.IsAlive && res.ErrorDetail != "" { tcp.Error = res.ErrorType }
+		observations = append(observations, models.Observation{
+			Protocol: "tcp", Direction: "outbound", StartedAt: started, TCP: tcp,
+		})
 	}
-	observations = append(observations, models.Observation{
-		Protocol: "tcp", Direction: "outbound", StartedAt: started,
-		TCP: tcp,
-	})
 
 	// Each TLS client/SNI profile is persisted independently. Failed
 	// handshakes remain valid observations without negotiated parameters.
@@ -706,6 +785,9 @@ func main() {
 	portsFlag := flag.String("ports", "443", "Порты через запятую")
 	timeout := flag.Duration("timeout", 3*time.Second, "Таймаут")
 	workers := flag.Int("workers", 20, "Пул горутин")
+	repeatMaxAttempts := flag.Int("repeat-max-attempts", 2, "Максимум TCP-попыток для неопределённого результата")
+	repeatInterval := flag.Duration("repeat-interval", 500*time.Millisecond, "Интервал между повторами с backoff")
+	repeatRateLimit := flag.Duration("repeat-rate-limit", 20*time.Millisecond, "Минимальный глобальный интервал между повторами")
 
 	testThrottle := flag.Bool("throttle", false, "Анализ замедления")
 	throttleSamples := flag.Int("throttle-samples", 5, "Количество последовательных TCP-замеров")
@@ -742,6 +824,18 @@ func main() {
 		fmt.Fprintln(os.Stderr, "Ошибка: -workers должен быть больше нуля")
 		os.Exit(1)
 	}
+	if *repeatMaxAttempts < 1 || *repeatMaxAttempts > 3 {
+		fmt.Fprintln(os.Stderr, "Ошибка: -repeat-max-attempts должен быть в диапазоне 1..3")
+		os.Exit(1)
+	}
+	if *repeatInterval < 100*time.Millisecond || *repeatInterval > 5*time.Second {
+		fmt.Fprintln(os.Stderr, "Ошибка: -repeat-interval должен быть в диапазоне 100ms..5s")
+		os.Exit(1)
+	}
+	if *repeatRateLimit < time.Millisecond || *repeatRateLimit > time.Second {
+		fmt.Fprintln(os.Stderr, "Ошибка: -repeat-rate-limit должен быть в диапазоне 1ms..1s")
+		os.Exit(1)
+	}
 	if *testThrottle && *throttleSamples < 1 {
 		fmt.Fprintln(os.Stderr, "Ошибка: -throttle-samples должен быть больше нуля")
 		os.Exit(1)
@@ -776,9 +870,19 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	var repeatLimiter <-chan time.Time
+	if *repeatMaxAttempts > 1 {
+		repeatTicker := time.NewTicker(*repeatRateLimit)
+		defer repeatTicker.Stop()
+		repeatLimiter = repeatTicker.C
+	}
 	cfg := probeConfig{
-		ctx:              ctx,
-		timeout:          *timeout,
+		ctx:               ctx,
+		repeatMaxAttempts: *repeatMaxAttempts,
+		repeatInterval:    *repeatInterval,
+		repeatRateLimit:   *repeatRateLimit,
+		repeatLimiter:     repeatLimiter,
+		timeout:           *timeout,
 		doRDNS:           *doRDNS,
 		doWhois:          *doWhois,
 		testThrottle:     *testThrottle,
