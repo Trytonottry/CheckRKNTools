@@ -266,7 +266,6 @@ func TestDialTLSConnRejectsNonPositiveTimeout(t *testing.T) {
 	}
 }
 
-
 func TestBuildProbeObservationsPreservesTCPAndFailedTLS(t *testing.T) {
 	result := ProbeResult{
 		IP: "192.0.2.10", Port: 443, IsAlive: true, TCPHandshakeMs: 12.5,
