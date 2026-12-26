@@ -44,6 +44,13 @@ func TestVantageComparisonAndStoredObservations(t *testing.T) {
 		t.Cleanup(func() {
 			_, _ = store.pool.Exec(context.Background(), `DELETE FROM agents WHERE id = $1`, agentID)
 		})
+		if _, err := store.pool.Exec(ctx, `
+			INSERT INTO agent_control_checks
+				(agent_id, observed_at, client_observed_at, status, configured_endpoints, healthy_endpoints, observations)
+			VALUES ($1, NOW(), NOW(), 'healthy', 1, 1, '[]'::jsonb)
+		`, id); err != nil {
+			t.Fatalf("insert healthy control sample %d: %v", i, err)
+		}
 		report := &models.Report{Results: []models.ProbeResult{{
 			IP: ip, Port: 443, IsAlive: sample.verdict != "INDETERMINATE",
 			Verdict: sample.verdict, MethodologyVersion: "test-v2",
