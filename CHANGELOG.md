@@ -6,6 +6,20 @@ The changelog is curated from the Git commit history and release verification. R
 
 ## [Unreleased]
 
+### Added
+- Added versioned per-job performance samples for completed TCP/TLS scans, grouped by comparable OS/architecture, CPU, workload, effective settings, provider and ASN profiles.
+- Added `checkrkn-server analyze performance` to report reliable methodology-v2 profile sample counts, distinct agents and p50/p95 targets per second. Samples require healthy control measurements; fewer than five samples are labeled as insufficient for a stable baseline.
+
+### Notes
+- Performance telemetry is observational. It does not by itself establish the optimal batch size or automatically increase workload. Controlled 5,000-vs-10,000-target experiments still require the same target set/profile and operator-side CPU, RSS, queue and database measurements.
+
+## [0.3.5] - 2026-12-26
+
+### Build and release
+- Published validated Windows amd64 Agent ZIP and generic OpenWrt Linux Agent archives for x86-64, aarch64, armv7, mipsel-24kc and mips-24kc.
+- Attached Linux Server/Agent amd64 and arm64 archives, Windows/OpenWrt archives and a combined SHA256SUMS file to the GitHub Release.
+- Added archive-content, PE/ELF architecture and checksum validation before publication. OpenWrt artifacts are generic Go Linux binaries, not .ipk packages.
+
 ## [0.3.4] - 2026-12-25
 
 ### Added
