@@ -133,7 +133,7 @@ The mapping below is intentionally version-neutral until each item is accepted. 
 
 | Execution order | Roadmap item | Release title | Tag / status |
 |---:|---|---|---|
-| 0 | Methodology v2 | Methodology v2 | Ready for v0.4.0; release not yet published |
+| 0 | Methodology v2 | Methodology v2 | Code/CI passed; controlled ARM hardware acceptance pending before v0.4.0 |
 | 1 | Shared dispatch | Shared dispatch | Pending |
 | Deferred | Production baseline and acceptance | Production baseline acceptance | Deferred by operator; acceptance evidence outstanding |
 | 3 | Progress telemetry and Watchdog | Agent telemetry and Watchdog | Pending |
