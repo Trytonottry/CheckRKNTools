@@ -86,7 +86,6 @@ func TestVantageComparisonAndStoredObservations(t *testing.T) {
 	}
 }
 
-
 func TestAgentPerformanceProfilesAggregateComparableV2Samples(t *testing.T) {
 	url := os.Getenv("TEST_DB_URL")
 	if url == "" {
@@ -124,10 +123,10 @@ func TestAgentPerformanceProfilesAggregateComparableV2Samples(t *testing.T) {
 		report := &models.Report{
 			Metadata: models.ReportMetadata{
 				Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
-				Targets: 100, DurationMs: 1000,
+				Targets:   100, DurationMs: 1000,
 				Config: map[string]string{
-					"performance_sample_version": "1",
-					"performance_profile_key": profileKey,
+					"performance_sample_version":     "1",
+					"performance_profile_key":        profileKey,
 					"performance_targets_per_second": rate,
 				},
 			},
