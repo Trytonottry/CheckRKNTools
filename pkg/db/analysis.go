@@ -91,12 +91,12 @@ func (s *TSDBStore) Metrics(ctx context.Context) ([]Metric, error) {
 // AgentPerformanceProfile summarizes completed methodology-v2 scan throughput
 // for a comparable hardware, workload and network profile.
 type AgentPerformanceProfile struct {
-	ProfileKey       string
-	Samples          int64
-	Agents           int64
-	P50TargetsPerSec float64
-	P95TargetsPerSec float64
-	LastObservedAt   time.Time
+	ProfileKey        string
+	Samples           int64
+	Agents            int64
+	P50TargetsPerSec  float64
+	P95TargetsPerSec  float64
+	LastObservedAt    time.Time
 	SufficientSamples bool
 }
 
@@ -127,7 +127,7 @@ func (s *TSDBStore) AgentPerformanceProfiles(ctx context.Context, since time.Tim
 		  AND s.measurement_quality = 'normal'
 		  AND s.run_config->>'performance_sample_version' = '1'
 		  AND s.run_config->>'performance_profile_key' <> ''
-		  AND s.run_config->>'performance_targets_per_second' ~ '^[0-9]+(\\.[0-9]+)?$'
+		  AND s.run_config->>'performance_targets_per_second' ~ '^[0-9]+(\.[0-9]+)?$'
 		  AND (s.run_config->>'performance_targets_per_second')::double precision > 0
 		  AND EXISTS (
 			SELECT 1 FROM results r
