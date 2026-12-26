@@ -28,7 +28,7 @@ The changelog is curated from the Git commit history and release verification. R
 ## [0.3.4] - 2026-12-25
 
 ### Added
-- Completed Methodology v2 measurement reliability work: structured TCP, DNS and TLS failure observations; independent DNS/TCP/TLS connectivity controls; bounded retries; cross-agent comparison; adaptive scan parameters; and methodology-quality analytics.
+- Added the initial Methodology v2 measurement-reliability components: structured TCP, DNS and TLS failure observations; independent DNS/TCP/TLS connectivity controls; bounded retries; cross-agent comparison; conservative adaptive scan parameters; and methodology-quality analytics. The complete Methodology v2 workstream, including version-contract completion and performance profiling, is recorded under Unreleased for its single milestone release.
 - Added persisted methodology versioning and explicit uncertainty handling so network failures are not treated as proof of blocking.
 - Added Windows amd64 and OpenWrt cross-build jobs to CI, covering x86-64, aarch64, armv7, mipsel-24kc and mips-24kc targets.
 - Added versioned bulk exact-IP target lists with streaming PostgreSQL COPY import, strict validation, duplicate accounting, SHA-256 provenance, atomic activation and rollback.
