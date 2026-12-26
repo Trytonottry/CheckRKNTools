@@ -7,8 +7,13 @@ The changelog is curated from the Git commit history and release verification. R
 ## [Unreleased]
 
 ### Added
+- Completed Methodology v2 as one roadmap workstream: evidence-aware TCP/DNS/TLS failure classification, independent connectivity controls, bounded retries, cross-agent comparison, conservative adaptive parameters, methodology-aware dashboard analytics and explicit uncertainty handling.
 - Added versioned per-job performance samples for completed TCP/TLS scans, grouped by comparable OS/architecture, CPU, workload, effective settings, provider and ASN profiles.
 - Added `checkrkn-server analyze performance` to report reliable methodology-v2 profile sample counts, distinct agents and p50/p95 targets per second. Samples require healthy control measurements; fewer than five samples are labeled as insufficient for a stable baseline.
+
+### Fixed
+- Persisted `observed_at` and `methodology_version` for distributed DNS observations, matching the TCP/TLS result contract.
+- Added `config_schema`, `methodology_version`, probe kind and job kind to every agent job report's `run_config`.
 
 ### Notes
 - Performance telemetry is observational. It does not by itself establish the optimal batch size or automatically increase workload. Controlled 5,000-vs-10,000-target experiments still require the same target set/profile and operator-side CPU, RSS, queue and database measurements.
