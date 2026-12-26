@@ -1,3 +1,12 @@
+## Current master update — 2026-12-26
+
+- Published release: v0.3.5. Its release workflow completed successfully and includes Linux Server/Agent amd64+arm64, Windows amd64 Agent and generic OpenWrt Linux Agent archives for x86-64, aarch64, armv7, mipsel-24kc and mips-24kc, plus SHA256SUMS. OpenWrt assets are not .ipk packages.
+- Methodology v2 implementation is being completed as one roadmap workstream and one release. The v0.3.5 tag is not to be reused or moved.
+- Performance telemetry now records versioned completed-job target throughput and a comparable profile key in private scan run_config. Profile dimensions include OS/architecture, CPU count, probe/workload settings, effective workers/timeout, provider and ASN.
+- `checkrkn-server analyze performance` aggregates methodology-v2 samples with healthy control measurements and reports sample count, distinct agents, p50/p95 targets per second, and a LOW_SAMPLE/READY indicator. Unknown or potentially unreliable measurement-quality samples are excluded.
+- The current CI runs for the performance benchmark implementation are pending; do not treat the feature as accepted until the latest master CI is green.
+- No hardware validation has been run for this increment. Hardware batch-size experiments remain operator acceptance work and must not be inferred from CI.
+
 ## Current master update — 2026-12-23
 
 - Final authorization is performed by the server immediately before the job transitions to running. Current agents no longer fetch the global allowlist; the old GET endpoint remains for compatibility and returns manual rules only.
