@@ -86,3 +86,73 @@ func (s *TSDBStore) Metrics(ctx context.Context) ([]Metric, error) {
 	}
 	return result, rows.Err()
 }
+
+
+// AgentPerformanceProfile summarizes completed methodology-v2 scan throughput
+// for a comparable hardware, workload and network profile.
+type AgentPerformanceProfile struct {
+	ProfileKey       string
+	Samples          int64
+	Agents           int64
+	P50TargetsPerSec float64
+	P95TargetsPerSec float64
+	LastObservedAt   time.Time
+}
+
+// AgentPerformanceProfiles returns bounded, aggregate benchmark observations.
+// Potentially unreliable measurement intervals and non-v2 scans are excluded.
+func (s *TSDBStore) AgentPerformanceProfiles(ctx context.Context, since time.Time, limit int) ([]AgentPerformanceProfile, error) {
+	if since.IsZero() {
+		since = time.Now().UTC().Add(-30 * 24 * time.Hour)
+	}
+	if limit < 1 || limit > 500 {
+		limit = 100
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT
+			s.run_config->>'performance_profile_key' AS profile_key,
+			COUNT(*) AS samples,
+			COUNT(DISTINCT s.agent_id) AS agents,
+			percentile_cont(0.50) WITHIN GROUP (
+				ORDER BY (s.run_config->>'performance_targets_per_second')::double precision
+			) AS p50_targets_per_second,
+			percentile_cont(0.95) WITHIN GROUP (
+				ORDER BY (s.run_config->>'performance_targets_per_second')::double precision
+			) AS p95_targets_per_second,
+			MAX(s.time) AS last_observed_at
+		FROM scans s
+		WHERE s.agent_id IS NOT NULL
+		  AND s.time >= $1
+		  AND COALESCE(s.measurement_quality, '') <> 'potentially_unreliable'
+		  AND s.run_config->>'performance_sample_version' = '1'
+		  AND s.run_config->>'performance_profile_key' <> ''
+		  AND s.run_config->>'performance_targets_per_second' ~ '^[0-9]+(\\.[0-9]+)?$'
+		  AND (s.run_config->>'performance_targets_per_second')::double precision > 0
+		  AND EXISTS (
+			SELECT 1 FROM results r
+			WHERE r.scan_id = s.id AND r.methodology_version = 'methodology-v2'
+		  )
+		GROUP BY s.run_config->>'performance_profile_key'
+		ORDER BY samples DESC, profile_key
+		LIMIT $2
+	`, since.UTC(), limit)
+	if err != nil {
+		return nil, fmt.Errorf("query agent performance profiles: %w", err)
+	}
+	defer rows.Close()
+	profiles := make([]AgentPerformanceProfile, 0)
+	for rows.Next() {
+		var profile AgentPerformanceProfile
+		if err := rows.Scan(
+			&profile.ProfileKey, &profile.Samples, &profile.Agents,
+			&profile.P50TargetsPerSec, &profile.P95TargetsPerSec, &profile.LastObservedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan agent performance profile: %w", err)
+		}
+		profiles = append(profiles, profile)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate agent performance profiles: %w", err)
+	}
+	return profiles, nil
+}
