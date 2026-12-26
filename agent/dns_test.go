@@ -264,6 +264,23 @@ func TestExecuteScanJobDispatchesDNS(t *testing.T) {
 	if len(payload.Results) != 1 || len(payload.Results[0].Observations) != 1 {
 		t.Fatalf("expected one DNS result and observation, got %+v", payload.Results)
 	}
+	probe := payload.Results[0]
+	if probe.MethodologyVersion != methodologyVersion {
+		t.Fatalf("DNS result methodology version = %q, want %q", probe.MethodologyVersion, methodologyVersion)
+	}
+	if probe.ObservedAt == nil || probe.ObservedAt.IsZero() {
+		t.Fatal("DNS result must persist its observation timestamp")
+	}
+	for key, want := range map[string]string{
+		"config_schema":       runConfigSchema,
+		"methodology_version": methodologyVersion,
+		"probe":               models.ProbeKindDNS,
+		"job_kind":            models.ProbeKindDNS,
+	} {
+		if got := payload.RunConfig[key]; got != want {
+			t.Errorf("run_config[%s] = %q, want %q", key, got, want)
+		}
+	}
 	dns := payload.Results[0].Observations[0].DNS
 	if dns == nil {
 		t.Fatal("DNS observation missing")
