@@ -98,6 +98,7 @@ type AgentPerformanceProfile struct {
 	P50TargetsPerSec float64
 	P95TargetsPerSec float64
 	LastObservedAt   time.Time
+	SufficientSamples bool
 }
 
 // AgentPerformanceProfiles returns bounded, aggregate benchmark observations.
@@ -124,7 +125,7 @@ func (s *TSDBStore) AgentPerformanceProfiles(ctx context.Context, since time.Tim
 		FROM scans s
 		WHERE s.agent_id IS NOT NULL
 		  AND s.time >= $1
-		  AND COALESCE(s.measurement_quality, '') <> 'potentially_unreliable'
+		  AND s.measurement_quality = 'normal'
 		  AND s.run_config->>'performance_sample_version' = '1'
 		  AND s.run_config->>'performance_profile_key' <> ''
 		  AND s.run_config->>'performance_targets_per_second' ~ '^[0-9]+(\\.[0-9]+)?$'
@@ -150,6 +151,7 @@ func (s *TSDBStore) AgentPerformanceProfiles(ctx context.Context, since time.Tim
 		); err != nil {
 			return nil, fmt.Errorf("scan agent performance profile: %w", err)
 		}
+		profile.SufficientSamples = profile.Samples >= 5
 		profiles = append(profiles, profile)
 	}
 	if err := rows.Err(); err != nil {
