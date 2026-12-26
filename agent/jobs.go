@@ -149,6 +149,9 @@ func runConfigForReport(checker map[string]string, spec models.ScanJobSpec) map[
 		config[key] = value
 	}
 	config["agent_version"] = agentVersion
+	config["config_schema"] = runConfigSchema
+	config["methodology_version"] = methodologyVersion
+	config["probe"] = spec.EffectiveKind()
 	config["job_kind"] = spec.EffectiveKind()
 	return models.SanitizeRunConfig(config)
 }

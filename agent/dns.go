@@ -176,12 +176,15 @@ func (a *agentRuntime) executeDNSJob(ctx context.Context, job models.ScanJob, ne
 	// A DNS measurement is not a liveness probe: IsAlive stays false so the
 	// server-side ValidateResults contract holds and no blocking verdict can
 	// be inferred from the response.
+	observedAt := startedAt
 	probe := models.ProbeResult{
-		IP:           resolver,
-		Port:         dnsDefaultPort,
-		IsAlive:      false,
-		TotalMs:      float64(exchangeDuration.Milliseconds()),
-		Observations: []models.Observation{obs},
+		IP:                 resolver,
+		Port:               dnsDefaultPort,
+		IsAlive:            false,
+		TotalMs:            float64(exchangeDuration.Milliseconds()),
+		ObservedAt:         &observedAt,
+		MethodologyVersion: methodologyVersion,
+		Observations:       []models.Observation{obs},
 	}
 	payload = models.ReportPayload{
 		JobID:      job.ID,
