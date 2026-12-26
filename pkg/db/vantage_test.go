@@ -84,3 +84,70 @@ func TestVantageComparisonAndStoredObservations(t *testing.T) {
 		t.Fatalf("stored outcome = %q", outcome)
 	}
 }
+
+
+func TestAgentPerformanceProfilesAggregateComparableV2Samples(t *testing.T) {
+	url := os.Getenv("TEST_DB_URL")
+	if url == "" {
+		t.Skip("TEST_DB_URL is not set")
+	}
+	ctx := context.Background()
+	store, err := NewTSDBStore(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+
+	const profileKey = "v1|linux/arm64|cpu=4|kind=tcp_tls|profile=quick|dpi=false|throttle=false|workers=4|timeout=3s|provider=isp|asn=64501"
+	for i, rate := range []string{"10.000", "20.000", "30.000", "40.000", "50.000", "60.000"} {
+		id, err := newUUID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		hash := hashSecret(id)
+		if _, err := store.pool.Exec(ctx, `INSERT INTO agents (id, name, token_hash) VALUES ($1, $2, $3)`,
+			id, "performance-"+id, hash[:]); err != nil {
+			t.Fatal(err)
+		}
+		agentID := id
+		t.Cleanup(func() {
+			_, _ = store.pool.Exec(context.Background(), `DELETE FROM agents WHERE id = $1`, agentID)
+		})
+		report := &models.Report{
+			Metadata: models.ReportMetadata{
+				Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
+				Targets: 100, DurationMs: 1000,
+				Config: map[string]string{
+					"performance_sample_version": "1",
+					"performance_profile_key": profileKey,
+					"performance_targets_per_second": rate,
+				},
+			},
+			Results: []models.ProbeResult{{
+				IP: "198.51.100.90", Port: 443, Verdict: "OK",
+				MethodologyVersion: "methodology-v2",
+			}},
+		}
+		if err := store.SaveReport(report, &models.SourceInfo{AgentID: id}); err != nil {
+			t.Fatalf("save sample %d: %v", i, err)
+		}
+	}
+
+	profiles, err := store.AgentPerformanceProfiles(ctx, time.Now().UTC().Add(-time.Hour), 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, profile := range profiles {
+		if profile.ProfileKey != profileKey {
+			continue
+		}
+		if profile.Samples != 6 || profile.Agents != 6 {
+			t.Fatalf("unexpected sample/agent counts: %+v", profile)
+		}
+		if profile.P50TargetsPerSec != 35 || profile.P95TargetsPerSec < 57 || profile.P95TargetsPerSec > 58 {
+			t.Fatalf("unexpected throughput percentiles: %+v", profile)
+		}
+		return
+	}
+	t.Fatalf("performance profile %q not returned: %+v", profileKey, profiles)
+}
