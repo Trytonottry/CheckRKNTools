@@ -1,13 +1,16 @@
 # ARM performance and job sizing
 
 **Priority:** P1  
-**Parent:** [CheckRKNTools roadmap](../ROADMAP.md)
+**Parent:** [CheckRKNTools roadmap](../ROADMAP.md)  
+**Status:** Performance sample collection and profile aggregation are folded into Methodology v2; this document remains the operator hardware-validation procedure and does not produce a separate release.
 
 ## Objective
 
 Make constrained ARM boards reliable workers without reducing throughput for the rest of the fleet.
 
 ## Batch-size experiment
+
+The completed-job throughput telemetry and `checkrkn-server analyze performance` command are part of Methodology v2. They provide observational baselines only; they do not prove that a smaller batch is more efficient. The hardware experiment below remains necessary before changing defaults.
 
 The proposal to reduce ARM batches from 10,000 to 5,000 targets is a hypothesis. Do not change the global default before measuring.
 
