@@ -252,11 +252,23 @@ func (a *agentRuntime) executeScanJob(parent context.Context, job models.ScanJob
 		checkedAt = time.Now().UTC()
 	}
 
+	runConfig := runConfigForReportWithAdaptive(report.Metadata.Config, job.Spec, effectiveSpec, adaptive)
+	if report.Metadata.DurationMs > 0 && report.Metadata.Targets > 0 {
+		runConfig["performance_sample_version"] = "1"
+		runConfig["performance_sample_targets"] = strconv.Itoa(report.Metadata.Targets)
+		runConfig["performance_sample_duration_ms"] = strconv.FormatInt(report.Metadata.DurationMs, 10)
+		targetsPerSecond := float64(report.Metadata.Targets) * 1000 / float64(report.Metadata.DurationMs)
+		runConfig["performance_targets_per_second"] = strconv.FormatFloat(targetsPerSecond, 'f', 3, 64)
+		runConfig["performance_profile_key"] = performanceProfileKey(job.Spec, effectiveSpec, network)
+		runConfig["performance_cpu_count"] = strconv.Itoa(runtime.NumCPU())
+		runConfig["performance_os"] = runtime.GOOS
+		runConfig["performance_arch"] = runtime.GOARCH
+	}
 	payload = models.ReportPayload{
 		JobID: job.ID, JobAttempt: job.Attempt, TaskID: job.ID, AgentID: a.state.AgentID,
 		Timestamp: checkedAt.UTC(), DurationMs: report.Metadata.DurationMs,
 		TargetsCount: report.Metadata.Targets, Ports: report.Metadata.Ports,
-		RunConfig: runConfigForReportWithAdaptive(report.Metadata.Config, job.Spec, effectiveSpec, adaptive),
+		RunConfig: models.SanitizeRunConfig(runConfig),
 		Results:   report.Results, SpeedTest: report.SpeedTest,
 	}
 	if network != nil {
@@ -272,6 +284,25 @@ func (a *agentRuntime) executeScanJob(parent context.Context, job models.ScanJob
 		payload.SourceNetworkObservedAt = network.ObservedAt.UTC()
 	}
 	return payload, nil
+}
+
+// performanceProfileKey groups completed scans only when their workload and
+// hardware/network context are comparable. It is metadata, not an agent identity.
+func performanceProfileKey(requested, effective models.ScanJobSpec, network *models.NetworkObservation) string {
+	provider := "unknown"
+	asn := uint64(0)
+	if network != nil {
+		if network.ProviderLabel != "" {
+			provider = strings.ToLower(strings.TrimSpace(network.ProviderLabel))
+		}
+		asn = network.ASN
+	}
+	return fmt.Sprintf(
+		"v1|%s/%s|cpu=%d|kind=%s|profile=%s|dpi=%t|throttle=%t|workers=%d|timeout=%s|provider=%s|asn=%d",
+		runtime.GOOS, runtime.GOARCH, runtime.NumCPU(), requested.EffectiveKind(),
+		requested.Profile, requested.DoDPI, effective.DoThrottle, effective.Workers,
+		effective.Timeout, provider, asn,
+	)
 }
 
 func buildCheckerArgs(spec models.ScanJobSpec, targetFile, reportFile string) []string {
