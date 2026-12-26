@@ -29,7 +29,11 @@ import (
 	"ip_checker/pkg/models"
 )
 
-const agentVersion = "0.3.2"
+const (
+	agentVersion       = "0.3.2"
+	methodologyVersion = "methodology-v2"
+	runConfigSchema    = "1"
+)
 
 type agentConfig struct {
 	Server struct {
