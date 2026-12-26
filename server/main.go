@@ -378,6 +378,39 @@ func runAdminCommand(args []string) error {
 			return errors.New("usage: checkrkn-server agents list|revoke")
 		}
 	case "analyze":
+		if len(args) > 1 && args[1] == "performance" {
+			fs := flag.NewFlagSet("analyze performance", flag.ContinueOnError)
+			days := fs.Int("days", 30, "Lookback window in days")
+			limit := fs.Int("limit", 100, "Maximum number of profiles")
+			if err := fs.Parse(args[2:]); err != nil {
+				return err
+			}
+			if *days < 1 || *days > 365 {
+				return errors.New("--days must be between 1 and 365")
+			}
+			if *limit < 1 || *limit > 500 {
+				return errors.New("--limit must be between 1 and 500")
+			}
+			profiles, err := store.AgentPerformanceProfiles(
+				context.Background(), time.Now().UTC().Add(-time.Duration(*days)*24*time.Hour), *limit,
+			)
+			if err != nil {
+				return err
+			}
+			if len(profiles) == 0 {
+				fmt.Println("No reliable methodology-v2 performance samples in the selected window")
+				return nil
+			}
+			fmt.Printf("%-96s %8s %7s %14s %14s %s\n", "PROFILE", "SAMPLES", "AGENTS", "P50 TARGET/S", "P95 TARGET/S", "LAST OBSERVED (UTC)")
+			for _, profile := range profiles {
+				fmt.Printf("%-96s %8d %7d %14.3f %14.3f %s\n",
+					profile.ProfileKey, profile.Samples, profile.Agents,
+					profile.P50TargetsPerSec, profile.P95TargetsPerSec,
+					profile.LastObservedAt.UTC().Format(time.RFC3339),
+				)
+			}
+			return nil
+		}
 		rows, err := store.CompareVantages(context.Background(), 200)
 		if err != nil {
 			return err
