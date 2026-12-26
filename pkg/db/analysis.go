@@ -127,7 +127,7 @@ func (s *TSDBStore) AgentPerformanceProfiles(ctx context.Context, since time.Tim
 		  AND s.measurement_quality = 'normal'
 		  AND s.run_config->>'performance_sample_version' = '1'
 		  AND s.run_config->>'performance_profile_key' <> ''
-		  AND s.run_config->>'performance_targets_per_second' ~ '^[0-9]+(\\.[0-9]+)?$'
+		  AND s.run_config->>'performance_targets_per_second' ~ '^[0-9]+(\.[0-9]+)?$'
 		  AND (s.run_config->>'performance_targets_per_second')::double precision > 0
 		  AND EXISTS (
 			SELECT 1 FROM results r
