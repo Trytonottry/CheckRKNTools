@@ -126,17 +126,17 @@ JSON
 		t.Fatalf("agent sent a run_config the server would reject: %v", err)
 	}
 	for key, want := range map[string]string{
-		"timeout":                         "3s",
-		"probe":                           "tcp_tls",
-		"agent_version":                   agentVersion,
-		"job_kind":                        models.ProbeKindTCPTLS,
-		"control_domain":                  "a?b",
-		"performance_sample_version":      "1",
-		"performance_sample_targets":      "1",
-		"performance_sample_duration_ms":  "5",
-		"performance_targets_per_second":  "200.000",
-		"performance_os":                  runtime.GOOS,
-		"performance_arch":                runtime.GOARCH,
+		"timeout":                        "3s",
+		"probe":                          "tcp_tls",
+		"agent_version":                  agentVersion,
+		"job_kind":                       models.ProbeKindTCPTLS,
+		"control_domain":                 "a?b",
+		"performance_sample_version":     "1",
+		"performance_sample_targets":     "1",
+		"performance_sample_duration_ms": "5",
+		"performance_targets_per_second": "200.000",
+		"performance_os":                 runtime.GOOS,
+		"performance_arch":               runtime.GOARCH,
 	} {
 		if payload.RunConfig[key] != want {
 			t.Errorf("run_config[%s] = %q, want %q", key, payload.RunConfig[key], want)
