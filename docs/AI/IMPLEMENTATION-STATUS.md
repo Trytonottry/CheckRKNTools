@@ -6,7 +6,7 @@
 - Performance benchmark limitations are explicit: samples are observational, only methodology-v2 scans with normal measurement quality are aggregated, fewer than five samples are LOW_SAMPLE, and no throughput-driven adaptive feedback loop exists. The controlled 5,000-vs-10,000-target hardware experiment has not been run; no batch-size default change is justified.
 - No new database migration was introduced by PR #37; DNS metadata uses the existing result JSONB envelope and `scans.run_config`.
 - Roadmap decision: Stage 0 production acceptance is deferred by explicit operator decision. Methodology v2 is the active release workstream; Shared dispatch (Stage 16) is next. Stage 0's clean install/upgrade, independent-network, alerting and WAL/PITR evidence remains outstanding.
-- Methodology v2 is ready for its single roadmap release. The release tag has not been created; do not infer publication from merge or CI success.
+- Methodology v2 code and CI acceptance are complete, but the single roadmap release remains gated on the controlled ARM 5,000-vs-10,000-target hardware experiment documented in `docs/roadmap/arm-performance.md`. The release tag has not been created; do not infer publication from merge or CI success.
 
 ## Current master update — 2026-12-26
 
