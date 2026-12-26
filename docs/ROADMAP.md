@@ -1,6 +1,6 @@
 # CheckRKNTools — roadmap
 
-**Status baseline:** master at `a3ba127c4ce14bee11ed5f328eb9df2c38b7cc07` (2026-12-24). Release state and implementation evidence are maintained in `docs/AI/IMPLEMENTATION-STATUS.md`.  
+**Status baseline:** master at `9f7a11023c4ba496be7c9c78ae2b5195f3100ba7` (2026-12-26). Release state and implementation evidence are maintained in `docs/AI/IMPLEMENTATION-STATUS.md`.  
 **Purpose:** strategic roadmap for the existing CheckRKNTools project. This document describes the intended product direction and ordered work; it does not claim that unchecked items are implemented.
 
 ## 1. Product mission
