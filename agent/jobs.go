@@ -298,10 +298,11 @@ func performanceProfileKey(requested, effective models.ScanJobSpec, network *mod
 		asn = network.ASN
 	}
 	return fmt.Sprintf(
-		"v1|%s/%s|cpu=%d|kind=%s|profile=%s|dpi=%t|throttle=%t|workers=%d|timeout=%s|provider=%s|asn=%d",
+		"v1|%s/%s|cpu=%d|kind=%s|profile=%s|ports=%v|dpi=%t|rdns=%t|whois=%t|throttle=%t:%d:%s|workers=%d|timeout=%s|provider=%s|asn=%d",
 		runtime.GOOS, runtime.GOARCH, runtime.NumCPU(), requested.EffectiveKind(),
-		requested.Profile, requested.DoDPI, effective.DoThrottle, effective.Workers,
-		effective.Timeout, provider, asn,
+		requested.Profile, requested.Ports, requested.DoDPI, requested.DoRDNS, requested.DoWhois,
+		effective.DoThrottle, effective.ThrottleSamples, effective.ThrottleInterval,
+		effective.Workers, effective.Timeout, provider, asn,
 	)
 }
 
