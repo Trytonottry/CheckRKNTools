@@ -2,7 +2,9 @@
 
 **Priority:** P1, high  
 **Parent:** [CheckRKNTools roadmap](../ROADMAP.md)  
-**Scope:** scanner classification, agent control measurements, repeatability, cross-vantage verification and dashboard interpretation.
+**Scope:** scanner classification, agent control measurements, repeatability, cross-vantage verification, dashboard interpretation and observational performance benchmarking.
+
+**Implementation status (2026-12-26):** implementation is merged to `master` at `9f7a11023c4ba496be7c9c78ae2b5195f3100ba7`; master CI #810 passed all seven jobs. DNS result metadata and job `run_config` versioning are included. Code and CI acceptance are complete, but release acceptance remains pending the controlled ARM 5,000-vs-10,000-target hardware experiment described in `arm-performance.md`. No tag or release has been published. The experiment must use the same target set/profile and record CPU, peak RSS, job/queue timing, retries, lease expirations and database load; do not change batch defaults without measured evidence.
 
 ## Goal
 
@@ -131,8 +133,8 @@ Implemented dashboard behavior:
 
 ### 8. Methodology versioning
 
-- Add a `methodology_version` identifier to each scan/run context.
-- Persist the effective methodology version and relevant parameters with the scan.
+- Add a `methodology_version` identifier to each scan/run context, including distributed DNS results.
+- Persist the effective methodology version, config schema and probe kind in every agent job report's `run_config`, together with relevant effective parameters.
 - New scanner observations use the explicit identifier `methodology-v2`; historical `2026-12-1` and empty legacy versions remain unchanged.
 - Keep historical results immutable; do not retroactively relabel old scans as v2.
 - Support explicit comparison between versions with clear labels and compatible denominators.
@@ -145,7 +147,7 @@ Implemented dashboard behavior:
 3. Add control endpoint measurements and quality flags.
 4. Add bounded repeat measurements.
 5. Add cross-agent agreement metrics with network-independence caveats.
-6. Record per-job throughput samples and aggregate p50/p95 baselines by hardware/network/workload profile; use these baselines as bounded input to timeout/workers/throttle tuning.
+6. Record per-job throughput samples and aggregate p50/p95 baselines by hardware/network/workload profile. Treat these as observational evidence for operator tuning; the current automatic policy remains CPU/control-health based and does not use throughput feedback.
 7. Update dashboard and introduce methodology versioning before publishing mixed-version comparisons.
 
 The first useful release should stop false certainty: separate timeout/network errors from confirmed evidence and identify unhealthy measurement vantage points. Do not block this on a sophisticated statistical model.
@@ -161,7 +163,7 @@ The first useful release should stop false certainty: separate timeout/network e
 - Repeats are bounded, cancellable and rate-limited.
 - Cross-agent comparison reports overlap, agreement, disagreement and sample size.
 - Dashboard separates supported blocking evidence, network unavailability and indeterminate outcomes.
-- Every scan records `methodology_version`; cross-version comparisons are explicit.
+- Every scan, including distributed DNS scans, records `methodology_version` and an observation timestamp; each agent job report records `config_schema`, `methodology_version` and probe kind in `run_config`; cross-version comparisons are explicit.
 - Completed TCP/TLS scans persist versioned performance samples with a stable profile key; aggregate analysis reports sample count, distinct agents and p50/p95 targets per second, excluding potentially unreliable intervals.
 - Performance sample and aggregation tests pass; the operator can inspect profiles with `checkrkn-server analyze performance`.
 - Classification rules, benchmark semantics and known limitations are documented and covered by tests.

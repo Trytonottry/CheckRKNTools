@@ -7,8 +7,13 @@ The changelog is curated from the Git commit history and release verification. R
 ## [Unreleased]
 
 ### Added
+- Completed Methodology v2 as one roadmap workstream: evidence-aware TCP/DNS/TLS failure classification, independent connectivity controls, bounded retries, cross-agent comparison, conservative adaptive parameters, methodology-aware dashboard analytics and explicit uncertainty handling.
 - Added versioned per-job performance samples for completed TCP/TLS scans, grouped by comparable OS/architecture, CPU, workload, effective settings, provider and ASN profiles.
 - Added `checkrkn-server analyze performance` to report reliable methodology-v2 profile sample counts, distinct agents and p50/p95 targets per second. Samples require healthy control measurements; fewer than five samples are labeled as insufficient for a stable baseline.
+
+### Fixed
+- Persisted `observed_at` and `methodology_version` for distributed DNS observations, matching the TCP/TLS result contract.
+- Added `config_schema`, `methodology_version`, probe kind and job kind to every agent job report's `run_config`.
 
 ### Notes
 - Performance telemetry is observational. It does not by itself establish the optimal batch size or automatically increase workload. Controlled 5,000-vs-10,000-target experiments still require the same target set/profile and operator-side CPU, RSS, queue and database measurements.
@@ -23,7 +28,7 @@ The changelog is curated from the Git commit history and release verification. R
 ## [0.3.4] - 2026-12-25
 
 ### Added
-- Completed Methodology v2 measurement reliability work: structured TCP, DNS and TLS failure observations; independent DNS/TCP/TLS connectivity controls; bounded retries; cross-agent comparison; adaptive scan parameters; and methodology-quality analytics.
+- Added the initial Methodology v2 measurement-reliability components: structured TCP, DNS and TLS failure observations; independent DNS/TCP/TLS connectivity controls; bounded retries; cross-agent comparison; conservative adaptive scan parameters; and methodology-quality analytics. The complete Methodology v2 workstream, including version-contract completion and performance profiling, is recorded under Unreleased for its single milestone release.
 - Added persisted methodology versioning and explicit uncertainty handling so network failures are not treated as proof of blocking.
 - Added Windows amd64 and OpenWrt cross-build jobs to CI, covering x86-64, aarch64, armv7, mipsel-24kc and mips-24kc targets.
 - Added versioned bulk exact-IP target lists with streaming PostgreSQL COPY import, strict validation, duplicate accounting, SHA-256 provenance, atomic activation and rollback.
