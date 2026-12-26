@@ -83,11 +83,11 @@ CI passing is not equivalent to production acceptance. Do not mark installation,
 | Execution order | Workstream | Priority | Start condition / exit condition |
 |---:|---|---:|---|
 | 0 | Production baseline and acceptance (Stage 0) | P0 | Existing release, database, dashboard privacy, DNS path and independent-agent operation are verified; unresolved risks recorded |
-| 1 | Methodology v2 — measurement reliability (Stage 17) | P0/P1 | Classification and control measurements prevent timeout/UNREACHABLE from being presented as confirmed blocking; methodology is versioned |
+| 1 | Methodology v2 — measurement reliability and performance benchmark (Stage 17 + folded Stage 12) | P0/P1 | Classification, control measurements and per-profile performance samples prevent false certainty and establish measured agent baselines |
 | 2 | Shared dispatch design and migration (Stage 16) | P0/P1 | Reviewed design and feature-flagged shared queue with atomic claims, idempotency, leases, fencing and rollback |
 | 3 | Agent progress telemetry and Watchdog (Stage 11) | P1 | Progress is observable; Watchdog detects incidents with bounded reads and separate SQLite history |
 | 4 | Recovery, installation and operational acceptance (Stages 0/11) | P0/P1 | Clean install/upgrade, independent networks, recovery, alerts, backup/restore and RPO/RTO demonstrated |
-| 5 | Agent performance and ARM profiles (Stage 12) | P1 | Benchmarks establish safe batch, concurrency and timeout settings |
+
 | 6 | Operator portal and methodology-aware analytics (Stage 13) | P1/P2 | Operators inspect fleet health and measurement evidence; public/private boundaries and methodology versions enforced |
 | 7 | Observation contract completion (Stage 1) | P1 | Typed TLS metadata and remaining mixed-version/data-path gaps tested end-to-end |
 | 8 | Dataset ingestion/provenance audit (Stage 2) | P2, maintenance | Existing import pipeline verified reproducible; only concrete gaps addressed |
@@ -138,7 +138,7 @@ The mapping below is intentionally version-neutral until each item is accepted. 
 | 2 | Shared dispatch | Shared dispatch | Pending |
 | 3 | Progress telemetry and Watchdog | Agent telemetry and Watchdog | Pending |
 | 4 | Recovery and production operations | Recovery and operations | Pending |
-| 5 | ARM/performance | ARM performance | Pending |
+
 | 6 | Operator portal | Operator portal and analytics | Pending |
 | 7 | Observation contract completion | Observation contract completion | Pending |
 | 8 | Research foundations | Dataset ingestion and provenance audit | Pending |
@@ -438,14 +438,14 @@ A module is done only when the behavior is implemented, persisted where required
 
 ## 18. Immediate execution queue
 
-Updated 2026-12-25. This is the single ordered execution list. Only the first unfinished item is active; later items are not parallel projects.
+Updated 2026-12-26. Stage 12 performance telemetry/aggregation is folded into Methodology v2; this is the single ordered execution list. Only the first unfinished item is active; later items are not parallel projects.
 
 1. **Production baseline and acceptance (P0):** review implementation/status against the deployed release; preview the public dashboard against a disposable database copy; verify privacy, sparse/empty states and query performance; complete distributed DNS end-to-end validation. Record actual gaps rather than assuming old acceptance statements are current.
-2. **Methodology v2 (P0/P1):** audit verdict classification and persisted observations; separate DNS/TCP/TLS stages and network error classes; implement independent control endpoints and measurement-quality flags. Then add bounded repeats, cross-agent comparison, adaptive parameters and methodology versioning. TCP timeout is not proof of blocking.
+2. **Methodology v2 (P0/P1):** audit verdict classification and persisted observations; separate DNS/TCP/TLS stages and network error classes; implement independent control endpoints and measurement-quality flags. Add bounded repeats, cross-agent comparison, per-profile agent throughput benchmarking, adaptive parameters and methodology versioning. TCP timeout is not proof of blocking.
 3. **Shared dispatch (P0/P1):** finish [design issue #31](https://github.com/Trytonottry/CheckRKNTools/issues/31), then implement the smallest feature-flagged shared-queue migration. Preserve pinned jobs, idempotency, capabilities, fairness, leases, fencing, retries and rollback. No switch before concurrency and mixed-version tests pass.
 4. **Progress telemetry and Watchdog (P1):** implement [progress telemetry #27](https://github.com/Trytonottry/CheckRKNTools/issues/27), then [Watchdog MVP #26](https://github.com/Trytonottry/CheckRKNTools/issues/26). Keep Watchdog detection/reporting-only with separate SQLite history and bounded PostgreSQL reads.
 5. **Recovery and production operations (P0/P1):** validate lease expiry, retry, fencing, duplicate delivery, server restart and agent-loss recovery (including [issue #7](https://github.com/Trytonottry/CheckRKNTools/issues/7)); verify clean-VM install/upgrade, independent-network operation, alerts, backup/restore and WAL/PITR/RPO/RTO.
-6. **ARM/performance (P1):** run [5,000 vs 10,000 target benchmark #28](https://github.com/Trytonottry/CheckRKNTools/issues/28) on Orange Pi Zero 3. Measure throughput, p50/p95, CPU, RSS, failures, retries, queue latency and DB/scheduler overhead. Do not change global defaults before evidence.
+ 
 7. **Operator portal (P1/P2):** implement [portal work #29](https://github.com/Trytonottry/CheckRKNTools/issues/29) after the methodology data contract is stable. Separate public aggregate data from privileged operator views; expose measurement quality, uncertainty and methodology version.
 8. **Observation contract completion (P1):** finish typed TLS handshake metadata and verify scanner→agent→API→database→read path, including compatibility.
 9. **Research foundations (P2):** audit the already implemented dataset ingestion/provenance path and close only demonstrated gaps. Do not rebuild completed ingestion work.
@@ -485,9 +485,9 @@ Progress telemetry is a separate agent→server contract. It reports processed/t
 
 ## 21. ARM performance and adaptive job sizing
 
-**Priority:** P1. Detailed plan: [arm-performance.md](roadmap/arm-performance.md).
+**Priority:** P1. Performance sample collection and per-profile aggregation are folded into Methodology v2; there is no separate release for this stage. Detailed hardware experiment: [arm-performance.md](roadmap/arm-performance.md).
 
-The proposed 5,000-target batch for Orange Pi Zero 3 is a benchmark hypothesis, not a default change. Compare 5,000 and 10,000 targets under the same workload. Measure total throughput, p50/p95 job duration, CPU, RSS, failure/retry rate, queue latency and PostgreSQL/Scheduler overhead. Choose per-agent or per-profile limits only after results are recorded. Keep x86-64 behavior unchanged until separately measured.
+Methodology v2 records completed-job throughput by comparable hardware/workload/network profile and exposes p50/p95 summaries. This does not replace the controlled 5,000-vs-10,000-target experiment on representative hardware. That experiment must keep target set and scan parameters constant and record total throughput, p50/p95 duration, CPU, RSS, failure/retry rate, queue latency and PostgreSQL/Scheduler overhead. Do not change global defaults based on observational samples alone.
 
 Release builds should explicitly cover the supported Linux architectures (initially amd64/arm64); 32-bit ARM is a separate compatibility decision. CI cross-compilation is not a substitute for runtime tests on representative boards.
 
