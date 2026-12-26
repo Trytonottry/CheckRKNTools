@@ -92,14 +92,17 @@ counts are intentionally not fabricated; `vantages` is the actual sample
 size. A future target-assignment ledger would be required to calculate true
 missing observations.
 
-### 5. Adaptive scan parameters
+### 5. Agent performance benchmark and adaptive parameters
 
-- Re-evaluate `timeout`, `workers` and `throttle` using measured agent throughput and channel quality.
-- Benchmark per hardware/network profile rather than assuming one global optimal setting.
-- Detect local resource saturation and control-endpoint degradation as possible confounders.
-- Keep concurrency, retry and total workload bounded. Do not increase load automatically in response to failures.
+- Record a performance sample for each completed TCP/TLS scan with valid target count and duration.
+- Group samples by a comparable profile key: OS/architecture, CPU count, probe kind, scan profile, DPI/throttle settings, effective workers/timeout, provider and ASN. Do not use agent IDs or public IPs as profile dimensions.
+- Persist sample version, target count, duration, targets/second and profile key in the private scan `run_config`; retain the raw scan and its original observations.
+- Aggregate reliable `methodology-v2` samples by profile and report sample count, distinct agents, p50 and p95 targets/second. Exclude scans marked `potentially_unreliable`; label small samples and do not infer a stable baseline from fewer than five samples.
+- Expose the aggregate through `checkrkn-server analyze performance`; this is an operator analysis command, not part of the public dashboard.
+- Use benchmark baselines together with CPU count and fresh control RTT/health when tuning `timeout`, `workers` and `throttle`. Do not automatically increase operator-requested load. Any automatic reduction must be bounded, explainable and recorded in `run_config`.
+- Treat completed-job throughput as an observational benchmark, not a controlled 5k-vs-10k batch experiment. Batch-size changes require a same-target, same-profile comparison and operator-side CPU/RSS/queue/database measurements.
 - Current policy only reduces requested load: cap workers at twice the CPU count; halve throttle samples and enforce at least a 100 ms interval on degraded controls/high RTT; use one throttle sample and at least 250 ms when controls are unavailable. Cap the throttle interval at 1 second.
-- Persist requested and effective timeout, workers, throttle enablement, sample count and interval in `run_config`, together with control health and adaptive reasons.
+- Persist requested and effective timeout, workers, throttle enablement, sample count and interval in `run_config`, together with control health, adaptive reasons and benchmark metadata.
 
 ### 6. Stage-level measurement model
 
@@ -142,7 +145,7 @@ Implemented dashboard behavior:
 3. Add control endpoint measurements and quality flags.
 4. Add bounded repeat measurements.
 5. Add cross-agent agreement metrics with network-independence caveats.
-6. Benchmark and tune timeout/workers/throttle by profile.
+6. Record per-job throughput samples and aggregate p50/p95 baselines by hardware/network/workload profile; use these baselines as bounded input to timeout/workers/throttle tuning.
 7. Update dashboard and introduce methodology versioning before publishing mixed-version comparisons.
 
 The first useful release should stop false certainty: separate timeout/network errors from confirmed evidence and identify unhealthy measurement vantage points. Do not block this on a sophisticated statistical model.
@@ -159,7 +162,9 @@ The first useful release should stop false certainty: separate timeout/network e
 - Cross-agent comparison reports overlap, agreement, disagreement and sample size.
 - Dashboard separates supported blocking evidence, network unavailability and indeterminate outcomes.
 - Every scan records `methodology_version`; cross-version comparisons are explicit.
-- Classification rules and known limitations are documented and covered by tests.
+- Completed TCP/TLS scans persist versioned performance samples with a stable profile key; aggregate analysis reports sample count, distinct agents and p50/p95 targets per second, excluding potentially unreliable intervals.
+- Performance sample and aggregation tests pass; the operator can inspect profiles with `checkrkn-server analyze performance`.
+- Classification rules, benchmark semantics and known limitations are documented and covered by tests.
 
 ## Non-goals and constraints
 
