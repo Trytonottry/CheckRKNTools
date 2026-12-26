@@ -4,7 +4,7 @@
 **Parent:** [CheckRKNTools roadmap](../ROADMAP.md)  
 **Scope:** scanner classification, agent control measurements, repeatability, cross-vantage verification, dashboard interpretation and observational performance benchmarking.
 
-**Implementation status (2026-12-26):** implementation is merged to `master` at `9f7a11023c4ba496be7c9c78ae2b5195f3100ba7`; master CI #810 passed all seven jobs. DNS result metadata and job `run_config` versioning are included. This workstream is ready for its single roadmap release; no tag or release has been published for it yet. The 5k-vs-10k hardware experiment remains an operator follow-up and is not represented as completed or as evidence for changing batch defaults.
+**Implementation status (2026-12-26):** implementation is merged to `master` at `9f7a11023c4ba496be7c9c78ae2b5195f3100ba7`; master CI #810 passed all seven jobs. DNS result metadata and job `run_config` versioning are included. Code and CI acceptance are complete, but release acceptance remains pending the controlled ARM 5,000-vs-10,000-target hardware experiment described in `arm-performance.md`. No tag or release has been published. The experiment must use the same target set/profile and record CPU, peak RSS, job/queue timing, retries, lease expirations and database load; do not change batch defaults without measured evidence.
 
 ## Goal
 
