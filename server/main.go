@@ -401,11 +401,15 @@ func runAdminCommand(args []string) error {
 				fmt.Println("No reliable methodology-v2 performance samples in the selected window")
 				return nil
 			}
-			fmt.Printf("%-96s %8s %7s %14s %14s %s\n", "PROFILE", "SAMPLES", "AGENTS", "P50 TARGET/S", "P95 TARGET/S", "LAST OBSERVED (UTC)")
+			fmt.Printf("%-96s %8s %7s %14s %14s %-10s %s\n", "PROFILE", "SAMPLES", "AGENTS", "P50 TARGET/S", "P95 TARGET/S", "BASELINE", "LAST OBSERVED (UTC)")
 			for _, profile := range profiles {
-				fmt.Printf("%-96s %8d %7d %14.3f %14.3f %s\n",
+				baseline := "LOW_SAMPLE"
+				if profile.SufficientSamples {
+					baseline = "READY"
+				}
+				fmt.Printf("%-96s %8d %7d %14.3f %14.3f %-10s %s\n",
 					profile.ProfileKey, profile.Samples, profile.Agents,
-					profile.P50TargetsPerSec, profile.P95TargetsPerSec,
+					profile.P50TargetsPerSec, profile.P95TargetsPerSec, baseline,
 					profile.LastObservedAt.UTC().Format(time.RFC3339),
 				)
 			}
