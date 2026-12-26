@@ -87,7 +87,6 @@ CI passing is not equivalent to production acceptance. Do not mark installation,
 | 2 | Shared dispatch design and migration (Stage 16) | P0/P1 | Reviewed design and feature-flagged shared queue with atomic claims, idempotency, leases, fencing and rollback |
 | 3 | Agent progress telemetry and Watchdog (Stage 11) | P1 | Progress is observable; Watchdog detects incidents with bounded reads and separate SQLite history |
 | 4 | Recovery, installation and operational acceptance (Stages 0/11) | P0/P1 | Clean install/upgrade, independent networks, recovery, alerts, backup/restore and RPO/RTO demonstrated |
-
 | 5 | Operator portal and methodology-aware analytics (Stage 13) | P1/P2 | Operators inspect fleet health and measurement evidence; public/private boundaries and methodology versions enforced |
 | 6 | Observation contract completion (Stage 1) | P1 | Typed TLS metadata and remaining mixed-version/data-path gaps tested end-to-end |
 | 7 | Dataset ingestion/provenance audit (Stage 2) | P2, maintenance | Existing import pipeline verified reproducible; only concrete gaps addressed |
@@ -138,7 +137,6 @@ The mapping below is intentionally version-neutral until each item is accepted. 
 | 2 | Shared dispatch | Shared dispatch | Pending |
 | 3 | Progress telemetry and Watchdog | Agent telemetry and Watchdog | Pending |
 | 4 | Recovery and production operations | Recovery and operations | Pending |
-
 | 5 | Operator portal | Operator portal and analytics | Pending |
 | 6 | Observation contract completion | Observation contract completion | Pending |
 | 7 | Research foundations | Dataset ingestion and provenance audit | Pending |
@@ -445,7 +443,6 @@ Updated 2026-12-26. Stage 12 performance telemetry/aggregation is folded into Me
 3. **Shared dispatch (P0/P1):** finish [design issue #31](https://github.com/Trytonottry/CheckRKNTools/issues/31), then implement the smallest feature-flagged shared-queue migration. Preserve pinned jobs, idempotency, capabilities, fairness, leases, fencing, retries and rollback. No switch before concurrency and mixed-version tests pass.
 4. **Progress telemetry and Watchdog (P1):** implement [progress telemetry #27](https://github.com/Trytonottry/CheckRKNTools/issues/27), then [Watchdog MVP #26](https://github.com/Trytonottry/CheckRKNTools/issues/26). Keep Watchdog detection/reporting-only with separate SQLite history and bounded PostgreSQL reads.
 5. **Recovery and production operations (P0/P1):** validate lease expiry, retry, fencing, duplicate delivery, server restart and agent-loss recovery (including [issue #7](https://github.com/Trytonottry/CheckRKNTools/issues/7)); verify clean-VM install/upgrade, independent-network operation, alerts, backup/restore and WAL/PITR/RPO/RTO.
-
 6. **Operator portal (P1/P2):** implement [portal work #29](https://github.com/Trytonottry/CheckRKNTools/issues/29) after the methodology data contract is stable. Separate public aggregate data from privileged operator views; expose measurement quality, uncertainty and methodology version.
 7. **Observation contract completion (P1):** finish typed TLS handshake metadata and verify scanner→agent→API→database→read path, including compatibility.
 8. **Research foundations (P2):** audit the already implemented dataset ingestion/provenance path and close only demonstrated gaps. Do not rebuild completed ingestion work.
