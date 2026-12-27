@@ -1,0 +1,244 @@
+package update
+
+import (
+	"archive/tar"
+	"bufio"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	repository = "Trytonottry/CheckRKNTools"
+	maxReleaseJSON = 2 << 20
+	maxArchiveSize = 256 << 20
+	maxBinarySize = 128 << 20
+	updateLockPath = "/run/lock/checkrkntools-update.lock"
+	defaultBackupDir = "/var/backups/checkrkntools"
+)
+
+type Binary struct { AssetName, Path string }
+type Options struct {
+	Component, Installed, Service, ConfigPath, DatabaseURL, HealthURL, BackupDir string
+	Binaries []Binary
+	Preserve []string
+}
+type release struct {
+	TagName string json:"tag_name"
+	Draft bool json:"draft"
+	Prerelease bool json:"prerelease"
+	Assets []struct {
+		Name string json:"name"
+		BrowserDownloadURL string json:"browser_download_url"
+	} json:"assets"
+}
+type backupManifest struct {
+	CreatedAt time.Time json:"created_at"
+	Component string json:"component"
+	From string json:"from_version"
+	To string json:"to_version"
+	ReleaseURL string json:"release_url"
+	Files []string json:"files"
+	Database string json:"database_backup,omitempty"
+}
+
+var lockMu sync.Mutex
+
+func Run(ctx context.Context, opts Options) error {
+	if opts.Component != "server" && opts.Component != "agent" { return errors.New("unsupported update component") }
+	if opts.Service == "" || len(opts.Binaries) == 0 { return errors.New("service and binary destinations are required") }
+	if runtime.GOOS != "linux" || (runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64") {
+		return fmt.Errorf("self-update is supported only on Linux amd64/arm64 (current: %s/%s)", runtime.GOOS, runtime.GOARCH)
+	}
+	if os.Geteuid() != 0 { return errors.New("self-update must be run as root") }
+	lockMu.Lock()
+	defer lockMu.Unlock()
+	if err := os.MkdirAll(filepath.Dir(updateLockPath), 0755); err != nil { return err }
+	lock, err := os.OpenFile(updateLockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		if errors.Is(err, os.ErrExist) { return errors.New("another CheckRKNTools update appears to be running") }
+		return fmt.Errorf("create update lock: %w", err)
+	}
+	_ = lock.Close()
+	defer os.Remove(updateLockPath)
+
+	client := &http.Client{Timeout: 2*time.Minute}
+	rel, releaseURL, err := latestRelease(ctx, client)
+	if err != nil { return err }
+	version := strings.TrimPrefix(rel.TagName, "v")
+	if version == "" { return errors.New("GitHub returned an invalid release tag") }
+	archiveName := fmt.Sprintf("checkrntools_%s_%s_linux_%s.tar.gz", version, opts.Component, runtime.GOARCH)
+	assetURL, checksumsURL := "", ""
+	for _, asset := range rel.Assets {
+		if asset.Name == archiveName { assetURL = asset.BrowserDownloadURL }
+		if asset.Name == "SHA256SUMS" { checksumsURL = asset.BrowserDownloadURL }
+	}
+	if assetURL == "" || checksumsURL == "" { return fmt.Errorf("release %s is missing %q or SHA256SUMS", rel.TagName, archiveName) }
+
+	backupRoot := opts.BackupDir
+	if backupRoot == "" { backupRoot = defaultBackupDir }
+	if err := os.MkdirAll(backupRoot, 0700); err != nil { return fmt.Errorf("create backup root: %w", err) }
+	backupDir, err := os.MkdirTemp(backupRoot, "update-"+opts.Component+"-"+time.Now().UTC().Format("20060102T150405Z")+"-")
+	if err != nil { return fmt.Errorf("create update backup: %w", err) }
+	if err := os.Chmod(backupDir, 0700); err != nil { return err }
+	manifest := backupManifest{CreatedAt:time.Now().UTC(), Component:opts.Component, From:opts.Installed, To:rel.TagName, ReleaseURL:releaseURL}
+	writeManifest := func() error {
+		data, e := json.MarshalIndent(manifest, "", "  "); if e != nil { return e }
+		return os.WriteFile(filepath.Join(backupDir,"manifest.json"), data,0600)
+	}
+
+	paths := append([]string(nil), opts.Preserve...)
+	if opts.ConfigPath != "" { paths = append(paths,opts.ConfigPath) }
+	for _, path := range unique(paths) {
+		if err := copyFile(path,filepath.Join(backupDir,"preserved",filepath.Base(path))); err != nil {
+			if !errors.Is(err,os.ErrNotExist) { return fmt.Errorf("backup protected file %q: %w",path,err) }
+			continue
+		}
+		manifest.Files=append(manifest.Files,path)
+	}
+	unit, err := exec.CommandContext(ctx,"systemctl","cat",opts.Service).Output()
+	if err != nil { return fmt.Errorf("cannot capture systemd unit %q; update aborted",opts.Service) }
+	if err := os.WriteFile(filepath.Join(backupDir,"systemd-unit.txt"),unit,0600); err != nil { return fmt.Errorf("backup systemd unit: %w",err) }
+	manifest.Files=append(manifest.Files,"systemd:"+opts.Service)
+
+	if opts.Component=="server" {
+		if opts.DatabaseURL=="" { return errors.New("server update requires database.url or DB_URL for a pre-update database backup") }
+		dumpPath:=filepath.Join(backupDir,"database.dump")
+		cmd:=exec.CommandContext(ctx,"pg_dump","--no-password","--format=custom","--no-owner","--file",dumpPath,opts.DatabaseURL)
+		if output,dumpErr:=cmd.CombinedOutput(); dumpErr!=nil {
+			_ = os.Remove(dumpPath); _ = output
+			return errors.New("pg_dump failed; server update aborted before service stop or binary replacement")
+		}
+		info,statErr:=os.Stat(dumpPath)
+		if statErr!=nil || info.Size()==0 { return errors.New("database backup is empty or unavailable; update aborted") }
+		manifest.Database="database.dump"
+	}
+	if err:=writeManifest(); err!=nil { return fmt.Errorf("write backup manifest: %w",err) }
+
+	archive,err:=downloadToTemp(ctx,client,assetURL,maxArchiveSize); if err!=nil { return fmt.Errorf("download release archive: %w",err) }; defer os.Remove(archive)
+	checksums,err:=downloadToTemp(ctx,client,checksumsURL,1<<20); if err!=nil { return fmt.Errorf("download release checksums: %w",err) }; defer os.Remove(checksums)
+	if err:=verifyChecksum(checksums,archiveName,archive); err!=nil { return fmt.Errorf("release integrity check: %w",err) }
+	staged,err:=stageArchive(archive,opts.Binaries); if err!=nil { return err }
+	defer func(){ for _,p:=range staged { _=os.Remove(p) } }()
+
+	old:=make(map[string]string,len(opts.Binaries))
+	for _,b:=range opts.Binaries {
+		backupPath:=filepath.Join(backupDir,"binaries",filepath.Base(b.Path))
+		if err:=copyFile(b.Path,backupPath); err!=nil { return fmt.Errorf("backup current binary %q: %w",b.Path,err) }
+		old[b.Path]=backupPath
+		manifest.Files=append(manifest.Files,b.Path)
+	}
+	if err:=writeManifest(); err!=nil { return err }
+	if err:=systemctl(ctx,"stop",opts.Service); err!=nil { return fmt.Errorf("stop service %s: %w",opts.Service,err) }
+	replaced:=make([]string,0,len(opts.Binaries))
+	rollback:=func(cause error) error {
+		var restoreErr error
+		for i:=len(replaced)-1;i>=0;i-- { target:=replaced[i]; if e:=copyFile(old[target],target); e!=nil && restoreErr==nil { restoreErr=e } }
+		startErr:=systemctl(context.Background(),"start",opts.Service)
+		if restoreErr!=nil || startErr!=nil { return fmt.Errorf("%v; rollback incomplete (backup %s): binary restore=%v service start=%v",cause,backupDir,restoreErr,startErr) }
+		return fmt.Errorf("%v; previous binaries restored and service restarted (backup %s)",cause,backupDir)
+	}
+	for _,b:=range opts.Binaries {
+		if err:=os.Rename(staged[b.Path],b.Path); err!=nil { return rollback(fmt.Errorf("replace %s: %w",b.Path,err)) }
+		replaced=append(replaced,b.Path)
+	}
+	if err:=systemctl(ctx,"start",opts.Service); err!=nil { return rollback(fmt.Errorf("start updated service: %w",err)) }
+	if opts.HealthURL!="" {
+		if err:=waitHealth(ctx,client,opts.HealthURL,60*time.Second); err!=nil {
+			_ = systemctl(context.Background(),"stop",opts.Service)
+			return rollback(fmt.Errorf("updated service health check failed: %w",err))
+		}
+	}
+	if err:=writeManifest(); err!=nil { return fmt.Errorf("update succeeded but manifest finalization failed (backup %s): %w",backupDir,err) }
+	fmt.Printf("Updated %s: %s -> %s\nBackup: %s\n",opts.Component,opts.Installed,rel.TagName,backupDir)
+	return nil
+}
+
+func latestRelease(ctx context.Context,client *http.Client)(release,string,error){
+	var rel release
+	endpoint:="https://api.github.com/repos/"+repository+"/releases/latest"
+	req,err:=http.NewRequestWithContext(ctx,http.MethodGet,endpoint,nil); if err!=nil{return rel,"",err}
+	req.Header.Set("Accept","application/vnd.github+json"); req.Header.Set("X-GitHub-Api-Version","2022-11-28")
+	resp,err:=client.Do(req); if err!=nil{return rel,"",fmt.Errorf("query latest GitHub release: %w",err)}; defer resp.Body.Close()
+	if resp.StatusCode!=http.StatusOK{return rel,"",fmt.Errorf("GitHub release API returned HTTP %d",resp.StatusCode)}
+	if err:=json.NewDecoder(io.LimitReader(resp.Body,maxReleaseJSON)).Decode(&rel);err!=nil{return rel,"",fmt.Errorf("decode GitHub release: %w",err)}
+	if rel.Draft||rel.Prerelease||rel.TagName==""{return rel,"",errors.New("GitHub latest endpoint returned a draft, prerelease or invalid release")}
+	return rel,"https://github.com/"+repository+"/releases/tag/"+rel.TagName,nil
+}
+
+func downloadToTemp(ctx context.Context,client *http.Client,rawURL string,limit int64)(string,error){
+	u,err:=url.Parse(rawURL); if err!=nil||u.Scheme!="https"||u.Host==""{return "",errors.New("release asset URL must be HTTPS")}
+	req,err:=http.NewRequestWithContext(ctx,http.MethodGet,rawURL,nil);if err!=nil{return "",err}
+	resp,err:=client.Do(req);if err!=nil{return "",err};defer resp.Body.Close()
+	if resp.StatusCode!=http.StatusOK{return "",fmt.Errorf("asset download returned HTTP %d",resp.StatusCode)}
+	if resp.ContentLength>limit{return "",errors.New("release asset exceeds size limit")}
+	f,err:=os.CreateTemp("","checkrkntools-update-*");if err!=nil{return "",err};name:=f.Name()
+	n,copyErr:=io.Copy(f,io.LimitReader(resp.Body,limit+1));if copyErr==nil&&n>limit{copyErr=errors.New("release asset exceeds size limit")}
+	if copyErr==nil{copyErr=f.Sync()};closeErr:=f.Close()
+	if copyErr!=nil{_ = os.Remove(name);return "",copyErr};if closeErr!=nil{_ = os.Remove(name);return "",closeErr};return name,nil
+}
+
+func verifyChecksum(checksumPath,name,archivePath string)error{
+	file,err:=os.Open(checksumPath);if err!=nil{return err};defer file.Close()
+	scanner:=bufio.NewScanner(file);found:="";count:=0
+	for scanner.Scan(){fields:=strings.Fields(scanner.Text());if len(fields)==2&&strings.TrimPrefix(fields[1],"*")==name{count++;found=fields[0]}}
+	if err:=scanner.Err();err!=nil{return err};if count!=1||len(found)!=64{return errors.New("checksum entry is missing, duplicated or malformed")}
+	f,err:=os.Open(archivePath);if err!=nil{return err};defer f.Close()
+	h:=sha256.New();if _,err:=io.Copy(h,f);err!=nil{return err}
+	if !strings.EqualFold(found,hex.EncodeToString(h.Sum(nil))){return errors.New("SHA256 mismatch")};return nil
+}
+
+func stageArchive(archivePath string,binaries []Binary)(map[string]string,error){
+	expected:=make(map[string]Binary,len(binaries));for _,b:=range binaries{if b.AssetName==""||b.Path==""{return nil,errors.New("invalid binary mapping")};expected[b.AssetName]=b}
+	archive,err:=os.Open(archivePath);if err!=nil{return nil,err};defer archive.Close()
+	gz,err:=gzip.NewReader(archive);if err!=nil{return nil,err};defer gz.Close()
+	tr:=tar.NewReader(gz);staged:=make(map[string]string,len(binaries))
+	for{hdr,err:=tr.Next();if errors.Is(err,io.EOF){break};if err!=nil{cleanup(staged);return nil,fmt.Errorf("read release archive: %w",err)}
+		if hdr.Typeflag==tar.TypeDir{if hdr.Name==""||strings.HasPrefix(hdr.Name,"/")||strings.Contains(hdr.Name,".."){cleanup(staged);return nil,errors.New("unsafe archive directory")};continue}
+		if hdr.Typeflag!=tar.TypeReg||hdr.Size<=0||hdr.Size>maxBinarySize{cleanup(staged);return nil,fmt.Errorf("unsupported archive member %q",hdr.Name)}
+		if strings.HasPrefix(hdr.Name,"/")||strings.Contains(hdr.Name,string(rune(92)))||strings.Contains(hdr.Name,"../"){cleanup(staged);return nil,fmt.Errorf("unsafe archive path %q",hdr.Name)}
+		base:=filepath.Base(hdr.Name);b,ok:=expected[base]
+		if !ok||filepath.Dir(hdr.Name)=="."||strings.Count(filepath.ToSlash(hdr.Name),"/")!=1{cleanup(staged);return nil,fmt.Errorf("unexpected archive member %q",hdr.Name)}
+		if _,exists:=staged[b.Path];exists{cleanup(staged);return nil,fmt.Errorf("duplicate archive member %q",base)}
+		if err:=os.MkdirAll(filepath.Dir(b.Path),0755);err!=nil{cleanup(staged);return nil,err}
+		f,err:=os.CreateTemp(filepath.Dir(b.Path),".checkrkntools-update-*");if err!=nil{cleanup(staged);return nil,err};tmp:=f.Name()
+		n,copyErr:=io.Copy(f,io.LimitReader(tr,maxBinarySize+1));if copyErr==nil&&n!=hdr.Size{copyErr=errors.New("archive member size mismatch")}
+		if copyErr==nil{copyErr=f.Chmod(0755)};if copyErr==nil{copyErr=f.Sync()};closeErr:=f.Close()
+		if copyErr!=nil||closeErr!=nil{_ = os.Remove(tmp);cleanup(staged);if copyErr!=nil{return nil,copyErr};return nil,closeErr}
+		staged[b.Path]=tmp
+	}
+	if len(staged)!=len(expected){cleanup(staged);return nil,errors.New("release archive does not contain the complete expected binary set")}
+	return staged,nil
+}
+
+func cleanup(paths map[string]string){for _,p:=range paths{_ = os.Remove(p)}}
+func unique(paths []string)[]string{seen:=map[string]bool{};out:=make([]string,0,len(paths));for _,p:=range paths{p=filepath.Clean(p);if !seen[p]{seen[p]=true;out=append(out,p)}};return out}
+func copyFile(source,destination string)error{
+	info,err:=os.Stat(source);if err!=nil{return err};if !info.Mode().IsRegular(){return fmt.Errorf("%s is not a regular file",source)}
+	if err:=os.MkdirAll(filepath.Dir(destination),0700);err!=nil{return err};in,err:=os.Open(source);if err!=nil{return err};defer in.Close()
+	out,err:=os.OpenFile(destination,os.O_CREATE|os.O_TRUNC|os.O_WRONLY,0600);if err!=nil{return err}
+	_,copyErr:=io.Copy(out,in);if copyErr==nil{copyErr=out.Sync()};closeErr:=out.Close();if copyErr!=nil{return copyErr};if closeErr!=nil{return closeErr}
+	return os.Chmod(destination,info.Mode().Perm())
+}
+func systemctl(ctx context.Context,action,service string)error{cmd:=exec.CommandContext(ctx,"systemctl",action,service);if output,err:=cmd.CombinedOutput();err!=nil{return fmt.Errorf("systemctl %s failed: %s",action,strings.TrimSpace(string(output)))};return nil}
+func waitHealth(ctx context.Context,client *http.Client,endpoint string,timeout time.Duration)error{
+	deadline:=time.Now().Add(timeout);for time.Now().Before(deadline){req,err:=http.NewRequestWithContext(ctx,http.MethodGet,endpoint,nil);if err==nil{resp,e:=client.Do(req);if e==nil{_,_=io.Copy(io.Discard,io.LimitReader(resp.Body,4096));resp.Body.Close();if resp.StatusCode>=200&&resp.StatusCode<300{return nil}}}
+		select{case <-ctx.Done():return ctx.Err();case <-time.After(2*time.Second):}}
+	return errors.New("health endpoint did not become ready before timeout")
+}
+func LocalHealthURL(listenAddr string)string{host,port,err:=net.SplitHostPort(listenAddr);if err!=nil{return ""};if host==""||host=="0.0.0.0"||host=="::"{host="127.0.0.1"};return "http://"+net.JoinHostPort(host,port)+"/health"}
