@@ -7,16 +7,16 @@ Linux amd64/arm64 systemd deployments only. Run as root. **Bootstrap note:** rel
 Server:
 
 ```bash
-sudo /opt/CheckRKNTools/checkrkn-server --config /etc/checkrkntools/config.yaml --update
+sudo /opt/CheckRKNTools/checkrkn-server --update
 ```
 
 Agent:
 
 ```bash
-sudo /usr/local/bin/checkrkn-agent --config /etc/checkrkntools-agent/agent.yaml --update
+sudo /usr/local/bin/checkrkn-agent --update
 ```
 
-Use `--version` to print the embedded release version. The updater selects the latest stable GitHub Release, verifies the exact archive against `SHA256SUMS`, validates archive members, stages binaries beside their destinations, and updates the systemd service. Agent update replaces `checkrkn-agent` and `ip_checker` together without rewriting the state file or spool.
+Use `--version` to print the embedded release version. If the default `config.yaml` or `agent.yaml` is absent in the current directory, the updater falls back to the standard installed path under `/etc`; pass `--config` only when using a non-standard location. The updater selects the latest stable GitHub Release, verifies the exact archive against `SHA256SUMS`, validates archive members, stages binaries beside their destinations, and updates the systemd service. Agent update replaces `checkrkn-agent` and `ip_checker` together without rewriting the state file or spool.
 
 ## Backups
 
@@ -29,7 +29,7 @@ A failed server database dump aborts before stopping the service or replacing bi
 
 ## Recovery
 
-On replacement or health-check failure, the updater restores the previous binaries and attempts to restart the previous service. The backup path is printed.
+On replacement or post-update health-check failure, the updater stops the service, restores the previous binaries atomically, restarts the previous service, and verifies its active state plus health/heartbeat. If rollback health validation also fails, the command reports that manual recovery is required. The backup path is printed.
 
 Database restore is deliberately not automatic. The dump is a consistent snapshot from the time `pg_dump` ran; writes after that snapshot are not included. Do not restore it merely because binary rollback occurred. Stop the server, assess subsequent writes, and make an explicit restore decision. Review `database-globals.sql` separately if it exists; the manifest records when global roles could not be exported.
 
