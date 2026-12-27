@@ -89,23 +89,34 @@ func main() {
 	updateNow := flag.Bool("update", false, "Update this agent to the latest stable release")
 	showVersion := flag.Bool("version", false, "Print agent version")
 	flag.Parse()
-	if *showVersion { fmt.Println(agentVersion); return }
+	if *showVersion {
+		fmt.Println(agentVersion)
+		return
+	}
 
 	cfg, err := loadAgentConfig(*configPath)
 	if err != nil {
 		log.Fatal(err)
 	}
 	if *updateNow {
-		if _, err := loadAgentState(cfg.Agent.StateFile); err != nil { log.Fatalf("refusing update without a valid existing agent identity: %v", err) }
+		if _, err := loadAgentState(cfg.Agent.StateFile); err != nil {
+			log.Fatalf("refusing update without a valid existing agent identity: %v", err)
+		}
 		executable, err := os.Executable()
-		if err != nil { log.Fatal(err) }
+		if err != nil {
+			log.Fatal(err)
+		}
 		checker := cfg.Agent.CheckerBinary
-		if !filepath.IsAbs(checker) { checker = filepath.Join(filepath.Dir(executable), checker) }
+		if !filepath.IsAbs(checker) {
+			checker = filepath.Join(filepath.Dir(executable), checker)
+		}
 		if err := update.Run(context.Background(), update.Options{
 			Component: "agent", Installed: agentVersion, Service: "checkrkn-agent.service", ConfigPath: *configPath,
 			Binaries: []update.Binary{{AssetName: "checkrkn-agent", Path: executable}, {AssetName: "ip_checker", Path: checker}},
 			Preserve: []string{cfg.Agent.StateFile, cfg.Agent.EnrollmentTokenFile}, RequireHeartbeat: true,
-		}); err != nil { log.Fatal(err) }
+		}); err != nil {
+			log.Fatal(err)
+		}
 		return
 	}
 
