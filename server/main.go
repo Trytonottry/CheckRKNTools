@@ -23,6 +23,8 @@ import (
 	"ip_checker/pkg/allowlist"
 	"ip_checker/pkg/db"
 	"ip_checker/pkg/models"
+	"ip_checker/pkg/update"
+	"ip_checker/pkg/version"
 )
 
 const defaultConfigPath = "config.yaml"
@@ -203,8 +205,39 @@ func openStore(ctx context.Context, configPath string) (*db.TSDBStore, serverCon
 func runServer(args []string) error {
 	fs := flag.NewFlagSet("server", flag.ContinueOnError)
 	configPath := fs.String("config", defaultConfigPath, "Path to config.yaml")
+	updateNow := fs.Bool("update", false, "Update this server to the latest stable release")
+	showVersion := fs.Bool("version", false, "Print server version")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *showVersion {
+		fmt.Println(version.Version)
+		return nil
+	}
+	if *updateNow {
+		if *configPath == defaultConfigPath {
+			if _, err := os.Stat(*configPath); err != nil {
+				if _, fallbackErr := os.Stat("/etc/checkrkntools/config.yaml"); fallbackErr == nil {
+					*configPath = "/etc/checkrkntools/config.yaml"
+				}
+			}
+		}
+		cfg, err := loadServerConfig(*configPath)
+		if err != nil {
+			return fmt.Errorf("load server config for update: %w", err)
+		}
+		executable, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		updateCtx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		return update.Run(updateCtx, update.Options{
+			Component: "server", Installed: version.Version, Service: "checkrkn-server.service",
+			ConfigPath: *configPath, DatabaseURL: cfg.Database.URL,
+			HealthURL: update.LocalHealthURL(cfg.Server.ListenAddr),
+			Binaries:  []update.Binary{{AssetName: "checkrkn-server", Path: executable}},
+		})
 	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

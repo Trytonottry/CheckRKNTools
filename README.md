@@ -109,7 +109,7 @@ Configure the agent using [`deploy/agent-config.example.yaml`](deploy/agent-conf
 ./checkrkn-agent -config /etc/checkrkntools-agent/agent.yaml
 ```
 
-For installation, service management, credential handling, and enrollment details, see [Agent Registry and Enrollment](docs/AGENT_REGISTRY.md).
+For installation, service management, credential handling, and enrollment details, see [Agent Registry and Enrollment](docs/AGENT_REGISTRY.md). Linux systemd deployments can use the operator-invoked [self-update workflow](docs/SELF-UPDATE.md) with `--update`; Windows and OpenWrt update adapters are not included.
 
 ### Creating scan jobs
 

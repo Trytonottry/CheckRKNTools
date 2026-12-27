@@ -27,10 +27,13 @@ import (
 	"gopkg.in/yaml.v3"
 	"ip_checker/pkg/db"
 	"ip_checker/pkg/models"
+	"ip_checker/pkg/update"
+	"ip_checker/pkg/version"
 )
 
+var agentVersion = version.Version
+
 const (
-	agentVersion       = "0.3.2"
 	methodologyVersion = "methodology-v2"
 	runConfigSchema    = "1"
 )
@@ -83,11 +86,47 @@ type httpClient struct {
 
 func main() {
 	configPath := flag.String("config", "agent.yaml", "Path to agent YAML configuration")
+	updateNow := flag.Bool("update", false, "Update this agent to the latest stable release")
+	showVersion := flag.Bool("version", false, "Print agent version")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println(agentVersion)
+		return
+	}
 
+	if *updateNow && *configPath == "agent.yaml" {
+		if _, err := os.Stat(*configPath); err != nil {
+			if _, fallbackErr := os.Stat("/etc/checkrkntools-agent/agent.yaml"); fallbackErr == nil {
+				*configPath = "/etc/checkrkntools-agent/agent.yaml"
+			}
+		}
+	}
 	cfg, err := loadAgentConfig(*configPath)
 	if err != nil {
 		log.Fatal(err)
+	}
+	if *updateNow {
+		if _, err := loadAgentState(cfg.Agent.StateFile); err != nil {
+			log.Fatalf("refusing update without a valid existing agent identity: %v", err)
+		}
+		executable, err := os.Executable()
+		if err != nil {
+			log.Fatal(err)
+		}
+		checker := cfg.Agent.CheckerBinary
+		if !filepath.IsAbs(checker) {
+			checker = filepath.Join(filepath.Dir(executable), checker)
+		}
+		updateCtx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		if err := update.Run(updateCtx, update.Options{
+			Component: "agent", Installed: agentVersion, Service: "checkrkn-agent.service", ConfigPath: *configPath,
+			Binaries: []update.Binary{{AssetName: "checkrkn-agent", Path: executable}, {AssetName: "ip_checker", Path: checker}},
+			Preserve: []string{cfg.Agent.StateFile, cfg.Agent.EnrollmentTokenFile}, RequireHeartbeat: true,
+		}); err != nil {
+			log.Fatal(err)
+		}
+		return
 	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

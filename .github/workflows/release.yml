@@ -93,7 +93,7 @@ jobs:
             AGENT_OUT="dist/$AGENT_DIR"
 
             mkdir -p "$SERVER_OUT" "$AGENT_OUT"
-            LDFLAGS="-s -w"
+            LDFLAGS="-s -w -X ip_checker/pkg/version.Version=$VERSION"
 
             go build -mod=readonly -trimpath -ldflags="$LDFLAGS" \
               -o "$SERVER_OUT/checkrkn-server" ./server
@@ -136,7 +136,7 @@ jobs:
           export GOARCH=amd64
           export CGO_ENABLED=0
 
-          go build -mod=readonly -trimpath -ldflags="-s -w" \
+          go build -mod=readonly -trimpath -ldflags="-s -w -X ip_checker/pkg/version.Version=$VERSION" \
             -o "$OUT/checkrkn-agent.exe" ./agent
           go build -mod=readonly -trimpath -ldflags="-s -w" \
             -o "$OUT/ip_checker.exe" .
@@ -180,7 +180,7 @@ jobs:
             fi
             export CGO_ENABLED=0
 
-            go build -mod=readonly -trimpath -ldflags="-s -w" \
+            go build -mod=readonly -trimpath -ldflags="-s -w -X ip_checker/pkg/version.Version=$VERSION" \
               -o "$OUT/checkrkn-agent" ./agent
             go build -mod=readonly -trimpath -ldflags="-s -w" \
               -o "$OUT/ip_checker" .
