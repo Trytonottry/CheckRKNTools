@@ -230,7 +230,9 @@ func runServer(args []string) error {
 		if err != nil {
 			return err
 		}
-		return update.Run(context.Background(), update.Options{
+		updateCtx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		return update.Run(updateCtx, update.Options{
 			Component: "server", Installed: version.Version, Service: "checkrkn-server.service",
 			ConfigPath: *configPath, DatabaseURL: cfg.Database.URL,
 			HealthURL: update.LocalHealthURL(cfg.Server.ListenAddr),
