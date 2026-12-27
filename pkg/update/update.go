@@ -300,7 +300,11 @@ func Run(ctx context.Context, opts Options) error {
 		return err
 	}
 	if err := systemctl(ctx, "stop", opts.Service); err != nil {
-		return fmt.Errorf("stop service %s: %w", opts.Service, err)
+		restartErr := systemctl(context.Background(), "start", opts.Service)
+		if restartErr != nil {
+			return fmt.Errorf("stop service %s failed: %v; service restart also failed: %w", opts.Service, err, restartErr)
+		}
+		return fmt.Errorf("stop service %s failed: %w; start was requested to preserve availability", opts.Service, err)
 	}
 	replaced := make([]string, 0, len(opts.Binaries))
 	rollback := func(cause error) error {
