@@ -117,7 +117,9 @@ func main() {
 		if !filepath.IsAbs(checker) {
 			checker = filepath.Join(filepath.Dir(executable), checker)
 		}
-		if err := update.Run(context.Background(), update.Options{
+		updateCtx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		if err := update.Run(updateCtx, update.Options{
 			Component: "agent", Installed: agentVersion, Service: "checkrkn-agent.service", ConfigPath: *configPath,
 			Binaries: []update.Binary{{AssetName: "checkrkn-agent", Path: executable}, {AssetName: "ip_checker", Path: checker}},
 			Preserve: []string{cfg.Agent.StateFile, cfg.Agent.EnrollmentTokenFile}, RequireHeartbeat: true,
