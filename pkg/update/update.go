@@ -84,7 +84,7 @@ func Run(ctx context.Context, opts Options) error {
 		comparison, compareErr := compareVersions(strings.TrimPrefix(opts.Installed, "v"), version)
 		if compareErr != nil { return fmt.Errorf("compare installed and latest versions: %w", compareErr) }
 		if comparison > 0 { return fmt.Errorf("installed version %s is newer than latest stable release %s; refusing downgrade", opts.Installed, rel.TagName) }
-		if comparison == 0 { fmt.Printf("%s is already up to date (%s)\\n", opts.Component, rel.TagName); return nil }
+		if comparison == 0 { fmt.Printf("%s is already up to date (%s)\n", opts.Component, rel.TagName); return nil }
 	}
 	archiveName := fmt.Sprintf("checkrntools_%s_%s_linux_%s.tar.gz", version, opts.Component, runtime.GOARCH)
 	assetURL, checksumsURL := "", ""
