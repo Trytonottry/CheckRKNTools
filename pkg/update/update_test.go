@@ -1,0 +1,68 @@
+package update
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func makeArchive(t *testing.T, members map[string][]byte) string {
+	t.Helper()
+	path:=filepath.Join(t.TempDir(),"release.tar.gz")
+	f,err:=os.Create(path);if err!=nil{t.Fatal(err)}
+	gz:=gzip.NewWriter(f);tw:=tar.NewWriter(gz)
+	for name,data:=range members{
+		if err:=tw.WriteHeader(&tar.Header{Name:name,Mode:0755,Size:int64(len(data)),Typeflag:tar.TypeReg});err!=nil{t.Fatal(err)}
+		if _,err:=tw.Write(data);err!=nil{t.Fatal(err)}
+	}
+	if err:=tw.Close();err!=nil{t.Fatal(err)};if err:=gz.Close();err!=nil{t.Fatal(err)};if err:=f.Close();err!=nil{t.Fatal(err)}
+	return path
+}
+
+func TestVerifyChecksum(t *testing.T){
+	archive:=makeArchive(t,map[string][]byte{"release/checkrkn-agent":[]byte("binary")})
+	data,err:=os.ReadFile(archive);if err!=nil{t.Fatal(err)}
+	sum:=sha256.Sum256(data)
+	checks:=filepath.Join(t.TempDir(),"SHA256SUMS")
+	if err:=os.WriteFile(checks,[]byte(hex.EncodeToString(sum[:])+"  archive.tar.gz\n"),0600);err!=nil{t.Fatal(err)}
+	if err:=verifyChecksum(checks,"archive.tar.gz",archive);err!=nil{t.Fatalf("valid checksum rejected: %v",err)}
+	if err:=verifyChecksum(checks,"other.tar.gz",archive);err==nil{t.Fatal("missing checksum entry accepted")}
+	if err:=os.WriteFile(checks,[]byte(hex.EncodeToString(sum[:])+"  archive.tar.gz\n"+hex.EncodeToString(sum[:])+"  archive.tar.gz\n"),0600);err!=nil{t.Fatal(err)}
+	if err:=verifyChecksum(checks,"archive.tar.gz",archive);err==nil{t.Fatal("duplicate checksum entry accepted")}
+}
+
+func TestStageArchiveRequiresExactBinarySet(t *testing.T){
+	dir:=t.TempDir()
+	agent:=filepath.Join(dir,"checkrkn-agent")
+	scanner:=filepath.Join(dir,"ip_checker")
+	archive:=makeArchive(t,map[string][]byte{"release/checkrkn-agent":[]byte("agent"),"release/ip_checker":[]byte("scanner")})
+	staged,err:=stageArchive(archive,[]Binary{{AssetName:"checkrkn-agent",Path:agent},{AssetName:"ip_checker",Path:scanner}})
+	if err!=nil{t.Fatal(err)}
+	defer cleanup(staged)
+	if len(staged)!=2{t.Fatalf("staged %d binaries, want 2",len(staged))}
+	for _,path:=range staged{info,err:=os.Stat(path);if err!=nil{t.Fatal(err)};if info.Mode().Perm()!=0755{t.Fatalf("staged mode=%o, want 0755",info.Mode().Perm())}}
+}
+
+func TestStageArchiveRejectsUnexpectedAndUnsafeMembers(t *testing.T){
+	for _,name:=range []string{"release/other","../checkrkn-agent","/release/checkrkn-agent","release/nested/checkrkn-agent"}{
+		t.Run(name,func(t *testing.T){
+			archive:=makeArchive(t,map[string][]byte{name:[]byte("x")})
+			_,err:=stageArchive(archive,[]Binary{{AssetName:"checkrkn-agent",Path:filepath.Join(t.TempDir(),"checkrkn-agent")}})
+			if err==nil{t.Fatalf("unsafe/unexpected member %q accepted",name)}
+		})
+	}
+}
+
+func TestCopyFilePreservesModeAndContents(t *testing.T){
+	dir:=t.TempDir();src:=filepath.Join(dir,"state.json");dst:=filepath.Join(dir,"backup","state.json")
+	if err:=os.WriteFile(src,[]byte("secret-state"),0600);err!=nil{t.Fatal(err)}
+	if err:=copyFile(src,dst);err!=nil{t.Fatal(err)}
+	got,err:=os.ReadFile(dst);if err!=nil{t.Fatal(err)}
+	if string(got)!="secret-state"{t.Fatalf("copied contents=%q",got)}
+	info,err:=os.Stat(dst);if err!=nil{t.Fatal(err)}
+	if info.Mode().Perm()!=0600{t.Fatalf("mode=%o, want 0600",info.Mode().Perm())}
+}
