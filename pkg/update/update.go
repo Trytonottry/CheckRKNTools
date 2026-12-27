@@ -57,6 +57,9 @@ type backupManifest struct {
 	ReleaseURL string `json:"release_url"`
 	Files []string `json:"files"`
 	Database string `json:"database_backup,omitempty"`
+	DatabaseEndpoint string `json:"database_endpoint,omitempty"`
+	SchemaVersion string `json:"schema_version,omitempty"`
+	FileHashes map[string]string `json:"file_hashes,omitempty"`
 	Warnings []string `json:"warnings,omitempty"`
 }
 
@@ -101,7 +104,7 @@ func Run(ctx context.Context, opts Options) error {
 	backupDir, err := os.MkdirTemp(backupRoot, "update-"+opts.Component+"-"+time.Now().UTC().Format("20060102T150405Z")+"-")
 	if err != nil { return fmt.Errorf("create update backup: %w", err) }
 	if err := os.Chmod(backupDir, 0700); err != nil { return err }
-	manifest := backupManifest{CreatedAt:time.Now().UTC(), Component:opts.Component, From:opts.Installed, To:rel.TagName, ReleaseURL:releaseURL}
+	manifest := backupManifest{CreatedAt:time.Now().UTC(), Component:opts.Component, From:opts.Installed, To:rel.TagName, ReleaseURL:releaseURL, FileHashes:map[string]string{}}
 	writeManifest := func() error {
 		data, e := json.MarshalIndent(manifest, "", "  "); if e != nil { return e }
 		return os.WriteFile(filepath.Join(backupDir,"manifest.json"), data,0600)
@@ -115,11 +118,13 @@ func Run(ctx context.Context, opts Options) error {
 			continue
 		}
 		manifest.Files=append(manifest.Files,path)
+		if hash, err := hashFile(filepath.Join(backupDir,"preserved",filepath.Base(path))); err == nil { manifest.FileHashes[path] = hash }
 	}
 	unit, err := exec.CommandContext(ctx,"systemctl","cat",opts.Service).Output()
 	if err != nil { return fmt.Errorf("cannot capture systemd unit %q; update aborted",opts.Service) }
 	if err := os.WriteFile(filepath.Join(backupDir,"systemd-unit.txt"),unit,0600); err != nil { return fmt.Errorf("backup systemd unit: %w",err) }
 	manifest.Files=append(manifest.Files,"systemd:"+opts.Service)
+	if hash, err := hashFile(filepath.Join(backupDir,"systemd-unit.txt")); err == nil { manifest.FileHashes["systemd:"+opts.Service] = hash }
 
 	if opts.Component=="server" {
 		if opts.DatabaseURL=="" { return errors.New("server update requires database.url or DB_URL for a pre-update database backup") }
@@ -127,6 +132,7 @@ func Run(ctx context.Context, opts Options) error {
 		safeURL, password, parseErr := sanitizeDatabaseURL(opts.DatabaseURL)
 		if parseErr != nil { return fmt.Errorf("prepare database backup connection: %w", parseErr) }
 		cmd:=exec.CommandContext(ctx,"pg_dump","--no-password","--format=custom","--no-owner","--file",dumpPath,safeURL)
+		manifest.DatabaseEndpoint = redactDatabaseIdentity(safeURL)
 		cmd.Env = os.Environ()
 		if password != "" { cmd.Env = append(cmd.Env, "PGPASSWORD="+password) }
 		if output,dumpErr:=cmd.CombinedOutput(); dumpErr!=nil {
@@ -141,6 +147,10 @@ func Run(ctx context.Context, opts Options) error {
 			return errors.New("pg_restore could not validate the database backup; update aborted")
 		}
 		manifest.Database="database.dump"
+		if hash, err := hashFile(dumpPath); err == nil { manifest.FileHashes["database.dump"] = hash }
+		psql := exec.CommandContext(ctx, "psql", "-At", "--no-password", "--dbname", safeURL, "-c", "SELECT version FROM app_schema_migrations ORDER BY version DESC LIMIT 1")
+		psql.Env = cmd.Env
+		if output, schemaErr := psql.Output(); schemaErr == nil { manifest.SchemaVersion = strings.TrimSpace(string(output)) } else { manifest.Warnings = append(manifest.Warnings, "Could not read app_schema_migrations before update") }
 		globalsPath := filepath.Join(backupDir, "database-globals.sql")
 		globals := exec.CommandContext(ctx, "pg_dumpall", "--no-password", "--globals-only", "--no-role-passwords", "--dbname", safeURL, "--file", globalsPath)
 		globals.Env = cmd.Env
@@ -150,6 +160,7 @@ func Run(ctx context.Context, opts Options) error {
 		} else if info, statErr := os.Stat(globalsPath); statErr == nil && info.Size() > 0 {
 			if err := os.Chmod(globalsPath, 0600); err != nil { return fmt.Errorf("protect PostgreSQL globals backup: %w", err) }
 			manifest.Database += ",database-globals.sql"
+			if hash, err := hashFile(globalsPath); err == nil { manifest.FileHashes["database-globals.sql"] = hash }
 		}
 	}
 	if err:=writeManifest(); err!=nil { return fmt.Errorf("write backup manifest: %w",err) }
@@ -166,6 +177,7 @@ func Run(ctx context.Context, opts Options) error {
 		if err:=copyFile(b.Path,backupPath); err!=nil { return fmt.Errorf("backup current binary %q: %w",b.Path,err) }
 		old[b.Path]=backupPath
 		manifest.Files=append(manifest.Files,b.Path)
+		if hash, err := hashFile(backupPath); err == nil { manifest.FileHashes[b.Path] = hash }
 	}
 	if err:=writeManifest(); err!=nil { return err }
 	if err:=systemctl(ctx,"stop",opts.Service); err!=nil { return fmt.Errorf("stop service %s: %w",opts.Service,err) }
@@ -369,4 +381,19 @@ func pruneBackups(root, component string, keep int) error {
 		if err := os.RemoveAll(backups[i].path); err != nil { return fmt.Errorf("remove old backup %s: %w", backups[i].path, err) }
 	}
 	return nil
+}
+
+func hashFile(path string) (string, error) {
+	file, err := os.Open(path)
+	if err != nil { return "", err }
+	defer file.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil { return "", err }
+	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+func redactDatabaseIdentity(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil { return "redacted" }
+	return u.Host + u.EscapedPath()
 }
