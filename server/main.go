@@ -215,6 +215,13 @@ func runServer(args []string) error {
 		return nil
 	}
 	if *updateNow {
+		if *configPath == defaultConfigPath {
+			if _, err := os.Stat(*configPath); err != nil {
+				if _, fallbackErr := os.Stat("/etc/checkrkntools/config.yaml"); fallbackErr == nil {
+					*configPath = "/etc/checkrkntools/config.yaml"
+				}
+			}
+		}
 		cfg, err := loadServerConfig(*configPath)
 		if err != nil {
 			return fmt.Errorf("load server config for update: %w", err)
