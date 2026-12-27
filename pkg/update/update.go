@@ -39,22 +39,22 @@ type Options struct {
 	Preserve []string
 }
 type release struct {
-	TagName string json:"tag_name"
-	Draft bool json:"draft"
-	Prerelease bool json:"prerelease"
+	TagName string `json:"tag_name"`
+	Draft bool `json:"draft"`
+	Prerelease bool `json:"prerelease"`
 	Assets []struct {
-		Name string json:"name"
-		BrowserDownloadURL string json:"browser_download_url"
-	} json:"assets"
+		Name string `json:"name"`
+		BrowserDownloadURL string `json:"browser_download_url"`
+	} `json:"assets"`
 }
 type backupManifest struct {
-	CreatedAt time.Time json:"created_at"
-	Component string json:"component"
-	From string json:"from_version"
-	To string json:"to_version"
-	ReleaseURL string json:"release_url"
-	Files []string json:"files"
-	Database string json:"database_backup,omitempty"
+	CreatedAt time.Time `json:"created_at"`
+	Component string `json:"component"`
+	From string `json:"from_version"`
+	To string `json:"to_version"`
+	ReleaseURL string `json:"release_url"`
+	Files []string `json:"files"`
+	Database string `json:"database_backup,omitempty"`
 }
 
 var lockMu sync.Mutex
