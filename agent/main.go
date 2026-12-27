@@ -96,6 +96,7 @@ func main() {
 		log.Fatal(err)
 	}
 	if *updateNow {
+		if _, err := loadAgentState(cfg.Agent.StateFile); err != nil { log.Fatalf("refusing update without a valid existing agent identity: %v", err) }
 		executable, err := os.Executable()
 		if err != nil { log.Fatal(err) }
 		checker := cfg.Agent.CheckerBinary
