@@ -304,18 +304,39 @@ func Run(ctx context.Context, opts Options) error {
 	}
 	replaced := make([]string, 0, len(opts.Binaries))
 	rollback := func(cause error) error {
+		rollbackCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if stopErr := systemctl(rollbackCtx, "stop", opts.Service); stopErr != nil {
+			return fmt.Errorf("%v; rollback incomplete (backup %s): could not stop service before restoring binaries: %w", cause, backupDir, stopErr)
+		}
 		var restoreErr error
 		for i := len(replaced) - 1; i >= 0; i-- {
 			target := replaced[i]
-			if e := atomicCopyFile(old[target], target); e != nil && restoreErr == nil {
-				restoreErr = e
+			if err := atomicCopyFile(old[target], target); err != nil && restoreErr == nil {
+				restoreErr = err
 			}
 		}
-		startErr := systemctl(context.Background(), "start", opts.Service)
-		if restoreErr != nil || startErr != nil {
-			return fmt.Errorf("%v; rollback incomplete (backup %s): binary restore=%v service start=%v", cause, backupDir, restoreErr, startErr)
+		if restoreErr != nil {
+			return fmt.Errorf("%v; rollback incomplete (backup %s): binary restore failed: %w", cause, backupDir, restoreErr)
 		}
-		return fmt.Errorf("%v; previous binaries restored and service restarted (backup %s)", cause, backupDir)
+		rollbackStartedAt := time.Now()
+		if startErr := systemctl(rollbackCtx, "start", opts.Service); startErr != nil {
+			return fmt.Errorf("%v; previous binaries restored, but service restart failed (backup %s): %w", cause, backupDir, startErr)
+		}
+		if err := waitActive(rollbackCtx, opts.Service, 30*time.Second); err != nil {
+			return fmt.Errorf("%v; previous binaries restored, but service did not become active (backup %s): %w", cause, backupDir, err)
+		}
+		if opts.HealthURL != "" {
+			if err := waitHealth(rollbackCtx, client, opts.HealthURL, 30*time.Second); err != nil {
+				return fmt.Errorf("%v; previous binaries restored, but rollback health check failed (backup %s): %w", cause, backupDir, err)
+			}
+		}
+		if opts.RequireHeartbeat {
+			if err := waitAgentHeartbeat(rollbackCtx, opts.Service, rollbackStartedAt, 45*time.Second); err != nil {
+				return fmt.Errorf("%v; previous binaries restored, but rollback heartbeat failed (backup %s): %w", cause, backupDir, err)
+			}
+		}
+		return fmt.Errorf("%v; previous binaries restored and passed rollback health checks (backup %s)", cause, backupDir)
 	}
 	for _, b := range opts.Binaries {
 		if err := os.Rename(staged[b.Path], b.Path); err != nil {
@@ -505,7 +526,7 @@ func stageArchive(archivePath string, binaries []Binary) (map[string]string, err
 			}
 			continue
 		}
-		if hdr.Typeflag != tar.TypeReg || hdr.Size <= 0 || hdr.Size > maxBinarySize {
+		if (hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA) || hdr.Size <= 0 || hdr.Size > maxBinarySize {
 			cleanup(staged)
 			return nil, fmt.Errorf("unsupported archive member %q", hdr.Name)
 		}
@@ -704,7 +725,7 @@ func LocalHealthURL(listenAddr string) string {
 
 func waitAgentHeartbeat(ctx context.Context, service string, startedAt time.Time, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
-	since := startedAt.Format(time.RFC3339)
+	since := startedAt.Format(time.RFC3339Nano)
 	for time.Now().Before(deadline) {
 		cmd := exec.CommandContext(ctx, "journalctl", "-u", service, "--since", since, "--no-pager", "-o", "cat")
 		if output, err := cmd.Output(); err == nil && strings.Contains(string(output), "heartbeat acknowledged by server") {
