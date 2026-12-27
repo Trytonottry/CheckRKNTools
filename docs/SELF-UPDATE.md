@@ -41,7 +41,7 @@ pg_restore --clean --if-exists --no-owner --dbname='postgres://USER@HOST:PORT/DB
 
 ## Limitations
 
-- Requires root, systemd, GitHub connectivity, and a writable backup directory; Server requires `pg_dump`, Agent requires `journalctl`.
+- Requires root, systemd, GitHub connectivity, and a writable backup directory; Server requires `pg_dump` and `pg_restore` (`pg_dumpall` and `psql` are optional for global-role and migration metadata); Agent requires `journalctl`.
 - Windows and OpenWrt builds are not supported by this updater.
 - SHA256SUMS detects corruption but is not a publisher signature.
 - The updater does not run schema migrations; normal server startup does.
