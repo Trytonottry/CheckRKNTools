@@ -82,7 +82,7 @@ CI passing is not equivalent to production acceptance. Do not mark installation,
 
 | Execution order | Workstream | Priority | Start condition / exit condition |
 |---:|---|---:|---|
-| 0 | Methodology v2 — measurement reliability and performance benchmark (Stage 17 + folded Stage 12) | P0/P1 | Classification, control measurements, versioned observations and per-profile performance samples prevent false certainty and establish observational agent baselines |
+| 0 | Methodology v2 — measurement reliability and performance benchmark (Stage 17 + folded Stage 12) | P0/P1 | Classification, control measurements, versioned observations and per-profile performance samples prevent false certainty and establish observational agent baselines; release v0.4.0 is blocked until v0.3.6 updater release is accepted |
 | 1 | Safe self-update and recovery tooling | P0 | Server and Agent can update from the latest stable release with verified artifacts, protected state, server database/token backups, health checks and rollback |
 | 2 | Shared dispatch design and migration (Stage 16) | P0/P1 | Reviewed design and feature-flagged shared queue with atomic claims, idempotency, leases, fencing and rollback |
 | Deferred | Production baseline and acceptance (Stage 0) | P0 | Explicitly deferred by operator; clean install/upgrade, real independent-network operation, alerts and WAL/PITR remain unverified and are not silently considered complete |
@@ -107,7 +107,7 @@ The execution order above supersedes the historical Stage numbers for prioritiza
 ### Delivery policy — one active workstream
 
 - Work strictly from the active execution queue downward. Only the first unfinished item is the active workstream.
-- Stage 0 production acceptance is explicitly deferred by operator decision. This is a recorded prioritization exception, not evidence that its installation, upgrade, multi-vantage, alerting or backup/restore criteria have passed. Methodology v2 is the active item; safe self-update/recovery tooling follows it, then Shared dispatch.
+- Stage 0 production acceptance is explicitly deferred by operator decision. This is a recorded prioritization exception, not evidence that its installation, upgrade, multi-vantage, alerting or backup/restore criteria have passed. Methodology v2 remains the current active workstream, but its v0.4.0 release is gated on completing and publishing safe self-update/recovery tooling as v0.3.6. The updater is implemented and released first; only then may v0.4.0 be published.
 - Keep one primary feature/workstream in active implementation. Prerequisite fixes and production incidents may proceed only when they directly unblock or protect it.
 - A workstream is complete only when its exit criteria are demonstrated in code/tests and, where required, on the operator's real environment.
 - If a prerequisite fails, stop and resolve it before moving forward; do not silently skip it.
@@ -134,8 +134,8 @@ The mapping below is intentionally version-neutral until each item is accepted. 
 
 | Execution order | Roadmap item | Release title | Tag / status |
 |---:|---|---|---|
-| 0 | Methodology v2 | Methodology v2 | Code/CI passed; controlled ARM hardware acceptance pending before v0.4.0 |
-| 1 | Safe self-update and recovery tooling | Safe self-update and recovery tooling | Pending |
+| 0 | Methodology v2 | Methodology v2 | Code/CI passed; controlled ARM hardware acceptance pending; publish only after v0.3.6 updater release |
+| 1 | Safe self-update and recovery tooling | Safe self-update and recovery tooling | Required prerequisite release v0.3.6 before v0.4.0 |
 | 2 | Shared dispatch | Shared dispatch | Pending |
 | Deferred | Production baseline and acceptance | Production baseline acceptance | Deferred by operator; acceptance evidence outstanding |
 | 3 | Progress telemetry and Watchdog | Agent telemetry and Watchdog | Pending |
