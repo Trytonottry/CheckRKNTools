@@ -37,6 +37,7 @@ type Options struct {
 	Component, Installed, Service, ConfigPath, DatabaseURL, HealthURL, BackupDir string
 	Binaries []Binary
 	Preserve []string
+	RequireHeartbeat bool
 }
 type release struct {
 	TagName string `json:"tag_name"`
@@ -173,6 +174,9 @@ func Run(ctx context.Context, opts Options) error {
 	}
 	if err:=systemctl(ctx,"start",opts.Service); err!=nil { return rollback(fmt.Errorf("start updated service: %w",err)) }
 	if err:=waitActive(ctx, opts.Service, 30*time.Second); err!=nil { _ = systemctl(context.Background(),"stop",opts.Service); return rollback(fmt.Errorf("updated service did not become active: %w",err)) }
+	if opts.RequireHeartbeat {
+		if err:=waitAgentHeartbeat(ctx, opts.Service, 90*time.Second); err!=nil { _ = systemctl(context.Background(),"stop",opts.Service); return rollback(fmt.Errorf("updated agent did not acknowledge a heartbeat: %w",err)) }
+	}
 	if opts.HealthURL!="" {
 		if err:=waitHealth(ctx,client,opts.HealthURL,60*time.Second); err!=nil {
 			_ = systemctl(context.Background(),"stop",opts.Service)
@@ -279,3 +283,19 @@ func waitHealth(ctx context.Context,client *http.Client,endpoint string,timeout 
 	return errors.New("health endpoint did not become ready before timeout")
 }
 func LocalHealthURL(listenAddr string)string{host,port,err:=net.SplitHostPort(listenAddr);if err!=nil{return ""};if host==""||host=="0.0.0.0"||host=="::"{host="127.0.0.1"};return "http://"+net.JoinHostPort(host,port)+"/health"}
+
+func waitAgentHeartbeat(ctx context.Context, service string, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		cmd := exec.CommandContext(ctx, "journalctl", "-u", service, "--since", "-2 minutes", "--no-pager", "-o", "cat")
+		if output, err := cmd.Output(); err == nil && strings.Contains(string(output), "heartbeat acknowledged by server") {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(3 * time.Second):
+		}
+	}
+	return errors.New("no successful heartbeat was recorded before timeout")
+}
