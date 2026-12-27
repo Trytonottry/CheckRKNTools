@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -70,11 +71,21 @@ func Run(ctx context.Context, opts Options) error {
 	if err != nil { return err }
 	defer lock.Close()
 
-	client := &http.Client{Timeout: 2*time.Minute}
+	client := &http.Client{Timeout: 2*time.Minute, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if req.URL.Scheme != "https" { return errors.New("release download redirected away from HTTPS") }
+		if len(via) >= 10 { return errors.New("too many release download redirects") }
+		return nil
+	}}
 	rel, releaseURL, err := latestRelease(ctx, client)
 	if err != nil { return err }
 	version := strings.TrimPrefix(rel.TagName, "v")
 	if version == "" { return errors.New("GitHub returned an invalid release tag") }
+	if opts.Installed != "" && opts.Installed != "dev" {
+		comparison, compareErr := compareVersions(strings.TrimPrefix(opts.Installed, "v"), version)
+		if compareErr != nil { return fmt.Errorf("compare installed and latest versions: %w", compareErr) }
+		if comparison > 0 { return fmt.Errorf("installed version %s is newer than latest stable release %s; refusing downgrade", opts.Installed, rel.TagName) }
+		if comparison == 0 { fmt.Printf("%s is already up to date (%s)\\n", opts.Component, rel.TagName); return nil }
+	}
 	archiveName := fmt.Sprintf("checkrntools_%s_%s_linux_%s.tar.gz", version, opts.Component, runtime.GOARCH)
 	assetURL, checksumsURL := "", ""
 	for _, asset := range rel.Assets {
@@ -289,4 +300,22 @@ func waitAgentHeartbeat(ctx context.Context, service string, timeout time.Durati
 		}
 	}
 	return errors.New("no successful heartbeat was recorded before timeout")
+}
+
+func compareVersions(current, latest string) (int, error) {
+	parse := func(value string) ([3]int, error) {
+		var parts [3]int
+		items := strings.Split(value, ".")
+		if len(items) != 3 { return parts, fmt.Errorf("version %q is not numeric major.minor.patch", value) }
+		for i, item := range items {
+			n, err := strconv.Atoi(item)
+			if err != nil || n < 0 { return parts, fmt.Errorf("version %q is not numeric major.minor.patch", value) }
+			parts[i] = n
+		}
+		return parts, nil
+	}
+	a, err := parse(current); if err != nil { return 0, err }
+	b, err := parse(latest); if err != nil { return 0, err }
+	for i := range a { if a[i] < b[i] { return -1, nil }; if a[i] > b[i] { return 1, nil } }
+	return 0, nil
 }
