@@ -207,18 +207,27 @@ func runServer(args []string) error {
 	configPath := fs.String("config", defaultConfigPath, "Path to config.yaml")
 	updateNow := fs.Bool("update", false, "Update this server to the latest stable release")
 	showVersion := fs.Bool("version", false, "Print server version")
-	if err := fs.Parse(args); err != nil { return err }
-	if *showVersion { fmt.Println(version.Version); return nil }
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *showVersion {
+		fmt.Println(version.Version)
+		return nil
+	}
 	if *updateNow {
 		cfg, err := loadServerConfig(*configPath)
-		if err != nil { return fmt.Errorf("load server config for update: %w", err) }
+		if err != nil {
+			return fmt.Errorf("load server config for update: %w", err)
+		}
 		executable, err := os.Executable()
-		if err != nil { return err }
+		if err != nil {
+			return err
+		}
 		return update.Run(context.Background(), update.Options{
 			Component: "server", Installed: version.Version, Service: "checkrkn-server.service",
 			ConfigPath: *configPath, DatabaseURL: cfg.Database.URL,
 			HealthURL: update.LocalHealthURL(cfg.Server.ListenAddr),
-			Binaries: []update.Binary{{AssetName: "checkrkn-server", Path: executable}},
+			Binaries:  []update.Binary{{AssetName: "checkrkn-server", Path: executable}},
 		})
 	}
 
