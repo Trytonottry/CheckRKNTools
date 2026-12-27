@@ -20,9 +20,9 @@ Use `--version` to print the embedded release version. The updater selects the l
 
 ## Backups
 
-Backups are stored under `/var/backups/checkrkntools/update-<component>-<timestamp>-*` with restrictive permissions.
+Backups are stored under `/var/backups/checkrkntools/update-<component>-<timestamp>-*` with restrictive permissions. After a successful update, the updater retains the three newest backup directories for that component; failed-update backups are left in place until a later successful update applies retention.
 
-- Server: PostgreSQL/TimescaleDB custom-format dump, global-role export when permitted, config, captured systemd unit/drop-ins, and previous executable.
+- Server: PostgreSQL/TimescaleDB custom-format dump, global-role export when permitted, config, captured systemd unit/drop-ins, and previous executable. The manifest records file hashes, the release archive checksum, database endpoint identity (without credentials), and the latest recorded application migration.
 - Agent: config, state/enrollment token files, captured unit/drop-ins, and previous executables. The live spool is left untouched.
 
 A failed server database dump aborts before stopping the service or replacing binaries. After replacement, the updater checks systemd activation; the server also requires `GET /health`, and the agent requires a successful heartbeat in the journal.
