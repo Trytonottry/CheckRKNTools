@@ -507,12 +507,12 @@ func stageArchive(archivePath string, binaries []Binary) (map[string]string, err
 	staged := make(map[string]string, len(binaries))
 	seen := make(map[string]bool, len(expected))
 	supportFiles := map[string]bool{
-		"README.md": true,
-		"LICENSE": true,
-		"config.example.yaml": true,
-		"checkrkn-server.service": true,
+		"README.md":                 true,
+		"LICENSE":                   true,
+		"config.example.yaml":       true,
+		"checkrkn-server.service":   true,
 		"agent-config.example.yaml": true,
-		"checkrkn-agent.service": true,
+		"checkrkn-agent.service":    true,
 	}
 	for {
 		hdr, err := tr.Next()
