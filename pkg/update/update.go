@@ -135,6 +135,7 @@ func Run(ctx context.Context, opts Options) error {
 		}
 		info,statErr:=os.Stat(dumpPath)
 		if statErr!=nil || info.Size()==0 { return errors.New("database backup is empty or unavailable; update aborted") }
+		if err := os.Chmod(dumpPath, 0600); err != nil { return fmt.Errorf("protect database backup: %w", err) }
 		if output, verifyErr := exec.CommandContext(ctx, "pg_restore", "--list", dumpPath).CombinedOutput(); verifyErr != nil {
 			_ = output
 			return errors.New("pg_restore could not validate the database backup; update aborted")
@@ -147,6 +148,7 @@ func Run(ctx context.Context, opts Options) error {
 			_ = os.Remove(globalsPath); _ = output
 			manifest.Warnings = append(manifest.Warnings, "PostgreSQL global roles were not exported; ensure the database role exists before restore")
 		} else if info, statErr := os.Stat(globalsPath); statErr == nil && info.Size() > 0 {
+			if err := os.Chmod(globalsPath, 0600); err != nil { return fmt.Errorf("protect PostgreSQL globals backup: %w", err) }
 			manifest.Database += ",database-globals.sql"
 		}
 	}
@@ -179,10 +181,11 @@ func Run(ctx context.Context, opts Options) error {
 		if err:=os.Rename(staged[b.Path],b.Path); err!=nil { return rollback(fmt.Errorf("replace %s: %w",b.Path,err)) }
 		replaced=append(replaced,b.Path)
 	}
+	serviceStartedAt := time.Now()
 	if err:=systemctl(ctx,"start",opts.Service); err!=nil { return rollback(fmt.Errorf("start updated service: %w",err)) }
 	if err:=waitActive(ctx, opts.Service, 30*time.Second); err!=nil { _ = systemctl(context.Background(),"stop",opts.Service); return rollback(fmt.Errorf("updated service did not become active: %w",err)) }
 	if opts.RequireHeartbeat {
-		if err:=waitAgentHeartbeat(ctx, opts.Service, 90*time.Second); err!=nil { _ = systemctl(context.Background(),"stop",opts.Service); return rollback(fmt.Errorf("updated agent did not acknowledge a heartbeat: %w",err)) }
+		if err:=waitAgentHeartbeat(ctx, opts.Service, serviceStartedAt, 90*time.Second); err!=nil { _ = systemctl(context.Background(),"stop",opts.Service); return rollback(fmt.Errorf("updated agent did not acknowledge a heartbeat: %w",err)) }
 	}
 	if opts.HealthURL!="" {
 		if err:=waitHealth(ctx,client,opts.HealthURL,60*time.Second); err!=nil {
@@ -192,6 +195,7 @@ func Run(ctx context.Context, opts Options) error {
 	}
 	if err:=writeManifest(); err!=nil { return fmt.Errorf("update succeeded but manifest finalization failed (backup %s): %w",backupDir,err) }
 	fmt.Printf("Updated %s: %s -> %s\nBackup: %s\n",opts.Component,opts.Installed,rel.TagName,backupDir)
+	if err := pruneBackups(backupRoot, opts.Component, 3); err != nil { fmt.Fprintf(os.Stderr, "warning: backup retention cleanup failed: %v\n", err) }
 	return nil
 }
 
@@ -291,9 +295,9 @@ func waitHealth(ctx context.Context,client *http.Client,endpoint string,timeout 
 }
 func LocalHealthURL(listenAddr string)string{host,port,err:=net.SplitHostPort(listenAddr);if err!=nil{return ""};if host==""||host=="0.0.0.0"||host=="::"{host="127.0.0.1"};return "http://"+net.JoinHostPort(host,port)+"/health"}
 
-func waitAgentHeartbeat(ctx context.Context, service string, timeout time.Duration) error {
+func waitAgentHeartbeat(ctx context.Context, service string, startedAt time.Time, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
-	since := time.Now().Format(time.RFC3339)
+	since := startedAt.Format(time.RFC3339)
 	for time.Now().Before(deadline) {
 		cmd := exec.CommandContext(ctx, "journalctl", "-u", service, "--since", since, "--no-pager", "-o", "cat")
 		if output, err := cmd.Output(); err == nil && strings.Contains(string(output), "heartbeat acknowledged by server") {
