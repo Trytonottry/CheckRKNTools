@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"strings"
 )
 
 func makeArchive(t *testing.T, members map[string][]byte) string {
@@ -66,3 +67,18 @@ func TestCopyFilePreservesModeAndContents(t *testing.T){
 	info,err:=os.Stat(dst);if err!=nil{t.Fatal(err)}
 	if info.Mode().Perm()!=0600{t.Fatalf("mode=%o, want 0600",info.Mode().Perm())}
 }
+
+func TestSanitizeDatabaseURLRemovesPasswordFromArguments(t *testing.T) {
+	safe, password, err := sanitizeDatabaseURL("postgres://checkrkn:secret@example.invalid:5432/checkrkn?sslmode=require")
+	if err != nil { t.Fatal(err) }
+	if password != "secret" { t.Fatalf("password=%q", password) }
+	if safe == "" || contains(safe, "secret") { t.Fatalf("sanitized URL still contains password: %q", safe) }
+}
+
+func TestSanitizeDatabaseURLRejectsNonURI(t *testing.T) {
+	if _, _, err := sanitizeDatabaseURL("host=localhost user=checkrkn password=secret dbname=checkrkn"); err == nil {
+		t.Fatal("keyword/value DSN accepted even though credentials cannot be safely removed")
+	}
+}
+
+func contains(s, sub string) bool { return strings.Contains(s, sub) }
