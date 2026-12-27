@@ -19,7 +19,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -59,7 +58,6 @@ type backupManifest struct {
 	Warnings []string `json:"warnings,omitempty"`
 }
 
-var lockMu sync.Mutex
 
 func Run(ctx context.Context, opts Options) error {
 	if opts.Component != "server" && opts.Component != "agent" { return errors.New("unsupported update component") }
@@ -68,16 +66,9 @@ func Run(ctx context.Context, opts Options) error {
 		return fmt.Errorf("self-update is supported only on Linux amd64/arm64 (current: %s/%s)", runtime.GOOS, runtime.GOARCH)
 	}
 	if os.Geteuid() != 0 { return errors.New("self-update must be run as root") }
-	lockMu.Lock()
-	defer lockMu.Unlock()
-	if err := os.MkdirAll(filepath.Dir(updateLockPath), 0755); err != nil { return err }
-	lock, err := os.OpenFile(updateLockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		if errors.Is(err, os.ErrExist) { return errors.New("another CheckRKNTools update appears to be running") }
-		return fmt.Errorf("create update lock: %w", err)
-	}
-	_ = lock.Close()
-	defer os.Remove(updateLockPath)
+	lock, err := acquireLock(updateLockPath)
+	if err != nil { return err }
+	defer lock.Close()
 
 	client := &http.Client{Timeout: 2*time.Minute}
 	rel, releaseURL, err := latestRelease(ctx, client)
