@@ -1,3 +1,16 @@
+## Current master update — 2026-12-27 (safe update tooling requested)
+
+- Operator requested one-shot `--update` workflows for both CheckRKN Server and Agent to install the latest stable release without repeating manual download/replacement steps.
+- Added a dedicated top-level roadmap workstream, prioritized immediately after Methodology v2 and before Shared dispatch. Operator clarified the release order: implement and publish this workstream as **v0.3.6 before publishing Methodology v2 v0.4.0**. v0.3.6 is a mandatory prerequisite, not a later roadmap task.
+- Required behavior: resolve the latest non-prerelease GitHub Release; select an exact OS/architecture asset; verify the archive against `SHA256SUMS`; preserve configuration and credentials; create a timestamped server backup covering PostgreSQL/TimescaleDB data and application secrets/tokens; replace binaries atomically; restart and verify service health; retain a rollback path.
+- Initial implementation target: Linux/systemd Server (amd64/arm64) and Agent (amd64/arm64). Windows and OpenWrt update adapters are explicitly out of initial scope; their existing release artifacts remain build outputs, not proof of updater support.
+- Server update must not silently claim database rollback safety. Before implementation, define migration compatibility and recovery behavior: a pre-update DB backup is mandatory, and automatic DB restore after the new server has accepted writes must be guarded against data loss.
+- Current source has no `--update` command. Agent identity is stored separately in its state file (default `/var/lib/checkrkntools-agent/state.json`, permissions 0600); updater must preserve it byte-for-byte. The current agent binary version constant also requires reconciliation with release version metadata before updater implementation.
+
+## Release sequencing decision — 2026-12-27
+
+- Mandatory order: finish the Methodology v2 code and hardware acceptance, implement and accept the self-update workstream, publish it as **v0.3.6**, then publish Methodology v2 as **v0.4.0**. The v0.4.0 tag must not be created before v0.3.6 is released.
+
 ## Current master update — 2026-12-26 (Methodology v2 completion)
 
 - Methodology v2 implementation is merged to `master` at `9f7a11023c4ba496be7c9c78ae2b5195f3100ba7` (merge of PR #37). Master CI #810 passed all seven jobs: main test/integration/deployment validation, Windows amd64 cross-build and five OpenWrt architecture cross-builds.
