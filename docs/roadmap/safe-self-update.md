@@ -1,5 +1,9 @@
 # Safe self-update and recovery tooling
 
+## Release requirement
+
+This workstream is an explicit prerequisite to Methodology v2 release v0.4.0. It must be implemented, accepted and published as **v0.3.6** first. Do not create the v0.4.0 tag/release until v0.3.6 is published and its updater behavior is accepted. This is a required release-order exception to the usual roadmap milestone version assignment.
+
 ## Goal
 
 Provide a repeatable, operator-invoked update command for the CheckRKNTools Server and Agent. The operator should not need to locate release assets, copy binaries, preserve credentials manually, or reconstruct rollback steps for every release.
@@ -93,6 +97,8 @@ The first version should prefer backward-compatible expand/contract migrations. 
 - Keep update operations auditable: version before/after, release URL, selected asset, checksum result, backup path, service health result.
 
 ## Acceptance criteria
+
+The complete updater implementation and acceptance must ship in tag/release **v0.3.6**. v0.4.0 remains blocked until that release is published.
 
 - Unit tests cover release selection, platform mapping, checksum parsing/verification, archive validation, staging, atomic replacement and rollback.
 - Tests prove the agent state file and spool remain unchanged across successful and failed updates.
