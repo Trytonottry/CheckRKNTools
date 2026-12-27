@@ -480,6 +480,15 @@ func stageArchive(archivePath string, binaries []Binary) (map[string]string, err
 	defer gz.Close()
 	tr := tar.NewReader(gz)
 	staged := make(map[string]string, len(binaries))
+	seen := make(map[string]bool, len(expected))
+	supportFiles := map[string]bool{
+		"README.md": true,
+		"LICENSE": true,
+		"config.example.yaml": true,
+		"checkrkn-server.service": true,
+		"agent-config.example.yaml": true,
+		"checkrkn-agent.service": true,
+	}
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -505,14 +514,26 @@ func stageArchive(archivePath string, binaries []Binary) (map[string]string, err
 			return nil, fmt.Errorf("unsafe archive path %q", hdr.Name)
 		}
 		base := filepath.Base(hdr.Name)
-		b, ok := expected[base]
-		if !ok || filepath.Dir(hdr.Name) == "." || strings.Count(filepath.ToSlash(hdr.Name), "/") != 1 {
+		if filepath.Dir(hdr.Name) == "." || strings.Count(filepath.ToSlash(hdr.Name), "/") != 1 {
+			cleanup(staged)
+			return nil, fmt.Errorf("unexpected archive member path %q", hdr.Name)
+		}
+		if seen[base] {
+			cleanup(staged)
+			return nil, fmt.Errorf("duplicate archive member %q", base)
+		}
+		seen[base] = true
+		b, isBinary := expected[base]
+		if !isBinary {
+			if supportFiles[base] {
+				continue
+			}
 			cleanup(staged)
 			return nil, fmt.Errorf("unexpected archive member %q", hdr.Name)
 		}
 		if _, exists := staged[b.Path]; exists {
 			cleanup(staged)
-			return nil, fmt.Errorf("duplicate archive member %q", base)
+			return nil, fmt.Errorf("duplicate binary destination %q", b.Path)
 		}
 		if err := os.MkdirAll(filepath.Dir(b.Path), 0755); err != nil {
 			cleanup(staged)
