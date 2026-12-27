@@ -99,6 +99,15 @@ func main() {
 		log.Fatal(err)
 	}
 	if *updateNow {
+		if *configPath == "agent.yaml" {
+			if _, err := os.Stat(*configPath); err != nil {
+				if _, fallbackErr := os.Stat("/etc/checkrkntools-agent/agent.yaml"); fallbackErr == nil {
+					*configPath = "/etc/checkrkntools-agent/agent.yaml"
+					cfg, err = loadAgentConfig(*configPath)
+					if err != nil { log.Fatal(err) }
+				}
+			}
+		}
 		if _, err := loadAgentState(cfg.Agent.StateFile); err != nil {
 			log.Fatalf("refusing update without a valid existing agent identity: %v", err)
 		}
