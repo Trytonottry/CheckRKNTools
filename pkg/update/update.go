@@ -3,6 +3,7 @@ package update
 import (
 	"archive/tar"
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -182,6 +183,9 @@ func Run(ctx context.Context, opts Options) error {
 		return fmt.Errorf("hash systemd unit backup: %w", err)
 	}
 	manifest.FileHashes["systemd:"+opts.Service] = hash
+	if err := backupEnvironmentFiles(unit, backupDir, &manifest); err != nil {
+		return fmt.Errorf("backup systemd environment files: %w", err)
+	}
 
 	if opts.Component == "server" {
 		if opts.DatabaseURL == "" {
@@ -823,4 +827,37 @@ func redactDatabaseIdentity(raw string) string {
 		return "redacted"
 	}
 	return u.Host + u.EscapedPath()
+}
+
+func backupEnvironmentFiles(unit []byte, backupDir string, manifest *backupManifest) error {
+	scanner := bufio.NewScanner(bytes.NewReader(unit))
+	index := 0
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if !strings.HasPrefix(line, "EnvironmentFile=") {
+			continue
+		}
+		for _, rawPath := range strings.Fields(strings.TrimPrefix(line, "EnvironmentFile=")) {
+			optional := strings.HasPrefix(rawPath, "-")
+			path := strings.Trim(strings.TrimPrefix(rawPath, "-"), "\"'")
+			if !filepath.IsAbs(path) {
+				return fmt.Errorf("EnvironmentFile path %q is not absolute", path)
+			}
+			destination := filepath.Join(backupDir, "environment", fmt.Sprintf("%02d-%s", index, filepath.Base(path)))
+			if err := copyFile(path, destination); err != nil {
+				if optional && errors.Is(err, os.ErrNotExist) {
+					continue
+				}
+				return fmt.Errorf("copy EnvironmentFile %q: %w", path, err)
+			}
+			hash, err := hashFile(destination)
+			if err != nil {
+				return fmt.Errorf("hash EnvironmentFile %q: %w", path, err)
+			}
+			manifest.Files = append(manifest.Files, "environment:"+path)
+			manifest.FileHashes["environment:"+path] = hash
+			index++
+		}
+	}
+	return scanner.Err()
 }
