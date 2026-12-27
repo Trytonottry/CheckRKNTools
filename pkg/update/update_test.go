@@ -82,3 +82,17 @@ func TestSanitizeDatabaseURLRejectsNonURI(t *testing.T) {
 }
 
 func contains(s, sub string) bool { return strings.Contains(s, sub) }
+
+func TestCompareVersions(t *testing.T) {
+	tests := []struct { current, latest string; want int }{
+		{"0.3.5", "0.3.6", -1},
+		{"0.4.0", "0.3.6", 1},
+		{"0.3.6", "0.3.6", 0},
+	}
+	for _, test := range tests {
+		got, err := compareVersions(test.current, test.latest)
+		if err != nil { t.Fatalf("%s vs %s: %v", test.current, test.latest, err) }
+		if got != test.want { t.Errorf("%s vs %s: got %d want %d", test.current, test.latest, got, test.want) }
+	}
+	if _, err := compareVersions("dev", "0.3.6"); err == nil { t.Fatal("non-semver version accepted") }
+}
