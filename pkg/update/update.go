@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"sort"
 	"strings"
 	"time"
 )
@@ -134,6 +135,10 @@ func Run(ctx context.Context, opts Options) error {
 		}
 		info,statErr:=os.Stat(dumpPath)
 		if statErr!=nil || info.Size()==0 { return errors.New("database backup is empty or unavailable; update aborted") }
+		if output, verifyErr := exec.CommandContext(ctx, "pg_restore", "--list", dumpPath).CombinedOutput(); verifyErr != nil {
+			_ = output
+			return errors.New("pg_restore could not validate the database backup; update aborted")
+		}
 		manifest.Database="database.dump"
 		globalsPath := filepath.Join(backupDir, "database-globals.sql")
 		globals := exec.CommandContext(ctx, "pg_dumpall", "--no-password", "--globals-only", "--no-role-passwords", "--dbname", safeURL, "--file", globalsPath)
@@ -165,7 +170,7 @@ func Run(ctx context.Context, opts Options) error {
 	replaced:=make([]string,0,len(opts.Binaries))
 	rollback:=func(cause error) error {
 		var restoreErr error
-		for i:=len(replaced)-1;i>=0;i-- { target:=replaced[i]; if e:=copyFile(old[target],target); e!=nil && restoreErr==nil { restoreErr=e } }
+		for i:=len(replaced)-1;i>=0;i-- { target:=replaced[i]; if e:=atomicCopyFile(old[target],target); e!=nil && restoreErr==nil { restoreErr=e } }
 		startErr:=systemctl(context.Background(),"start",opts.Service)
 		if restoreErr!=nil || startErr!=nil { return fmt.Errorf("%v; rollback incomplete (backup %s): binary restore=%v service start=%v",cause,backupDir,restoreErr,startErr) }
 		return fmt.Errorf("%v; previous binaries restored and service restarted (backup %s)",cause,backupDir)
@@ -288,8 +293,9 @@ func LocalHealthURL(listenAddr string)string{host,port,err:=net.SplitHostPort(li
 
 func waitAgentHeartbeat(ctx context.Context, service string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
+	since := time.Now().Format(time.RFC3339)
 	for time.Now().Before(deadline) {
-		cmd := exec.CommandContext(ctx, "journalctl", "-u", service, "--since", "-2 minutes", "--no-pager", "-o", "cat")
+		cmd := exec.CommandContext(ctx, "journalctl", "-u", service, "--since", since, "--no-pager", "-o", "cat")
 		if output, err := cmd.Output(); err == nil && strings.Contains(string(output), "heartbeat acknowledged by server") {
 			return nil
 		}
@@ -318,4 +324,45 @@ func compareVersions(current, latest string) (int, error) {
 	b, err := parse(latest); if err != nil { return 0, err }
 	for i := range a { if a[i] < b[i] { return -1, nil }; if a[i] > b[i] { return 1, nil } }
 	return 0, nil
+}
+
+func atomicCopyFile(source, destination string) error {
+	info, err := os.Stat(source)
+	if err != nil { return err }
+	if !info.Mode().IsRegular() { return fmt.Errorf("%s is not a regular file", source) }
+	dir := filepath.Dir(destination)
+	if err := os.MkdirAll(dir, 0755); err != nil { return err }
+	in, err := os.Open(source)
+	if err != nil { return err }
+	defer in.Close()
+	tmp, err := os.CreateTemp(dir, ".checkrkntools-restore-*")
+	if err != nil { return err }
+	name := tmp.Name()
+	defer os.Remove(name)
+	if _, err := io.Copy(tmp, in); err != nil { _ = tmp.Close(); return err }
+	if err := tmp.Chmod(info.Mode().Perm()); err != nil { _ = tmp.Close(); return err }
+	if err := tmp.Sync(); err != nil { _ = tmp.Close(); return err }
+	if err := tmp.Close(); err != nil { return err }
+	if err := os.Rename(name, destination); err != nil { return err }
+	return nil
+}
+
+func pruneBackups(root, component string, keep int) error {
+	entries, err := os.ReadDir(root)
+	if err != nil { return err }
+	prefix := "update-" + component + "-"
+	type candidate struct { path string; mod time.Time }
+	var backups []candidate
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), prefix) { continue }
+		path := filepath.Join(root, entry.Name())
+		info, err := entry.Info()
+		if err != nil { return err }
+		backups = append(backups, candidate{path:path, mod:info.ModTime()})
+	}
+	sort.Slice(backups, func(i,j int) bool { return backups[i].mod.After(backups[j].mod) })
+	for i := keep; i < len(backups); i++ {
+		if err := os.RemoveAll(backups[i].path); err != nil { return fmt.Errorf("remove old backup %s: %w", backups[i].path, err) }
+	}
+	return nil
 }
