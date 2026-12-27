@@ -69,7 +69,7 @@ func TestStageArchiveRequiresExactBinarySet(t *testing.T) {
 	dir := t.TempDir()
 	agent := filepath.Join(dir, "checkrkn-agent")
 	scanner := filepath.Join(dir, "ip_checker")
-	archive := makeArchive(t, map[string][]byte{"release/checkrkn-agent": []byte("agent"), "release/ip_checker": []byte("scanner")})
+	archive := makeArchive(t, map[string][]byte{"release/checkrkn-agent":            []byte("agent"), "release/ip_checker": []byte("scanner")})
 	staged, err := stageArchive(archive, []Binary{{AssetName: "checkrkn-agent", Path: agent}, {AssetName: "ip_checker", Path: scanner}})
 	if err != nil {
 		t.Fatal(err)
@@ -177,11 +177,11 @@ func TestStageArchiveIgnoresKnownSupportFiles(t *testing.T) {
 	scanner := filepath.Join(dir, "ip_checker")
 	archive := makeArchive(t, map[string][]byte{
 		"release/checkrkn-agent": []byte("agent"),
-		"release/ip_checker": []byte("scanner"),
-		"release/README.md": []byte("documentation"),
-		"release/LICENSE": []byte("license"),
+		"release/ip_checker":                []byte("scanner"),
+		"release/README.md":                 []byte("documentation"),
+		"release/LICENSE":                   []byte("license"),
 		"release/agent-config.example.yaml": []byte("agent: {}"),
-		"release/checkrkn-agent.service": []byte("[Service]"),
+		"release/checkrkn-agent.service":    []byte("[Service]"),
 	})
 	staged, err := stageArchive(archive, []Binary{
 		{AssetName: "checkrkn-agent", Path: agent},
