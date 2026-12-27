@@ -103,7 +103,7 @@ func main() {
 		if err := update.Run(context.Background(), update.Options{
 			Component: "agent", Installed: agentVersion, Service: "checkrkn-agent.service", ConfigPath: *configPath,
 			Binaries: []update.Binary{{AssetName: "checkrkn-agent", Path: executable}, {AssetName: "ip_checker", Path: checker}},
-			Preserve: []string{cfg.Agent.StateFile, cfg.Agent.EnrollmentTokenFile},
+			Preserve: []string{cfg.Agent.StateFile, cfg.Agent.EnrollmentTokenFile}, RequireHeartbeat: true,
 		}); err != nil { log.Fatal(err) }
 		return
 	}
