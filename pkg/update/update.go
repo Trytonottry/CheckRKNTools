@@ -59,6 +59,8 @@ type backupManifest struct {
 	Database string `json:"database_backup,omitempty"`
 	DatabaseEndpoint string `json:"database_endpoint,omitempty"`
 	SchemaVersion string `json:"schema_version,omitempty"`
+	ReleaseAsset string `json:"release_asset,omitempty"`
+	ReleaseSHA256 string `json:"release_sha256,omitempty"`
 	FileHashes map[string]string `json:"file_hashes,omitempty"`
 	Warnings []string `json:"warnings,omitempty"`
 }
@@ -118,13 +120,17 @@ func Run(ctx context.Context, opts Options) error {
 			continue
 		}
 		manifest.Files=append(manifest.Files,path)
-		if hash, err := hashFile(filepath.Join(backupDir,"preserved",filepath.Base(path))); err == nil { manifest.FileHashes[path] = hash }
+		hash, err := hashFile(filepath.Join(backupDir,"preserved",filepath.Base(path)))
+		if err != nil { return fmt.Errorf("hash protected backup %q: %w", path, err) }
+		manifest.FileHashes[path] = hash
 	}
 	unit, err := exec.CommandContext(ctx,"systemctl","cat",opts.Service).Output()
 	if err != nil { return fmt.Errorf("cannot capture systemd unit %q; update aborted",opts.Service) }
 	if err := os.WriteFile(filepath.Join(backupDir,"systemd-unit.txt"),unit,0600); err != nil { return fmt.Errorf("backup systemd unit: %w",err) }
 	manifest.Files=append(manifest.Files,"systemd:"+opts.Service)
-	if hash, err := hashFile(filepath.Join(backupDir,"systemd-unit.txt")); err == nil { manifest.FileHashes["systemd:"+opts.Service] = hash }
+	hash, err := hashFile(filepath.Join(backupDir,"systemd-unit.txt"))
+	if err != nil { return fmt.Errorf("hash systemd unit backup: %w", err) }
+	manifest.FileHashes["systemd:"+opts.Service] = hash
 
 	if opts.Component=="server" {
 		if opts.DatabaseURL=="" { return errors.New("server update requires database.url or DB_URL for a pre-update database backup") }
@@ -147,8 +153,10 @@ func Run(ctx context.Context, opts Options) error {
 			return errors.New("pg_restore could not validate the database backup; update aborted")
 		}
 		manifest.Database="database.dump"
-		if hash, err := hashFile(dumpPath); err == nil { manifest.FileHashes["database.dump"] = hash }
-		psql := exec.CommandContext(ctx, "psql", "-At", "--no-password", "--dbname", safeURL, "-c", "SELECT version FROM app_schema_migrations ORDER BY version DESC LIMIT 1")
+		hash, err := hashFile(dumpPath)
+		if err != nil { return fmt.Errorf("hash database backup: %w", err) }
+		manifest.FileHashes["database.dump"] = hash
+		psql := exec.CommandContext(ctx, "psql", "-At", "--no-password", "--dbname", safeURL, "-c", "SELECT version FROM app_schema_migrations ORDER BY applied_at DESC LIMIT 1")
 		psql.Env = cmd.Env
 		if output, schemaErr := psql.Output(); schemaErr == nil { manifest.SchemaVersion = strings.TrimSpace(string(output)) } else { manifest.Warnings = append(manifest.Warnings, "Could not read app_schema_migrations before update") }
 		globalsPath := filepath.Join(backupDir, "database-globals.sql")
@@ -160,7 +168,9 @@ func Run(ctx context.Context, opts Options) error {
 		} else if info, statErr := os.Stat(globalsPath); statErr == nil && info.Size() > 0 {
 			if err := os.Chmod(globalsPath, 0600); err != nil { return fmt.Errorf("protect PostgreSQL globals backup: %w", err) }
 			manifest.Database += ",database-globals.sql"
-			if hash, err := hashFile(globalsPath); err == nil { manifest.FileHashes["database-globals.sql"] = hash }
+			hash, err := hashFile(globalsPath)
+			if err != nil { return fmt.Errorf("hash PostgreSQL globals backup: %w", err) }
+			manifest.FileHashes["database-globals.sql"] = hash
 		}
 	}
 	if err:=writeManifest(); err!=nil { return fmt.Errorf("write backup manifest: %w",err) }
@@ -168,6 +178,9 @@ func Run(ctx context.Context, opts Options) error {
 	archive,err:=downloadToTemp(ctx,client,assetURL,maxArchiveSize); if err!=nil { return fmt.Errorf("download release archive: %w",err) }; defer os.Remove(archive)
 	checksums,err:=downloadToTemp(ctx,client,checksumsURL,1<<20); if err!=nil { return fmt.Errorf("download release checksums: %w",err) }; defer os.Remove(checksums)
 	if err:=verifyChecksum(checksums,archiveName,archive); err!=nil { return fmt.Errorf("release integrity check: %w",err) }
+	manifest.ReleaseAsset = archiveName
+	manifest.ReleaseSHA256, err = hashFile(archive)
+	if err != nil { return fmt.Errorf("hash downloaded release archive: %w", err) }
 	staged,err:=stageArchive(archive,opts.Binaries); if err!=nil { return err }
 	defer func(){ for _,p:=range staged { _=os.Remove(p) } }()
 
@@ -177,7 +190,9 @@ func Run(ctx context.Context, opts Options) error {
 		if err:=copyFile(b.Path,backupPath); err!=nil { return fmt.Errorf("backup current binary %q: %w",b.Path,err) }
 		old[b.Path]=backupPath
 		manifest.Files=append(manifest.Files,b.Path)
-		if hash, err := hashFile(backupPath); err == nil { manifest.FileHashes[b.Path] = hash }
+		hash, err := hashFile(backupPath)
+		if err != nil { return fmt.Errorf("hash previous binary backup %q: %w", b.Path, err) }
+		manifest.FileHashes[b.Path] = hash
 	}
 	if err:=writeManifest(); err!=nil { return err }
 	if err:=systemctl(ctx,"stop",opts.Service); err!=nil { return fmt.Errorf("stop service %s: %w",opts.Service,err) }
