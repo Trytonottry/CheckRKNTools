@@ -93,7 +93,7 @@ jobs:
             AGENT_OUT="dist/$AGENT_DIR"
 
             mkdir -p "$SERVER_OUT" "$AGENT_OUT"
-            LDFLAGS="-s -w"
+            LDFLAGS="-s -w -X ip_checker/pkg/version.Version=$VERSION"
 
             go build -mod=readonly -trimpath -ldflags="$LDFLAGS" \
               -o "$SERVER_OUT/checkrkn-server" ./server
