@@ -133,7 +133,7 @@ func TestSanitizeDatabaseURLRemovesPasswordFromArguments(t *testing.T) {
 		t.Fatal(err)
 	}
 	if password != "secret" {
-		t.Fatalf("***", password)
+		t.Fatalf("password=%q", password)
 	}
 	if safe == "" || contains(safe, "secret") {
 		t.Fatalf("sanitized URL still contains password: %q", safe)
