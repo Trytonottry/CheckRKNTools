@@ -27,10 +27,13 @@ import (
 	"gopkg.in/yaml.v3"
 	"ip_checker/pkg/db"
 	"ip_checker/pkg/models"
+	"ip_checker/pkg/update"
+	"ip_checker/pkg/version"
 )
 
+var agentVersion = version.Version
+
 const (
-	agentVersion       = "0.3.2"
 	methodologyVersion = "methodology-v2"
 	runConfigSchema    = "1"
 )
@@ -83,11 +86,26 @@ type httpClient struct {
 
 func main() {
 	configPath := flag.String("config", "agent.yaml", "Path to agent YAML configuration")
+	updateNow := flag.Bool("update", false, "Update this agent to the latest stable release")
+	showVersion := flag.Bool("version", false, "Print agent version")
 	flag.Parse()
+	if *showVersion { fmt.Println(agentVersion); return }
 
 	cfg, err := loadAgentConfig(*configPath)
 	if err != nil {
 		log.Fatal(err)
+	}
+	if *updateNow {
+		executable, err := os.Executable()
+		if err != nil { log.Fatal(err) }
+		checker := cfg.Agent.CheckerBinary
+		if !filepath.IsAbs(checker) { checker = filepath.Join(filepath.Dir(executable), checker) }
+		if err := update.Run(context.Background(), update.Options{
+			Component: "agent", Installed: agentVersion, Service: "checkrkn-agent.service", ConfigPath: *configPath,
+			Binaries: []update.Binary{{AssetName: "checkrkn-agent", Path: executable}, {AssetName: "ip_checker", Path: checker}},
+			Preserve: []string{cfg.Agent.StateFile, cfg.Agent.EnrollmentTokenFile},
+		}); err != nil { log.Fatal(err) }
+		return
 	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
