@@ -1,6 +1,6 @@
 # CheckRKNTools — roadmap
 
-**Status baseline:** master at `a3ba127c4ce14bee11ed5f328eb9df2c38b7cc07` (2026-12-24). Release state and implementation evidence are maintained in `docs/AI/IMPLEMENTATION-STATUS.md`.  
+**Status baseline:** master at `9f7a11023c4ba496be7c9c78ae2b5195f3100ba7` (2026-12-26). Release state and implementation evidence are maintained in `docs/AI/IMPLEMENTATION-STATUS.md`.  
 **Purpose:** strategic roadmap for the existing CheckRKNTools project. This document describes the intended product direction and ordered work; it does not claim that unchecked items are implemented.
 
 ## 1. Product mission
@@ -82,9 +82,9 @@ CI passing is not equivalent to production acceptance. Do not mark installation,
 
 | Execution order | Workstream | Priority | Start condition / exit condition |
 |---:|---|---:|---|
-| 0 | Production baseline and acceptance (Stage 0) | P0 | Existing release, database, dashboard privacy, DNS path and independent-agent operation are verified; unresolved risks recorded |
-| 1 | Methodology v2 — measurement reliability and performance benchmark (Stage 17 + folded Stage 12) | P0/P1 | Classification, control measurements and per-profile performance samples prevent false certainty and establish measured agent baselines |
-| 2 | Shared dispatch design and migration (Stage 16) | P0/P1 | Reviewed design and feature-flagged shared queue with atomic claims, idempotency, leases, fencing and rollback |
+| 0 | Methodology v2 — measurement reliability and performance benchmark (Stage 17 + folded Stage 12) | P0/P1 | Classification, control measurements, versioned observations and per-profile performance samples prevent false certainty and establish observational agent baselines |
+| 1 | Shared dispatch design and migration (Stage 16) | P0/P1 | Reviewed design and feature-flagged shared queue with atomic claims, idempotency, leases, fencing and rollback |
+| Deferred | Production baseline and acceptance (Stage 0) | P0 | Explicitly deferred by operator; clean install/upgrade, real independent-network operation, alerts and WAL/PITR remain unverified and are not silently considered complete |
 | 3 | Agent progress telemetry and Watchdog (Stage 11) | P1 | Progress is observable; Watchdog detects incidents with bounded reads and separate SQLite history |
 | 4 | Recovery, installation and operational acceptance (Stages 0/11) | P0/P1 | Clean install/upgrade, independent networks, recovery, alerts, backup/restore and RPO/RTO demonstrated |
 | 5 | Operator portal and methodology-aware analytics (Stage 13) | P1/P2 | Operators inspect fleet health and measurement evidence; public/private boundaries and methodology versions enforced |
@@ -105,7 +105,8 @@ The execution order above supersedes the historical Stage numbers for prioritiza
 
 ### Delivery policy — one active workstream
 
-- Work strictly from execution order 0 downward. Only the first unfinished item is the active workstream.
+- Work strictly from the active execution queue downward. Only the first unfinished item is the active workstream.
+- Stage 0 production acceptance is explicitly deferred by operator decision. This is a recorded prioritization exception, not evidence that its installation, upgrade, multi-vantage, alerting or backup/restore criteria have passed. Methodology v2 is the active item; Shared dispatch follows it.
 - Keep one primary feature/workstream in active implementation. Prerequisite fixes and production incidents may proceed only when they directly unblock or protect it.
 - A workstream is complete only when its exit criteria are demonstrated in code/tests and, where required, on the operator's real environment.
 - If a prerequisite fails, stop and resolve it before moving forward; do not silently skip it.
@@ -132,9 +133,9 @@ The mapping below is intentionally version-neutral until each item is accepted. 
 
 | Execution order | Roadmap item | Release title | Tag / status |
 |---:|---|---|---|
-| 0 | Production baseline and acceptance | Production baseline acceptance | Pending |
-| 1 | Methodology v2 | Methodology v2 | Pending |
-| 2 | Shared dispatch | Shared dispatch | Pending |
+| 0 | Methodology v2 | Methodology v2 | Code/CI passed; controlled ARM hardware acceptance pending before v0.4.0 |
+| 1 | Shared dispatch | Shared dispatch | Pending |
+| Deferred | Production baseline and acceptance | Production baseline acceptance | Deferred by operator; acceptance evidence outstanding |
 | 3 | Progress telemetry and Watchdog | Agent telemetry and Watchdog | Pending |
 | 4 | Recovery and production operations | Recovery and operations | Pending |
 | 5 | Operator portal | Operator portal and analytics | Pending |
