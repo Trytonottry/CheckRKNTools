@@ -55,6 +55,7 @@ type backupManifest struct {
 	ReleaseURL string `json:"release_url"`
 	Files []string `json:"files"`
 	Database string `json:"database_backup,omitempty"`
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 var lockMu sync.Mutex
@@ -119,7 +120,11 @@ func Run(ctx context.Context, opts Options) error {
 	if opts.Component=="server" {
 		if opts.DatabaseURL=="" { return errors.New("server update requires database.url or DB_URL for a pre-update database backup") }
 		dumpPath:=filepath.Join(backupDir,"database.dump")
-		cmd:=exec.CommandContext(ctx,"pg_dump","--no-password","--format=custom","--no-owner","--file",dumpPath,opts.DatabaseURL)
+		safeURL, password, parseErr := sanitizeDatabaseURL(opts.DatabaseURL)
+		if parseErr != nil { return fmt.Errorf("prepare database backup connection: %w", parseErr) }
+		cmd:=exec.CommandContext(ctx,"pg_dump","--no-password","--format=custom","--no-owner","--file",dumpPath,safeURL)
+		cmd.Env = os.Environ()
+		if password != "" { cmd.Env = append(cmd.Env, "PGPASSWORD="+password) }
 		if output,dumpErr:=cmd.CombinedOutput(); dumpErr!=nil {
 			_ = os.Remove(dumpPath); _ = output
 			return errors.New("pg_dump failed; server update aborted before service stop or binary replacement")
@@ -127,6 +132,15 @@ func Run(ctx context.Context, opts Options) error {
 		info,statErr:=os.Stat(dumpPath)
 		if statErr!=nil || info.Size()==0 { return errors.New("database backup is empty or unavailable; update aborted") }
 		manifest.Database="database.dump"
+		globalsPath := filepath.Join(backupDir, "database-globals.sql")
+		globals := exec.CommandContext(ctx, "pg_dumpall", "--no-password", "--globals-only", "--no-role-passwords", "--dbname", safeURL, "--file", globalsPath)
+		globals.Env = cmd.Env
+		if output, globalsErr := globals.CombinedOutput(); globalsErr != nil {
+			_ = os.Remove(globalsPath); _ = output
+			manifest.Warnings = append(manifest.Warnings, "PostgreSQL global roles were not exported; ensure the database role exists before restore")
+		} else if info, statErr := os.Stat(globalsPath); statErr == nil && info.Size() > 0 {
+			manifest.Database += ",database-globals.sql"
+		}
 	}
 	if err:=writeManifest(); err!=nil { return fmt.Errorf("write backup manifest: %w",err) }
 
@@ -158,6 +172,7 @@ func Run(ctx context.Context, opts Options) error {
 		replaced=append(replaced,b.Path)
 	}
 	if err:=systemctl(ctx,"start",opts.Service); err!=nil { return rollback(fmt.Errorf("start updated service: %w",err)) }
+	if err:=waitActive(ctx, opts.Service, 30*time.Second); err!=nil { _ = systemctl(context.Background(),"stop",opts.Service); return rollback(fmt.Errorf("updated service did not become active: %w",err)) }
 	if opts.HealthURL!="" {
 		if err:=waitHealth(ctx,client,opts.HealthURL,60*time.Second); err!=nil {
 			_ = systemctl(context.Background(),"stop",opts.Service)
@@ -236,6 +251,28 @@ func copyFile(source,destination string)error{
 	return os.Chmod(destination,info.Mode().Perm())
 }
 func systemctl(ctx context.Context,action,service string)error{cmd:=exec.CommandContext(ctx,"systemctl",action,service);if output,err:=cmd.CombinedOutput();err!=nil{return fmt.Errorf("systemctl %s failed: %s",action,strings.TrimSpace(string(output)))};return nil}
+func waitActive(ctx context.Context, service string, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if exec.CommandContext(ctx, "systemctl", "is-active", "--quiet", service).Run() == nil { return nil }
+		select { case <-ctx.Done(): return ctx.Err(); case <-time.After(time.Second): }
+	}
+	return errors.New("systemd service did not become active before timeout")
+}
+
+func sanitizeDatabaseURL(raw string) (string, string, error) {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") { return "", "", errors.New("database URL must use postgres:// or postgresql:// so credentials can be passed without exposing them in process arguments") }
+	password := ""
+	if u.User != nil {
+		if value, ok := u.User.Password(); ok { password = value; u.User = url.User(u.User.Username()) }
+	}
+	query := u.Query()
+	if value := query.Get("password"); value != "" { if password != "" { return "", "", errors.New("database URL contains multiple password fields") }; password = value; query.Del("password") }
+	u.RawQuery = query.Encode()
+	return u.String(), password, nil
+}
+
 func waitHealth(ctx context.Context,client *http.Client,endpoint string,timeout time.Duration)error{
 	deadline:=time.Now().Add(timeout);for time.Now().Before(deadline){req,err:=http.NewRequestWithContext(ctx,http.MethodGet,endpoint,nil);if err==nil{resp,e:=client.Do(req);if e==nil{_,_=io.Copy(io.Discard,io.LimitReader(resp.Body,4096));resp.Body.Close();if resp.StatusCode>=200&&resp.StatusCode<300{return nil}}}
 		select{case <-ctx.Done():return ctx.Err();case <-time.After(2*time.Second):}}
